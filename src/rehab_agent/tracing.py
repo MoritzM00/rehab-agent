@@ -81,8 +81,11 @@ class SimpleTraceHook(HookProvider):
             "session_id": self.session_id,
             **record,
         }
+        is_new = not self.trace_file.exists()
         with self.trace_file.open("a", encoding="utf-8") as f:
             f.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
+        if is_new:
+            self.trace_file.chmod(0o600)
 
     def on_before_invocation(self, event: BeforeInvocationEvent) -> None:
         self._write_event({"event": "invocation_start"})
@@ -148,18 +151,49 @@ class SimpleTraceHook(HookProvider):
 
     def on_after_invocation(self, event: AfterInvocationEvent) -> None:
         stop_reason = None
+        turn_usage: dict[str, int] = {}
+        context_size: int | None = None
+        cycles: int | None = None
+
         if event.result is not None:
             stop_reason = getattr(event.result, "stop_reason", None)
+            metrics = getattr(event.result, "metrics", None)
+            if metrics is not None:
+                latest_inv = getattr(metrics, "latest_agent_invocation", None)
+                raw_usage = (
+                    getattr(latest_inv, "usage", None)
+                    if latest_inv is not None
+                    else getattr(metrics, "accumulated_usage", None)
+                )
+                if isinstance(raw_usage, dict):
+                    turn_usage = {
+                        "input_tokens": int(raw_usage.get("inputTokens", 0) or 0),
+                        "output_tokens": int(raw_usage.get("outputTokens", 0) or 0),
+                        "total_tokens": int(raw_usage.get("totalTokens", 0) or 0),
+                        "cache_read_tokens": int(raw_usage.get("cacheReadInputTokens", 0) or 0),
+                        "cache_write_tokens": int(raw_usage.get("cacheWriteInputTokens", 0) or 0),
+                    }
+                if latest_inv is not None:
+                    inv_cycles = getattr(latest_inv, "cycles", None)
+                    if isinstance(inv_cycles, list):
+                        cycles = len(inv_cycles)
+                raw_ctx = getattr(metrics, "latest_context_size", None)
+                if isinstance(raw_ctx, int):
+                    context_size = raw_ctx
+
         self._write_event(
             {
                 "event": "invocation_end",
                 "stop_reason": str(stop_reason) if stop_reason else None,
+                "usage": turn_usage,
+                "context_size": context_size,
+                "cycles": cycles,
             }
         )
 
 
-def read_trace_events(trace_file: Path, *, limit: int = 20) -> list[dict[str, Any]]:
-    """Read the most recent trace events from a JSONL trace file."""
+def read_trace_events(trace_file: Path, *, limit: int | None = 20) -> list[dict[str, Any]]:
+    """Read trace events from a JSONL trace file (optionally limited to the most recent N)."""
     if not trace_file.exists():
         return []
     events: list[dict[str, Any]] = []
@@ -172,4 +206,58 @@ def read_trace_events(trace_file: Path, *, limit: int = 20) -> list[dict[str, An
                 events.append(json.loads(line))
             except json.JSONDecodeError:
                 continue
+    if limit is None:
+        return events
     return events[-limit:]
+
+
+def summarize_session_usage(trace_file: Path) -> dict[str, Any]:
+    """Aggregate per-turn and cumulative token usage across an entire session trace file."""
+    events = read_trace_events(trace_file, limit=None)
+    turns: list[dict[str, Any]] = []
+    totals = {
+        "turn_count": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "latest_context_size": None,
+    }
+
+    for ev in events:
+        if ev.get("event") != "invocation_end":
+            continue
+        usage = ev.get("usage")
+        if not isinstance(usage, dict) or not usage:
+            continue
+
+        inp = int(usage.get("input_tokens", 0) or 0)
+        out = int(usage.get("output_tokens", 0) or 0)
+        tot = int(usage.get("total_tokens", 0) or (inp + out))
+        cache_r = int(usage.get("cache_read_tokens", 0) or 0)
+        cache_w = int(usage.get("cache_write_tokens", 0) or 0)
+
+        totals["turn_count"] += 1
+        totals["input_tokens"] += inp
+        totals["output_tokens"] += out
+        totals["total_tokens"] += tot
+        totals["cache_read_tokens"] += cache_r
+        totals["cache_write_tokens"] += cache_w
+        if ev.get("context_size") is not None:
+            totals["latest_context_size"] = ev["context_size"]
+
+        turns.append(
+            {
+                "turn": totals["turn_count"],
+                "timestamp": ev.get("timestamp", ""),
+                "cycles": ev.get("cycles"),
+                "input_tokens": inp,
+                "output_tokens": out,
+                "total_tokens": tot,
+                "cache_read_tokens": cache_r,
+                "context_size": ev.get("context_size"),
+            }
+        )
+
+    return {"totals": totals, "turns": turns}

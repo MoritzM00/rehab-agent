@@ -11,10 +11,10 @@ from rich.console import Console
 from rehab_agent.agent import create_rehab_agent
 from rehab_agent.config import Settings
 from rehab_agent.db import RehabDatabase
-from rehab_agent.tracing import SimpleTraceHook, read_trace_events
+from rehab_agent.tracing import SimpleTraceHook, read_trace_events, summarize_session_usage
 
 
-def test_simple_trace_hook_writes_jsonl(tmp_path: Path) -> None:
+def test_simple_trace_hook_writes_jsonl_and_summarizes_usage(tmp_path: Path) -> None:
     console = Console(record=True)
     hook = SimpleTraceHook(
         session_id="test-session",
@@ -47,8 +47,23 @@ def test_simple_trace_hook_writes_jsonl(tmp_path: Path) -> None:
             ),
         )
     )
+    mock_metrics = SimpleNamespace(
+        latest_agent_invocation=SimpleNamespace(
+            usage={
+                "inputTokens": 1200,
+                "outputTokens": 350,
+                "totalTokens": 1550,
+                "cacheReadInputTokens": 400,
+            },
+            cycles=[SimpleNamespace(), SimpleNamespace()],
+        ),
+        latest_context_size=1200,
+    )
     hook.on_after_invocation(
-        cast(Any, SimpleNamespace(result=SimpleNamespace(stop_reason="end_turn")))
+        cast(
+            Any,
+            SimpleNamespace(result=SimpleNamespace(stop_reason="end_turn", metrics=mock_metrics)),
+        )
     )
 
     events = read_trace_events(hook.trace_file)
@@ -60,7 +75,18 @@ def test_simple_trace_hook_writes_jsonl(tmp_path: Path) -> None:
     ]
     assert events[1]["tool_name"] == "search_pubmed"
     assert events[2]["duration_ms"] == 345.0
+    assert events[3]["usage"]["total_tokens"] == 1550
+    assert events[3]["cycles"] == 2
+    assert (hook.trace_file.stat().st_mode & 0o777) == 0o600
     assert "search_pubmed" in console.export_text()
+
+    summary = summarize_session_usage(hook.trace_file)
+    assert summary["totals"]["turn_count"] == 1
+    assert summary["totals"]["input_tokens"] == 1200
+    assert summary["totals"]["output_tokens"] == 350
+    assert summary["totals"]["total_tokens"] == 1550
+    assert summary["totals"]["cache_read_tokens"] == 400
+    assert summary["totals"]["latest_context_size"] == 1200
 
 
 def test_create_rehab_agent_wires_tools_and_hooks(tmp_path: Path) -> None:

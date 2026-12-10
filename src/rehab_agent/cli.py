@@ -15,7 +15,7 @@ from rich.table import Table
 from rehab_agent.agent import create_rehab_agent
 from rehab_agent.config import Settings, load_settings
 from rehab_agent.db import RehabDatabase
-from rehab_agent.tracing import SimpleTraceHook, read_trace_events
+from rehab_agent.tracing import SimpleTraceHook, read_trace_events, summarize_session_usage
 
 _SESSION_SAFE_RE = re.compile(r"[^a-zA-Z0-9_-]+")
 
@@ -60,6 +60,7 @@ def _print_help(console: Console) -> None:
     table.add_column("Command", style="bold")
     table.add_column("Description")
     table.add_row("/context", "Show saved diagnoses, latest plans, and recent check-ins in SQLite")
+    table.add_row("/usage", "Show per-turn and cumulative token usage for the current session")
     table.add_row("/traces", "Show recent tool-call traces for the current session")
     table.add_row("/sessions", "List saved local conversation sessions")
     table.add_row("/new [name]", "Start a fresh session (optionally with a custom name)")
@@ -111,8 +112,8 @@ def _print_context(console: Console, db: RehabDatabase) -> None:
 
 
 def _print_traces(console: Console, trace_hook: SimpleTraceHook) -> None:
-    events = read_trace_events(trace_hook.trace_file, limit=25)
-    tool_events = [e for e in events if e.get("event") in ("tool_start", "tool_end")]
+    events = read_trace_events(trace_hook.trace_file, limit=None)
+    tool_events = [e for e in events if e.get("event") in ("tool_start", "tool_end")][-25:]
     if not tool_events:
         console.print(f"[dim]No tool traces recorded yet ({trace_hook.trace_file}).[/dim]")
         return
@@ -142,6 +143,56 @@ def _print_traces(console: Console, trace_hook: SimpleTraceHook) -> None:
         table.add_row(ts, etype, tname, details)
 
     console.print(table)
+
+
+def _print_usage(console: Console, trace_hook: SimpleTraceHook) -> None:
+    summary = summarize_session_usage(trace_hook.trace_file)
+    totals = summary["totals"]
+    turns = summary["turns"]
+    if not turns:
+        console.print("[dim]No token usage recorded for this session yet.[/dim]")
+        return
+
+    table = Table(
+        title=f"Token Usage — {trace_hook.session_id}",
+        show_header=True,
+        header_style="bold cyan",
+    )
+    table.add_column("Turn", justify="right", style="dim")
+    table.add_column("Time", style="dim")
+    table.add_column("Cycles", justify="right")
+    table.add_column("Input", justify="right")
+    table.add_column("Output", justify="right")
+    table.add_column("Cache Read", justify="right", style="dim")
+    table.add_column("Total", justify="right", style="bold")
+
+    for t in turns:
+        ts = str(t.get("timestamp", ""))[11:19]
+        cyc = str(t["cycles"]) if t.get("cycles") is not None else "-"
+        table.add_row(
+            str(t["turn"]),
+            ts,
+            cyc,
+            f"{t['input_tokens']:,}",
+            f"{t['output_tokens']:,}",
+            f"{t['cache_read_tokens']:,}",
+            f"{t['total_tokens']:,}",
+        )
+
+    table.add_section()
+    table.add_row(
+        "Sum",
+        f"{totals['turn_count']} turns",
+        "",
+        f"{totals['input_tokens']:,}",
+        f"{totals['output_tokens']:,}",
+        f"{totals['cache_read_tokens']:,}",
+        f"{totals['total_tokens']:,}",
+        style="bold green",
+    )
+    console.print(table)
+    if totals["latest_context_size"] is not None:
+        console.print(f"[dim]Latest context size: {totals['latest_context_size']:,} tokens[/dim]")
 
 
 def _parse_args() -> argparse.Namespace:
@@ -210,6 +261,9 @@ def main() -> None:
             if cmd == "/context":
                 _print_context(console, db)
                 continue
+            if cmd == "/usage":
+                _print_usage(console, trace_hook)
+                continue
             if cmd == "/traces":
                 _print_traces(console, trace_hook)
                 continue
@@ -242,6 +296,15 @@ def main() -> None:
             if reply_text:
                 console.print()
                 console.print(Markdown(reply_text))
+            usage_summary = summarize_session_usage(trace_hook.trace_file)
+            if usage_summary["turns"]:
+                last = usage_summary["turns"][-1]
+                tot = usage_summary["totals"]
+                console.print(
+                    f"\n[dim]tokens: {last['input_tokens']:,} in · "
+                    f"{last['output_tokens']:,} out · {last['total_tokens']:,} turn "
+                    f"(session total: {tot['total_tokens']:,})[/dim]"
+                )
         except Exception as exc:
             console.print(f"\n[bold red]Error running agent:[/bold red] {exc}")
 

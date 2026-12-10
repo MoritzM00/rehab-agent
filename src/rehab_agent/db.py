@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+SCHEMA_VERSION = 1
+
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS conditions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -96,12 +98,31 @@ class RehabDatabase:
             conn.close()
 
     def init_db(self) -> None:
-        """Create tables and indexes if they do not already exist."""
+        """Create tables and apply any pending SQLite schema migrations."""
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL;")
-            conn.executescript(SCHEMA_SQL)
+            self._migrate(conn)
         if self.db_path.exists():
             self.db_path.chmod(0o600)
+
+    def get_schema_version(self) -> int:
+        """Return the current SQLite PRAGMA user_version."""
+        with self._connect() as conn:
+            row = conn.execute("PRAGMA user_version;").fetchone()
+            return int(row[0]) if row else 0
+
+    def _migrate(self, conn: sqlite3.Connection) -> None:
+        """Apply idempotent, versioned migrations tracked via PRAGMA user_version."""
+        current_version = int(conn.execute("PRAGMA user_version;").fetchone()[0])
+        if current_version < 1:
+            conn.executescript(SCHEMA_SQL)
+            conn.execute("PRAGMA user_version = 1;")
+            current_version = 1
+        if current_version > SCHEMA_VERSION:
+            raise RuntimeError(
+                f"Database schema version {current_version} is newer than supported "
+                f"version {SCHEMA_VERSION}."
+            )
 
     # ------------------------------------------------------------------
     # Conditions (doctor-diagnosed issues)

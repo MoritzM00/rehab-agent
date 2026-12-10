@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import pytest
 
-from rehab_agent.db import RehabDatabase
+from rehab_agent.db import SCHEMA_VERSION, RehabDatabase
 
 
 def test_condition_plan_and_checkin_lifecycle(tmp_path: Path) -> None:
@@ -110,3 +111,26 @@ def test_paper_cache_lookup_by_pmid_and_doi(tmp_path: Path) -> None:
     assert by_pmid is not None
     assert by_doi is not None
     assert by_pmid["title"] == by_doi["title"]
+
+
+def test_schema_version_and_idempotent_migration(tmp_path: Path) -> None:
+    db_path = tmp_path / "rehab.db"
+    db = RehabDatabase(db_path)
+    assert db.get_schema_version() == SCHEMA_VERSION
+
+    cond = db.upsert_condition(diagnosis="Achilles tendinopathy", body_area="ankle", side="right")
+
+    # Simulate a legacy pre-versioning DB (user_version = 0) with existing rows.
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA user_version = 0;")
+
+    reopened = RehabDatabase(db_path)
+    assert reopened.get_schema_version() == SCHEMA_VERSION
+    assert reopened.get_condition(cond["id"]) is not None
+
+    # Reject databases from a newer unsupported schema version.
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1};")
+
+    with pytest.raises(RuntimeError, match="newer than supported"):
+        RehabDatabase(db_path)
