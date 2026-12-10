@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Generator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS conditions (
@@ -69,7 +70,7 @@ CREATE INDEX IF NOT EXISTS idx_paper_cache_doi ON paper_cache(doi);
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 class RehabDatabase:
@@ -81,7 +82,7 @@ class RehabDatabase:
         self.init_db()
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
+    def _connect(self) -> Generator[sqlite3.Connection]:
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
@@ -179,6 +180,7 @@ class RehabDatabase:
                         now,
                     ),
                 )
+                assert cursor.lastrowid is not None
                 row_id = int(cursor.lastrowid)
 
             row = conn.execute("SELECT * FROM conditions WHERE id = ?", (row_id,)).fetchone()
@@ -262,6 +264,7 @@ class RehabDatabase:
                 "UPDATE conditions SET updated_at = ? WHERE id = ?",
                 (now, condition_id),
             )
+            assert cursor.lastrowid is not None
             row = conn.execute(
                 "SELECT * FROM plans WHERE id = ?",
                 (int(cursor.lastrowid),),
@@ -356,6 +359,7 @@ class RehabDatabase:
                 "UPDATE conditions SET updated_at = ? WHERE id = ?",
                 (now, condition_id),
             )
+            assert cursor.lastrowid is not None
             row = conn.execute(
                 "SELECT * FROM checkins WHERE id = ?",
                 (int(cursor.lastrowid),),
@@ -482,9 +486,7 @@ class RehabDatabase:
                 {
                     "condition": cond,
                     "latest_plan": self.get_latest_plan(cid),
-                    "recent_checkins": self.list_checkins(
-                        cid, limit=recent_checkins_per_condition
-                    ),
+                    "recent_checkins": self.list_checkins(cid, limit=recent_checkins_per_condition),
                 }
             )
         return enriched

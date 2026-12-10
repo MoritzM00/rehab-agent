@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +18,7 @@ from strands.hooks.registry import HookProvider, HookRegistry
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
 
 
 def _preview_text(value: Any, max_chars: int = 240) -> str:
@@ -115,14 +115,12 @@ class SimpleTraceHook(HookProvider):
         tool_use = event.tool_use or {}
         tool_name = tool_use.get("name", "unknown_tool")
         tool_use_id = tool_use.get("toolUseId", "")
-        duration_ms = (
-            round(float(event.duration) * 1000, 1)
-            if event.duration is not None
-            else None
-        )
+        duration_ms = round(float(event.duration) * 1000, 1) if event.duration is not None else None
         result_text = _extract_tool_result_text(event.result)
-        status = "error" if event.exception else (
-            event.result.get("status", "ok") if isinstance(event.result, dict) else "ok"
+        status = (
+            "error"
+            if event.exception
+            else (event.result.get("status", "ok") if isinstance(event.result, dict) else "ok")
         )
 
         self._write_event(

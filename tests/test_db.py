@@ -54,8 +54,10 @@ def test_condition_plan_and_checkin_lifecycle(tmp_path: Path) -> None:
     )
     assert p1["version"] == 1
     assert p2["version"] == 2
-    assert db.get_latest_plan(cond["id"])["version"] == 2
-    assert len(db.get_latest_plan(cond["id"])["cited_sources"]) == 2
+    latest = db.get_latest_plan(cond["id"])
+    assert latest is not None
+    assert latest["version"] == 2
+    assert len(latest["cited_sources"]) == 2
 
     # Check-ins
     checkin = db.add_checkin(

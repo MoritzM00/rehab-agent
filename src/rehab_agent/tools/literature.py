@@ -185,9 +185,7 @@ def create_literature_tools(
 
     headers = {
         "User-Agent": (
-            f"rehab-agent/0.1.0 (mailto:{ncbi_email})"
-            if ncbi_email
-            else "rehab-agent/0.1.0"
+            f"rehab-agent/0.1.0 (mailto:{ncbi_email})" if ncbi_email else "rehab-agent/0.1.0"
         )
     }
 

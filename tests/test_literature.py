@@ -77,7 +77,9 @@ def test_parse_pubmed_xml_extracts_structured_fields() -> None:
     assert p["pub_year"] == "2020"
     assert "Systematic Review" in p["pub_types"]
     assert "BACKGROUND: Rotator cuff tendinopathy is common." in p["abstract"]
-    assert "CONCLUSION: Progressive resistance exercise improves pain and function." in p["abstract"]
+    assert (
+        "CONCLUSION: Progressive resistance exercise improves pain and function." in p["abstract"]
+    )
 
 
 def test_search_pubmed_and_cache_hit(tmp_path: Path) -> None:

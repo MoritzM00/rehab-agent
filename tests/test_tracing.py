@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 from rich.console import Console
 
@@ -22,25 +23,33 @@ def test_simple_trace_hook_writes_jsonl(tmp_path: Path) -> None:
         show_in_cli=True,
     )
 
-    hook.on_before_invocation(SimpleNamespace())
+    hook.on_before_invocation(cast(Any, SimpleNamespace()))
     hook.on_before_tool(
-        SimpleNamespace(
-            tool_use={
-                "toolUseId": "tu-1",
-                "name": "search_pubmed",
-                "input": {"query": "supraspinatus tendinopathy"},
-            }
+        cast(
+            Any,
+            SimpleNamespace(
+                tool_use={
+                    "toolUseId": "tu-1",
+                    "name": "search_pubmed",
+                    "input": {"query": "supraspinatus tendinopathy"},
+                }
+            ),
         )
     )
     hook.on_after_tool(
-        SimpleNamespace(
-            tool_use={"toolUseId": "tu-1", "name": "search_pubmed"},
-            result={"status": "success", "content": [{"text": '{"count": 2}'}]},
-            exception=None,
-            duration=0.345,
+        cast(
+            Any,
+            SimpleNamespace(
+                tool_use={"toolUseId": "tu-1", "name": "search_pubmed"},
+                result={"status": "success", "content": [{"text": '{"count": 2}'}]},
+                exception=None,
+                duration=0.345,
+            ),
         )
     )
-    hook.on_after_invocation(SimpleNamespace(result=SimpleNamespace(stop_reason="end_turn")))
+    hook.on_after_invocation(
+        cast(Any, SimpleNamespace(result=SimpleNamespace(stop_reason="end_turn")))
+    )
 
     events = read_trace_events(hook.trace_file)
     assert [e["event"] for e in events] == [
