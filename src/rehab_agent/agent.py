@@ -1,0 +1,70 @@
+"""Strands Agent factory wiring Gemini, local SQLite tools, session persistence, and tracing."""
+
+from __future__ import annotations
+
+from rich.console import Console
+from strands import Agent
+from strands.models.gemini import GeminiModel
+from strands.session.file_session_manager import FileSessionManager
+
+from rehab_agent.config import Settings
+from rehab_agent.db import RehabDatabase
+from rehab_agent.prompts import SYSTEM_PROMPT
+from rehab_agent.tools import create_literature_tools, create_memory_tools
+from rehab_agent.tracing import SimpleTraceHook
+
+
+def create_rehab_agent(
+    *,
+    settings: Settings,
+    db: RehabDatabase,
+    session_id: str,
+    console: Console | None = None,
+    show_traces_in_cli: bool = True,
+) -> tuple[Agent, SimpleTraceHook]:
+    """Create a configured Strands Agent backed by Gemini and local storage."""
+    if not settings.gemini_api_key:
+        raise ValueError(
+            "GEMINI_API_KEY is missing. Copy .env.example to .env and add your Google AI Studio key."
+        )
+
+    settings.ensure_dirs()
+
+    model = GeminiModel(
+        client_args={"api_key": settings.gemini_api_key},
+        model_id=settings.gemini_model_id,
+        params={
+            "temperature": 0.3,
+        },
+    )
+
+    session_manager = FileSessionManager(
+        session_id=session_id,
+        storage_dir=str(settings.sessions_dir),
+    )
+
+    trace_hook = SimpleTraceHook(
+        session_id=session_id,
+        traces_dir=settings.traces_dir,
+        console=console,
+        show_in_cli=show_traces_in_cli,
+    )
+
+    tools = [
+        *create_memory_tools(db),
+        *create_literature_tools(db, ncbi_email=settings.ncbi_email),
+    ]
+
+    agent = Agent(
+        model=model,
+        tools=tools,
+        system_prompt=SYSTEM_PROMPT,
+        session_manager=session_manager,
+        agent_id="rehab_agent",
+        name="Rehab Agent",
+        hooks=[trace_hook],
+        # Suppress raw stdout streaming so the CLI can render formatted Markdown cleanly.
+        callback_handler=None,
+    )
+
+    return agent, trace_hook

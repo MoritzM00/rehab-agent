@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Secrets & local health data (NEVER commit these!)
+.env
+data/
+
+# OS
+.DS_Store

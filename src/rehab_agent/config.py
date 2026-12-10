@@ -1,0 +1,57 @@
+"""Application configuration loaded from environment variables / .env."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Runtime settings for rehab-agent."""
+
+    gemini_api_key: str
+    gemini_model_id: str
+    data_dir: Path
+    ncbi_email: str | None = None
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "rehab.db"
+
+    @property
+    def sessions_dir(self) -> Path:
+        return self.data_dir / "sessions"
+
+    @property
+    def traces_dir(self) -> Path:
+        return self.data_dir / "traces"
+
+    def ensure_dirs(self) -> None:
+        """Create local storage directories with owner-only permissions (0700)."""
+        for directory in (self.data_dir, self.sessions_dir, self.traces_dir):
+            directory.mkdir(parents=True, exist_ok=True)
+            directory.chmod(0o700)
+
+
+def load_settings(env_path: Path | None = None) -> Settings:
+    """Load settings from .env and environment variables."""
+    if env_path is not None:
+        load_dotenv(dotenv_path=env_path, override=False)
+    else:
+        load_dotenv(override=False)
+
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    model_id = os.getenv("GEMINI_MODEL_ID", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+    raw_data_dir = os.getenv("REHAB_DATA_DIR", "./data").strip() or "./data"
+    ncbi_email = os.getenv("NCBI_EMAIL", "").strip() or None
+
+    return Settings(
+        gemini_api_key=api_key,
+        gemini_model_id=model_id,
+        data_dir=Path(raw_data_dir).expanduser().resolve(),
+        ncbi_email=ncbi_email,
+    )

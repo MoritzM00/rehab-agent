@@ -1,0 +1,82 @@
+"""Unit tests for local JSONL tracing hook and agent wiring."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+from rich.console import Console
+
+from rehab_agent.agent import create_rehab_agent
+from rehab_agent.config import Settings
+from rehab_agent.db import RehabDatabase
+from rehab_agent.tracing import SimpleTraceHook, read_trace_events
+
+
+def test_simple_trace_hook_writes_jsonl(tmp_path: Path) -> None:
+    console = Console(record=True)
+    hook = SimpleTraceHook(
+        session_id="test-session",
+        traces_dir=tmp_path / "traces",
+        console=console,
+        show_in_cli=True,
+    )
+
+    hook.on_before_invocation(SimpleNamespace())
+    hook.on_before_tool(
+        SimpleNamespace(
+            tool_use={
+                "toolUseId": "tu-1",
+                "name": "search_pubmed",
+                "input": {"query": "supraspinatus tendinopathy"},
+            }
+        )
+    )
+    hook.on_after_tool(
+        SimpleNamespace(
+            tool_use={"toolUseId": "tu-1", "name": "search_pubmed"},
+            result={"status": "success", "content": [{"text": '{"count": 2}'}]},
+            exception=None,
+            duration=0.345,
+        )
+    )
+    hook.on_after_invocation(SimpleNamespace(result=SimpleNamespace(stop_reason="end_turn")))
+
+    events = read_trace_events(hook.trace_file)
+    assert [e["event"] for e in events] == [
+        "invocation_start",
+        "tool_start",
+        "tool_end",
+        "invocation_end",
+    ]
+    assert events[1]["tool_name"] == "search_pubmed"
+    assert events[2]["duration_ms"] == 345.0
+    assert "search_pubmed" in console.export_text()
+
+
+def test_create_rehab_agent_wires_tools_and_hooks(tmp_path: Path) -> None:
+    settings = Settings(
+        gemini_api_key="fake-test-key",
+        gemini_model_id="gemini-3.8-flash",
+        data_dir=tmp_path / "data",
+    )
+    db = RehabDatabase(settings.db_path)
+
+    agent, trace_hook = create_rehab_agent(
+        settings=settings,
+        db=db,
+        session_id="wiring-check",
+        show_traces_in_cli=False,
+    )
+
+    assert agent is not None
+    assert trace_hook.session_id == "wiring-check"
+    registered_tools = set(agent.tool_names)
+    assert registered_tools == {
+        "get_patient_context",
+        "save_condition",
+        "save_rehab_plan",
+        "log_checkin",
+        "search_pubmed",
+        "fetch_paper_details",
+    }
