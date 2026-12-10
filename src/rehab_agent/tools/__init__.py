@@ -1,4 +1,4 @@
-"""Tool modules for rehab-agent (memory, literature, and future V2 YouTube tools)."""
+"""Tool modules for rehab-agent (memory, literature, and future KB / YouTube tools)."""
 
 from rehab_agent.tools.literature import create_literature_tools
 from rehab_agent.tools.memory import create_memory_tools

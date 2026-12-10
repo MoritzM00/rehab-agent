@@ -43,6 +43,7 @@ You bring a **medical doctor's or physiotherapist's diagnosis** (this tool does 
 ## CLI Commands
 
 - `/context` — view saved conditions, plans, and recent check-ins in your local SQLite DB
+- `/usage` — view per-turn and cumulative token usage for the current session
 - `/traces` — inspect recent tool calls from the current session's trace log
 - `/sessions` — list saved local conversation sessions
 - `/new [name]` — start a fresh conversation session
