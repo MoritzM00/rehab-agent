@@ -40,12 +40,27 @@ You bring a **medical doctor's or physiotherapist's diagnosis** (this tool does 
    uv run rehab-agent --session shoulder-rehab
    ```
 
-## CLI Commands
+## CLI Usage
+
+### Shell subcommands
+
+Run `uv run rehab-agent --help` for full options. Inspection commands work offline without an API key:
+
+- `uv run rehab-agent` (or `chat -s <name>`) — launch or resume an interactive chat session
+- `uv run rehab-agent context` — print saved conditions, latest plans, and recent check-ins
+- `uv run rehab-agent kb [slug]` — list saved Topic Knowledge Bases, or render a specific topic's Markdown
+- `uv run rehab-agent sessions` — list saved local conversation sessions
+- `uv run rehab-agent usage [session]` — show per-turn and cumulative token usage (defaults to latest trace)
+- `uv run rehab-agent traces [session]` — show recent tool-call traces (defaults to latest trace)
+
+### Interactive slash commands
 
 - `/context` — view saved conditions, plans, and recent check-ins in your local SQLite DB
+- `/kb` — list saved Topic Knowledge Base Markdown files and freshness status
 - `/usage` — view per-turn and cumulative token usage for the current session
 - `/traces` — inspect recent tool calls from the current session's trace log
 - `/sessions` — list saved local conversation sessions
+- `/resume <name>` — resume an existing saved conversation session (with Tab completion)
 - `/new [name]` — start a fresh conversation session
 - `/help` — show commands
 - `/quit` — exit

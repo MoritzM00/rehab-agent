@@ -8,7 +8,9 @@ dependencies = [
     "strands-agents[gemini]>=1.0.0",
     "httpx>=0.28.0",
     "python-dotenv>=1.0.1",
+    "prompt-toolkit>=3.0.48",
     "rich>=13.9.0",
+    "typer>=0.15.0",
 ]
 
 [project.scripts]
