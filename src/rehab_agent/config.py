@@ -30,9 +30,13 @@ class Settings:
     def traces_dir(self) -> Path:
         return self.data_dir / "traces"
 
+    @property
+    def kb_dir(self) -> Path:
+        return self.data_dir / "kb"
+
     def ensure_dirs(self) -> None:
         """Create local storage directories with owner-only permissions (0700)."""
-        for directory in (self.data_dir, self.sessions_dir, self.traces_dir):
+        for directory in (self.data_dir, self.sessions_dir, self.traces_dir, self.kb_dir):
             directory.mkdir(parents=True, exist_ok=True)
             directory.chmod(0o700)
 

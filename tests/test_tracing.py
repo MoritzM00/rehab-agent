@@ -108,10 +108,14 @@ def test_create_rehab_agent_wires_tools_and_hooks(tmp_path: Path) -> None:
     assert trace_hook.session_id == "wiring-check"
     registered_tools = set(agent.tool_names)
     assert registered_tools == {
-        "get_patient_context",
+        "get_patient_overview",
+        "get_condition_details",
         "save_condition",
         "save_rehab_plan",
         "log_checkin",
+        "list_topic_kbs",
+        "read_topic_kb",
+        "save_topic_kb",
         "search_pubmed",
         "fetch_paper_details",
     }
