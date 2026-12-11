@@ -14,20 +14,22 @@ def create_memory_tools(db: RehabDatabase) -> list[Any]:
     """Build Strands @tool functions bound to the given local RehabDatabase."""
 
     @tool
-    def get_patient_context(include_resolved: bool = False) -> str:
-        """Retrieve the user's saved medical diagnoses, latest rehab plans, and recent symptom check-ins.
+    def get_patient_overview(include_resolved: bool = False) -> str:
+        """Retrieve a compact Tier-1 index of the user's saved diagnoses, precautions, and latest activity.
 
-        Call this at the start of a conversation or whenever referencing prior issues,
-        precautions, equipment, or past flare-ups.
+        Call this at the start of a session to see all active conditions, doctor precautions,
+        available equipment, latest plan titles, and last check-in pain scores without loading
+        full plan prose. Use `get_condition_details` to pull the full plan and recent check-ins
+        only for the specific condition being discussed.
 
         Args:
             include_resolved: If True, also include conditions marked as resolved.
 
         Returns:
-            A formatted JSON summary of stored conditions, latest plans, and recent check-ins.
+            A compact JSON overview of stored conditions.
         """
-        snapshot = db.get_patient_snapshot(include_resolved=include_resolved)
-        if not snapshot:
+        overview = db.get_patient_overview(include_resolved=include_resolved)
+        if not overview:
             return json.dumps(
                 {
                     "status": "empty",
@@ -36,7 +38,31 @@ def create_memory_tools(db: RehabDatabase) -> list[Any]:
                 },
                 indent=2,
             )
-        return json.dumps({"status": "ok", "records": snapshot}, indent=2)
+        return json.dumps({"status": "ok", "conditions": overview}, indent=2)
+
+    @tool
+    def get_condition_details(condition_id: int, recent_checkins: int = 5) -> str:
+        """Retrieve Tier-2 full details for one specific condition (latest plan, verified sources, recent check-ins).
+
+        Call this only for the condition currently being discussed or adjusted, after reviewing
+        `get_patient_overview`.
+
+        Args:
+            condition_id: The integer ID of the condition from `get_patient_overview` or `save_condition`.
+            recent_checkins: Maximum number of recent check-ins to include (clamped between 1 and 20).
+
+        Returns:
+            JSON object with full condition fields, latest plan (with verified source links),
+            compact plan version history, and recent check-ins.
+        """
+        limit = max(1, min(int(recent_checkins), 20))
+        details = db.get_condition_details(condition_id, recent_checkins=limit)
+        if details is None:
+            return json.dumps(
+                {"status": "not_found", "error": f"Condition ID {condition_id} not found."},
+                indent=2,
+            )
+        return json.dumps({"status": "ok", **details}, indent=2)
 
     @tool
     def save_condition(
@@ -89,18 +115,24 @@ def create_memory_tools(db: RehabDatabase) -> list[Any]:
         action_plan_md: str,
         cited_sources: list[str] | None = None,
     ) -> str:
-        """Save a versioned 2-pillar rehab plan for a stored condition.
+        """Save a versioned, personalized 2-pillar rehab plan for a stored condition.
+
+        Every PMID or DOI passed in `cited_sources` is strictly verified against the local
+        `paper_cache` (unverified or invented IDs are rejected). An empty list is allowed for
+        minor plan tweaks (e.g., adjusting sets/reps), but triggers an evidence warning if the
+        plan has no attached sources.
 
         Args:
-            condition_id: The integer ID of the condition from save_condition or get_patient_context.
+            condition_id: The integer ID of the condition from `save_condition` or `get_patient_overview`.
             title: Concise plan title (e.g., "Supraspinatus Tendinopathy - Phase 1 & 2").
-            understanding_md: Markdown for Pillar 1 (Understanding: mechanism, load principles, timelines, stop rules).
-            action_plan_md: Markdown for Pillar 2 (Action Plan: phased exercises, why each exercise helps, sets/reps/RPE, progression).
-            cited_sources: List of verified PMIDs or DOIs actually retrieved via literature tools (e.g., ["PMID:32456789"]).
+            understanding_md: Personalized Pillar 1 Markdown (why, irritability, cross-condition interactions, stop rules).
+            action_plan_md: Personalized Pillar 2 Markdown (phased exercises, why each exercise helps, sets/reps/RPE, progression).
+            cited_sources: Optional list of verified PMIDs or DOIs already fetched via literature tools (e.g., ["PMID:32456789"]).
 
         Returns:
-            JSON representation of the saved versioned plan.
+            JSON representation of the saved versioned plan including verified source links.
         """
+        prior_plan = db.get_latest_plan(condition_id)
         try:
             plan = db.save_plan(
                 condition_id=condition_id,
@@ -108,10 +140,24 @@ def create_memory_tools(db: RehabDatabase) -> list[Any]:
                 understanding_md=understanding_md,
                 action_plan_md=action_plan_md,
                 cited_sources=cited_sources or [],
+                require_verified_sources=True,
             )
-            return json.dumps({"status": "saved", "plan": plan}, indent=2)
         except ValueError as exc:
             return json.dumps({"status": "error", "error": str(exc)}, indent=2)
+
+        payload: dict[str, Any] = {"status": "saved", "plan": plan}
+        if not plan.get("verified_sources"):
+            if prior_plan and prior_plan.get("verified_sources"):
+                payload["evidence_warning"] = (
+                    "Plan saved without cited_sources on this revision. "
+                    "Previous plan version had verified sources; pass them explicitly if still applicable."
+                )
+            else:
+                payload["evidence_warning"] = (
+                    "Plan saved with no verified cited_sources. For a new clinical rehab plan, "
+                    "search PubMed and attach verified PMIDs/DOIs."
+                )
+        return json.dumps(payload, indent=2)
 
     @tool
     def log_checkin(
@@ -148,4 +194,10 @@ def create_memory_tools(db: RehabDatabase) -> list[Any]:
         except ValueError as exc:
             return json.dumps({"status": "error", "error": str(exc)}, indent=2)
 
-    return [get_patient_context, save_condition, save_rehab_plan, log_checkin]
+    return [
+        get_patient_overview,
+        get_condition_details,
+        save_condition,
+        save_rehab_plan,
+        log_checkin,
+    ]

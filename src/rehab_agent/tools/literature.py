@@ -11,6 +11,7 @@ import httpx
 from strands import tool
 
 from rehab_agent.db import RehabDatabase
+from rehab_agent.identifiers import parse_identifier
 
 PUBMED_ESEARCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
 PUBMED_EFETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
@@ -21,32 +22,7 @@ HIGH_EVIDENCE_FILTER = (
     '"Systematic Review"[pt] OR "Meta-Analysis"[pt] OR "Review"[pt])'
 )
 
-_PMID_RE = re.compile(r"^(?:pmid\s*[:#]?\s*)?(\d{5,9})$", re.IGNORECASE)
-_PUBMED_URL_RE = re.compile(r"pubmed\.ncbi\.nlm\.nih\.gov/(\d{5,9})", re.IGNORECASE)
-_DOI_RE = re.compile(r"(10\.\d{4,9}/[^\s\"'<>]+)", re.IGNORECASE)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
-
-
-def parse_identifier(raw: str) -> tuple[str, str] | None:
-    """Normalize a PMID, PubMed URL, DOI, or DOI URL into ('pmid'|'doi', clean_value)."""
-    text = raw.strip()
-    if not text:
-        return None
-
-    url_match = _PUBMED_URL_RE.search(text)
-    if url_match:
-        return ("pmid", url_match.group(1))
-
-    pmid_match = _PMID_RE.match(text)
-    if pmid_match:
-        return ("pmid", pmid_match.group(1))
-
-    doi_match = _DOI_RE.search(text)
-    if doi_match:
-        doi = doi_match.group(1).rstrip(".,;)")
-        return ("doi", doi.lower())
-
-    return None
 
 
 def parse_pubmed_xml(xml_text: str) -> list[dict[str, Any]]:

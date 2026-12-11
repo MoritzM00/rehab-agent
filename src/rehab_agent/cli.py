@@ -15,6 +15,7 @@ from rich.table import Table
 from rehab_agent.agent import create_rehab_agent
 from rehab_agent.config import Settings, load_settings
 from rehab_agent.db import RehabDatabase
+from rehab_agent.kb import TopicKnowledgeBase
 from rehab_agent.tracing import SimpleTraceHook, read_trace_events, summarize_session_usage
 
 _SESSION_SAFE_RE = re.compile(r"[^a-zA-Z0-9_-]+")
@@ -60,6 +61,7 @@ def _print_help(console: Console) -> None:
     table.add_column("Command", style="bold")
     table.add_column("Description")
     table.add_row("/context", "Show saved diagnoses, latest plans, and recent check-ins in SQLite")
+    table.add_row("/kb", "List saved Topic Knowledge Base Markdown files and freshness status")
     table.add_row("/usage", "Show per-turn and cumulative token usage for the current session")
     table.add_row("/traces", "Show recent tool-call traces for the current session")
     table.add_row("/sessions", "List saved local conversation sessions")
@@ -109,6 +111,48 @@ def _print_context(console: Console, db: RehabDatabase) -> None:
             )
 
         console.print(Panel("\n".join(lines), border_style="green"))
+
+
+def _print_kb(console: Console, kb: TopicKnowledgeBase) -> None:
+    topics = kb.list_topics()
+    if not topics:
+        console.print(f"[dim]No Topic Knowledge Bases saved yet in {kb.kb_dir}.[/dim]")
+        return
+
+    table = Table(
+        title=f"Topic Knowledge Bases ({kb.kb_dir})",
+        show_header=True,
+        header_style="bold cyan",
+    )
+    table.add_column("Slug", style="bold")
+    table.add_column("Topic")
+    table.add_column("Rev", justify="right", style="dim")
+    table.add_column("Evidence Tier")
+    table.add_column("Sources", justify="right")
+    table.add_column("Verified")
+    table.add_column("Status")
+
+    for item in topics:
+        if not item["file_exists"]:
+            status = "[bold red]missing file[/bold red]"
+        elif item["is_stale"]:
+            status = f"[bold yellow]stale ({item['age_days']}d)[/bold yellow]"
+        elif item["is_low_evidence"]:
+            status = "[yellow]fresh · lower tier[/yellow]"
+        else:
+            status = f"[green]fresh ({item['age_days']}d)[/green]"
+
+        table.add_row(
+            str(item["slug"]),
+            str(item["topic"]),
+            f"r{item['revision']}",
+            str(item["evidence_tier"]),
+            str(item["source_count"]),
+            str(item["last_verified_at"]),
+            status,
+        )
+
+    console.print(table)
 
 
 def _print_traces(console: Console, trace_hook: SimpleTraceHook) -> None:
@@ -220,6 +264,7 @@ def main() -> None:
     settings = load_settings()
     settings.ensure_dirs()
     db = RehabDatabase(settings.db_path)
+    kb = TopicKnowledgeBase(db, settings.kb_dir)
 
     session_id = _sanitize_session_id(args.session) if args.session else _default_session_id()
 
@@ -260,6 +305,9 @@ def main() -> None:
                 continue
             if cmd == "/context":
                 _print_context(console, db)
+                continue
+            if cmd == "/kb":
+                _print_kb(console, kb)
                 continue
             if cmd == "/usage":
                 _print_usage(console, trace_hook)

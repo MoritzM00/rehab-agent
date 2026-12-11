@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from rehab_agent.db import SCHEMA_VERSION, RehabDatabase
+from rehab_agent.db import SCHEMA_SQL, SCHEMA_VERSION, RehabDatabase
 
 
 def test_condition_plan_and_checkin_lifecycle(tmp_path: Path) -> None:
@@ -134,3 +134,153 @@ def test_schema_version_and_idempotent_migration(tmp_path: Path) -> None:
 
     with pytest.raises(RuntimeError, match="newer than supported"):
         RehabDatabase(db_path)
+
+
+def test_schema_v1_to_v2_migration_preserves_existing_data(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy_v1.db"
+
+    # Build a true v1 database before opening it with v2 RehabDatabase.
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(SCHEMA_SQL)
+        conn.execute(
+            """
+            INSERT INTO conditions (
+                diagnosis, body_area, side, onset_notes,
+                doctor_precautions, equipment, status, created_at, updated_at
+            ) VALUES (
+                'Lumbar disc bulge', 'lumbar spine', 'unspecified', '6 months',
+                'Avoid heavy spinal flexion under load', 'bands', 'active',
+                '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'
+            )
+            """
+        )
+        conn.execute("PRAGMA user_version = 1;")
+        conn.commit()
+
+    db = RehabDatabase(db_path)
+    assert db.get_schema_version() == SCHEMA_VERSION
+    conditions = db.list_conditions()
+    assert len(conditions) == 1
+    assert conditions[0]["diagnosis"] == "Lumbar disc bulge"
+
+    # New v2 tables exist and are usable.
+    with sqlite3.connect(db_path) as conn:
+        tables = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+    assert {"kb_topics", "kb_sources", "plan_sources"}.issubset(tables)
+
+    # Re-opening is idempotent.
+    reopened = RehabDatabase(db_path)
+    assert reopened.get_schema_version() == SCHEMA_VERSION
+    assert len(reopened.list_conditions()) == 1
+
+
+def test_progressive_disclosure_overview_and_condition_details(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "rehab.db")
+    db.cache_paper(
+        {
+            "pmid": "32456789",
+            "doi": "10.2519/jospt.2020.9123",
+            "title": "Rotator Cuff Tendinopathy Clinical Practice Guideline",
+            "authors": "Smith J",
+            "journal": "JOSPT",
+            "pub_year": "2020",
+            "pub_types": "Practice Guideline",
+            "abstract": "Progressive loading is first-line care.",
+            "url": "https://pubmed.ncbi.nlm.nih.gov/32456789/",
+        }
+    )
+
+    shoulder = db.upsert_condition(
+        diagnosis="Shoulder impingement",
+        body_area="shoulder",
+        side="right",
+        doctor_precautions="Avoid painful end-range overhead pressing",
+        equipment="resistance bands, dumbbells",
+    )
+    back = db.upsert_condition(
+        diagnosis="Lumbar disc bulge",
+        body_area="lumbar spine",
+        side="unspecified",
+        doctor_precautions="Avoid heavy loaded spinal flexion",
+        equipment="resistance bands",
+    )
+
+    db.save_plan(
+        condition_id=shoulder["id"],
+        title="Shoulder Phase 1",
+        understanding_md="LONG_SHOULDER_UNDERSTANDING_BLOB",
+        action_plan_md="LONG_SHOULDER_ACTION_PLAN_BLOB",
+        cited_sources=["PMID:32456789"],
+        require_verified_sources=True,
+    )
+    db.save_plan(
+        condition_id=shoulder["id"],
+        title="Shoulder Phase 2",
+        understanding_md="LONG_SHOULDER_V2_UNDERSTANDING",
+        action_plan_md="LONG_SHOULDER_V2_ACTION",
+        cited_sources=["10.2519/jospt.2020.9123"],
+        require_verified_sources=True,
+    )
+    db.add_checkin(
+        condition_id=shoulder["id"],
+        pain_during=2,
+        pain_24h=1,
+        completed_summary="Band ER 3x12",
+    )
+
+    # Tier 1 overview: includes BOTH conditions & precautions, excludes full plan markdown blobs.
+    overview = db.get_patient_overview()
+    assert len(overview) == 2
+    by_id = {item["condition_id"]: item for item in overview}
+    assert by_id[back["id"]]["doctor_precautions"] == "Avoid heavy loaded spinal flexion"
+    assert by_id[shoulder["id"]]["latest_plan"]["version"] == 2
+    assert by_id[shoulder["id"]]["latest_plan"]["title"] == "Shoulder Phase 2"
+    assert by_id[shoulder["id"]]["latest_plan"]["cited_source_count"] == 1
+    assert "understanding_md" not in by_id[shoulder["id"]]["latest_plan"]
+    assert "action_plan_md" not in by_id[shoulder["id"]]["latest_plan"]
+    assert by_id[shoulder["id"]]["last_checkin"]["pain_during"] == 2
+
+    # Tier 2 details: full latest plan + verified source URLs + compact plan history for one condition.
+    details = db.get_condition_details(shoulder["id"])
+    assert details is not None
+    assert details["latest_plan"]["understanding_md"] == "LONG_SHOULDER_V2_UNDERSTANDING"
+    assert details["latest_plan"]["cited_sources"] == ["PMID:32456789"]
+    assert len(details["latest_plan"]["verified_sources"]) == 1
+    assert details["latest_plan"]["verified_sources"][0]["url"] == (
+        "https://pubmed.ncbi.nlm.nih.gov/32456789/"
+    )
+    assert [p["version"] for p in details["plan_history"]] == [2, 1]
+    assert len(details["recent_checkins"]) == 1
+
+
+def test_save_plan_strict_source_verification(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "rehab.db")
+    cond = db.upsert_condition(diagnosis="Tennis elbow", body_area="elbow", side="right")
+
+    with pytest.raises(ValueError, match="Unverified cited_sources"):
+        db.save_plan(
+            condition_id=cond["id"],
+            title="Plan with uncached source",
+            understanding_md="Tendon overview",
+            action_plan_md="Isometrics",
+            cited_sources=["PMID:99999999"],
+            require_verified_sources=True,
+        )
+
+    # Empty cited_sources is allowed even when require_verified_sources=True.
+    plan = db.save_plan(
+        condition_id=cond["id"],
+        title="Minor rep adjustment",
+        understanding_md="Keep steady load",
+        action_plan_md="Increase to 3x12",
+        cited_sources=[],
+        require_verified_sources=True,
+    )
+    assert plan["version"] == 1
+    assert plan["cited_sources"] == []
+    assert plan["verified_sources"] == []

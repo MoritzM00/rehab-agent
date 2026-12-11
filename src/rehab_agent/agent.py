@@ -9,8 +9,9 @@ from strands.session.file_session_manager import FileSessionManager
 
 from rehab_agent.config import Settings
 from rehab_agent.db import RehabDatabase
+from rehab_agent.kb import TopicKnowledgeBase
 from rehab_agent.prompts import SYSTEM_PROMPT
-from rehab_agent.tools import create_literature_tools, create_memory_tools
+from rehab_agent.tools import create_kb_tools, create_literature_tools, create_memory_tools
 from rehab_agent.tracing import SimpleTraceHook
 
 
@@ -50,8 +51,11 @@ def create_rehab_agent(
         show_in_cli=show_traces_in_cli,
     )
 
+    kb = TopicKnowledgeBase(db, settings.kb_dir)
+
     tools = [
         *create_memory_tools(db),
+        *create_kb_tools(kb),
         *create_literature_tools(db, ncbi_email=settings.ncbi_email),
     ]
 
