@@ -34,6 +34,10 @@ class Settings:
     def kb_dir(self) -> Path:
         return self.data_dir / "kb"
 
+    @property
+    def history_path(self) -> Path:
+        return self.data_dir / ".cli_history"
+
     def ensure_dirs(self) -> None:
         """Create local storage directories with owner-only permissions (0700)."""
         for directory in (self.data_dir, self.sessions_dir, self.traces_dir, self.kb_dir):

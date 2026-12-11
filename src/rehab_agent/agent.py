@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 from rich.console import Console
 from strands import Agent
 from strands.models.gemini import GeminiModel
@@ -22,6 +25,7 @@ def create_rehab_agent(
     session_id: str,
     console: Console | None = None,
     show_traces_in_cli: bool = True,
+    callback_handler: Callable[..., Any] | None = None,
 ) -> tuple[Agent, SimpleTraceHook]:
     """Create a configured Strands Agent backed by Gemini and local storage."""
     if not settings.gemini_api_key:
@@ -67,8 +71,8 @@ def create_rehab_agent(
         agent_id="rehab_agent",
         name="Rehab Agent",
         hooks=[trace_hook],
-        # Suppress raw stdout streaming so the CLI can render formatted Markdown cleanly.
-        callback_handler=None,
+        # Default to None to suppress raw stdout streaming; CLI passes a Rich Live handler.
+        callback_handler=callback_handler,
     )
 
     return agent, trace_hook
