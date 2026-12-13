@@ -1,79 +1,223 @@
-# rehab-agent
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.png">
+    <img alt="rehab-agent" src="docs/assets/logo-light.png" width="460">
+  </picture>
+</p>
 
-A local-first, evidence-informed physiotherapy & rehab AI agent built with **Strands Agents** and **Google Gemini** (Free Tier).
+<p align="center">
+  <strong>Your local-first personal rehab agent that learns with your recovery and gets smarter every session.</strong>
+</p>
 
-## What V1 does
+<p align="center">
+  <a href="https://github.com/MoritzM00/rehab-agent/actions/workflows/ci.yml"><img src="https://github.com/MoritzM00/rehab-agent/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+">
+  <img src="https://img.shields.io/badge/Strands%20Agents-Gemini-0EA5E9" alt="Strands Agents + Gemini">
+  <img src="https://img.shields.io/badge/storage-local%20SQLite%20%2B%20Markdown-0D9488" alt="Local SQLite + Markdown">
+  <img src="https://img.shields.io/badge/code%20style-ruff%20%2B%20ty-1E293B" alt="Ruff + ty">
+</p>
 
-You bring a **medical doctor's or physiotherapist's diagnosis** (this tool does *not* diagnose). The agent helps you with two structured pillars:
+<p align="center">
+  <a href="#how-it-gets-smarter-every-session">How It Learns</a> ·
+  <a href="#the-two-pillar-approach">Two Pillars</a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#cli--interactive-repl">CLI &amp; Commands</a> ·
+  <a href="#privacy--clinical-boundaries">Privacy &amp; Safety</a> ·
+  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="docs/guide.md">User Guide</a> ·
+  <a href="ROADMAP.md">Roadmap</a>
+</p>
 
-1. **Understanding What You Need to Do (The "Why")** — explains the condition, tissue load principles, realistic timelines, aggravating patterns, and red-flag stop rules, grounded in PubMed systematic reviews & clinical practice guidelines.
-2. **How to Tackle It (The Exercises)** — builds a phased exercise plan where every movement links back to *why* it helps, exact sets/reps/tempo/pain guidelines, cues, and progression criteria.
+---
 
-### Architecture
+Most AI health chats start from scratch every time you open a new window. **`rehab-agent`** is built differently: bring a **doctor's or physiotherapist's diagnosis**, and it acts as a durable, evidence-grounded rehab partner that remembers *your* injuries, respects *your* clinician's precautions across every condition, distills peer-reviewed science into a reusable local Knowledge Base, and adapts your exercise plan as you log how your body actually responds.
 
-- **Agent SDK:** `strands-agents[gemini]` with `FileSessionManager` for local conversation persistence.
-- **Durable Local Memory (`./data/rehab.db`):** SQLite database storing your diagnoses (`conditions`), versioned 2-pillar `plans`, workout/pain `checkins`, cached literature (`paper_cache`), curated YouTube channels (`trusted_channels`), and cached video metadata/transcripts (`video_cache`).
-- **Literature Tools:** Free NCBI PubMed E-utilities search (prioritizing clinical guidelines & systematic reviews) + PMID/DOI verification (PubMed + Crossref fallback), cached locally in SQLite.
-- **Curated YouTube Tools:** Official YouTube Data API v3 search (prioritizing your configured trusted channels like E3 Rehab, Physiotutors, and Jeff Nippard) + transcript & chapter extraction (`youtube-transcript-api`) + automatic verification of PubMed/DOI citations linked in video descriptions.
-- **Topic Knowledge Base (`./data/kb/*.md`):** Patient-agnostic Markdown briefs grounded in verified PubMed papers and/or trusted-channel YouTube videos with deterministic frontmatter and freshness tracking.
-- **Simple Tracing:** Live CLI tool-call inspector + structured JSONL trace logs saved to `./data/traces/`.
+## How It Gets Smarter Every Session
 
-> **Privacy note:** While using the Google AI Studio Free Tier, avoid typing personal identifiers (real name, date of birth, raw medical letters). Use anonymized clinical context (e.g., *"left shoulder, diagnosed supraspinatus tendinopathy, 3 months"*).
+`rehab-agent` separates **what it learns about *you*** from **what it learns about *the science***—compounding both locally on your machine:
+
+```mermaid
+flowchart LR
+    A["Clinician Diagnosis<br/>& Precautions"] --> B["Personal Memory<br/>data/rehab.db"]
+    B --> C["KB-First Retrieval<br/>data/kb/*.md"]
+    C -->|"New or stale topic"| D["PubMed CPGs & Reviews<br/>+ Curated YouTube"]
+    D -->|"Verified PMIDs / DOIs / YT"| C
+    C --> E["Personalized 2-Pillar Plan<br/>(Why + Exercises + Video Demos)"]
+    E --> F["Workout & 24h Pain<br/>Check-ins"]
+    F -->|"Progressions, deloads,<br/>aggravating patterns"| B
+```
+
+1. **Learns *you* (Progressive Clinical Memory in `data/rehab.db`):** Tracks active diagnoses, doctor precautions, available equipment, versioned rehab plans (`v1`, `v2`, ...), and workout check-ins (`pain_during`, `pain_24h`, aggravating movements). Each turn starts lean with a Tier-1 overview across *all* conditions—so shoulder programming never violates a lumbar precaution—and pulls Tier-2 plan history only when needed.
+2. **Learns *the science* (Verified Topic Knowledge Bases in `data/kb/*.md`):** Whenever you explore a new condition, the agent searches PubMed (prioritizing clinical practice guidelines & systematic reviews) and optional curated YouTube rehab channels (`E3 Rehab`, `Physiotutors`, `Jeff Nippard`), verifies description PMIDs/DOIs, and writes a concise, patient-agnostic Markdown Knowledge Base with automatic YAML frontmatter, evidence-tier tagging, and a 180-day freshness window. Future sessions reuse that verified knowledge immediately—faster, cheaper, and sharper.
+
+<details>
+<summary><strong>See the difference: Session 1 vs. Week 4</strong></summary>
+
+**Session 1 — Onboarding a new diagnosis**
+> **You:** *"My physio diagnosed left supraspinatus tendinopathy (3 months). Pain is 4/10 with overhead pressing. I have bands and dumbbells at home, and my ortho also said to avoid heavy spinal flexion for an old L4/L5 disc issue."*
+>
+> **What `rehab-agent` does:**
+> 1. Checks `get_patient_overview` and `list_topic_kbs` (no prior history yet).
+> 2. Searches PubMed for rotator cuff / subacromial tendinopathy clinical guidelines and optionally pulls a verified `E3 Rehab` breakdown + exercise demos.
+> 3. Saves a patient-agnostic Topic KB to `data/kb/supraspinatus-tendinopathy.md` with verified PubMed/DOI & YouTube links.
+> 4. Saves both your diagnosis and cross-condition lumbar precaution in `data/rehab.db`, then delivers **Plan v1** (Pillar 1 + Pillar 2 with seated/supported exercise setups that protect your lower back).
+
+**Week 4 — Following up after check-ins**
+> **You:** *"Finished 3 sessions this week. Side-lying external rotation felt 1/10 during and 0/10 the next day, and scapular wall slides felt smooth. Ready to progress?"*
+>
+> **What `rehab-agent` does:**
+> 1. Calls `get_patient_overview` → immediately sees both active conditions, your lumbar precaution, Plan v1, and prior check-in trend.
+> 2. Reads your cached `data/kb/supraspinatus-tendinopathy.md` (fresh, high-tier evidence — zero wasted PubMed calls).
+> 3. Logs the check-in (`pain_during=1`, `pain_24h=0`), confirms you met the progression criteria, and saves **Plan v2** advancing into Phase 2 loaded elevation with verified form-demo video links.
+
+</details>
+
+---
+
+## The Two-Pillar Approach
+
+Every rehab plan is structured around two connected pillars so you always understand *why* you're doing every rep:
+
+| Pillar 1 — Understanding ("The Why") | Pillar 2 — Action ("The Exercises") |
+| :--- | :--- |
+| Plain-English explanation of the diagnosis & tissue load capacity | Clear phases (Calm symptoms → Progressive strength → Return to sport) |
+| Core rehab principles (e.g., pain-monitoring rule: `<= 3/10` during, settles within 24h) | Every exercise linked directly back to Pillar 1 & retrieved evidence |
+| Cross-condition & doctor-precaution modifications | Exact sets, reps/holds, tempo, frequency, RPE, and pain cap |
+| Realistic recovery timelines & stop / red-flag rules | 2–3 execution cues, progression/regression criteria & verified video demos |
+| Grounded PubMed CPG / Systematic Review citations | Programmatic verification — invented PMIDs, DOIs, or video IDs are rejected |
+
+---
+
+## Key Capabilities
+
+- **Durable Compound Memory (`data/rehab.db`):** SQLite schema with versioned migrations storing conditions, versioned plans, pain/symptom check-ins, cached papers, cached YouTube transcripts/chapters, and trusted channels.
+- **Verified Topic Knowledge Bases (`data/kb/*.md`):** Patient-agnostic Markdown briefs with deterministic Python-rendered YAML frontmatter, evidence tiers (`clinical_practice_guideline`, `systematic_review_or_meta_analysis`, etc.), staleness alerts, and verified source footers.
+- **PubMed + Crossref Verification:** Free NCBI PubMed E-utilities search prioritizing clinical guidelines & systematic reviews, with PMID/DOI verification and Crossref fallback—all cached locally.
+- **Curated YouTube Research & Exercise Demos:** Prioritizes your local allowlist of trusted rehab channels (pre-seeded with **E3 Rehab**, **Physiotutors**, and **Jeff Nippard**), extracts timestamped chapters and transcripts, and automatically cross-checks PubMed/DOI citations linked in video descriptions.
+- **Polished Terminal Experience:** Built with `prompt_toolkit`, `Rich`, and `Typer`—featuring live Markdown streaming, Tab completion for slash commands and saved sessions, multi-line input (`Alt+Enter` / `Ctrl+J`), and a live status bar displaying model, context size, and cumulative token usage.
+- **Built-In Observability:** Live CLI tool-call trace stream plus local JSONL traces (`data/traces/`) and offline token/cost inspection commands.
+
+---
 
 ## Quickstart
 
-1. Install dependencies:
-   ```bash
-   uv sync
-   ```
+### Prerequisites
+- Python **3.11+** and [`uv`](https://docs.astral.sh/uv/)
+- A free [Google AI Studio API key](https://aistudio.google.com/apikey)
 
-2. Create your `.env` file and add your Google AI Studio API key:
-   ```bash
-   cp .env.example .env
-   ```
+### Setup & Run
 
-3. Run the CLI:
-   ```bash
-   uv run rehab-agent
-   ```
+```bash
+# 1. Install dependencies
+uv sync
 
-   Or resume a specific session:
-   ```bash
-   uv run rehab-agent --session shoulder-rehab
-   ```
+# 2. Configure your environment
+cp .env.example .env
+# Edit .env and add your GEMINI_API_KEY (plus optional YOUTUBE_API_KEY / NCBI_EMAIL)
 
-## CLI Usage
+# 3. Start an interactive rehab session
+uv run rehab-agent
+```
 
-### Shell subcommands
+Resume or name a specific session anytime:
 
-Run `uv run rehab-agent --help` for full options. Inspection commands work offline without an API key:
+```bash
+uv run rehab-agent --session shoulder-rehab
+```
 
-- `uv run rehab-agent` (or `chat -s <name>`) — launch or resume an interactive chat session
-- `uv run rehab-agent context` — print saved conditions, latest plans, and recent check-ins
-- `uv run rehab-agent kb [slug]` — list saved Topic Knowledge Bases, or render a specific topic's Markdown
-- `uv run rehab-agent channels [add|remove ...]` — list or manage configured trusted YouTube channels
-- `uv run rehab-agent sessions` — list saved local conversation sessions
-- `uv run rehab-agent usage [session]` — show per-turn and cumulative token usage (defaults to latest trace)
-- `uv run rehab-agent traces [session]` — show recent tool-call traces (defaults to latest trace)
+### Configuration (`.env`)
 
-### Interactive slash commands
+| Variable | Required | Default | Purpose |
+| :--- | :---: | :--- | :--- |
+| `GEMINI_API_KEY` | Yes | — | Google AI Studio API key for Gemini |
+| `GEMINI_MODEL_ID` | No | `gemini-3.8-flash` | Gemini model ID used by Strands Agents |
+| `YOUTUBE_API_KEY` | No | — | Optional YouTube Data API v3 key (10,000 free units/day) for curated channel & exercise video lookups |
+| `NCBI_EMAIL` | No | — | Polite contact email sent with NCBI PubMed E-utilities & Crossref requests |
+| `REHAB_DATA_DIR` | No | `./data` | Override directory for local SQLite DB, Topic KBs, sessions, and traces |
 
-- `/context` — view saved conditions, plans, and recent check-ins in your local SQLite DB
-- `/kb` — list saved Topic Knowledge Base Markdown files and freshness status
-- `/channels [add|remove ...]` — list or manage trusted YouTube channels
-- `/usage` — view per-turn and cumulative token usage for the current session
-- `/traces` — inspect recent tool calls from the current session's trace log
-- `/sessions` — list saved local conversation sessions
-- `/resume <name>` — resume an existing saved conversation session (with Tab completion)
-- `/new [name]` — start a fresh conversation session
-- `/help` — show commands
-- `/quit` — exit
+---
 
-## Roadmap (V2+)
+## CLI & Interactive REPL
 
-See [ROADMAP.md](ROADMAP.md) for the full plan, including:
+### Shell Subcommands
 
-- **V2:** Evolving local Knowledge Base (compound memory & lower token/API costs via KB-first lookup + SQLite FTS5)
-- **V3:** Curated YouTube search (E3 Rehab, Jeff Nippard, etc.) with transcript + description DOI verification
-- **V4:** Citation & contraindication verifier pass
-- **V5:** Local Ollama toggle, PII redaction, OpenTelemetry tracing (Phoenix / MLflow), and lightweight local Web UI
+Run `uv run rehab-agent --help` for full flags. Every inspection command below works **completely offline** without an API key:
+
+| Command | Offline | Description |
+| :--- | :---: | :--- |
+| `uv run rehab-agent` *(or `chat`)* | No | Launch or resume an interactive chat (`-s/--session <name>`, `--no-trace-output`) |
+| `uv run rehab-agent context` | Yes | Print saved diagnoses, doctor precautions, latest plans, and recent check-ins |
+| `uv run rehab-agent kb [slug]` | Yes | List saved Topic Knowledge Bases with freshness status, or render one topic |
+| `uv run rehab-agent channels [list\|add\|remove]` | Yes | List or manage trusted YouTube channels (`--handle`, `--channel-id`, `--focus`) |
+| `uv run rehab-agent sessions` | Yes | List saved local conversation sessions |
+| `uv run rehab-agent usage [session]` | Yes | Show per-turn and cumulative token usage (defaults to latest trace) |
+| `uv run rehab-agent traces [session]` | Yes | Inspect recent tool-call traces (defaults to latest trace) |
+
+### Interactive Slash Commands
+
+Inside the REPL, press **`Tab`** to autocomplete commands or session names, and **`Alt+Enter`** or **`Ctrl+J`** to insert a newline:
+
+| Command | Action |
+| :--- | :--- |
+| `/context` | View saved conditions, latest plans, and recent check-ins |
+| `/kb` | List Topic Knowledge Base Markdown files, evidence tier, and freshness |
+| `/channels [list\|add\|remove]` | View or edit your trusted YouTube channel allowlist (e.g., `/channels add "Squat University" @SquatUniversity`) |
+| `/usage` | Inspect per-turn and cumulative token/context usage for the current session |
+| `/traces` | View recent tool calls and durations from the current session trace |
+| `/sessions` | List saved local conversation sessions |
+| `/resume <name>` | Switch to an existing saved session (Tab-completed) |
+| `/new [name]` | Start a fresh conversation session |
+| `/help` · `/quit` | Show help table · Exit cleanly |
+
+---
+
+## Local Data Layout
+
+All personal rehab history stays on your machine under `./data/` (git-ignored, created with owner-only `0700` directory and `0600` file permissions):
+
+```text
+data/
+├── rehab.db          # SQLite: conditions, versioned plans, check-ins, paper/video caches, trusted channels
+├── kb/               # Patient-agnostic verified Topic Knowledge Bases (*.md)
+├── sessions/         # Local Strands conversation state (FileSessionManager)
+├── traces/           # Structured JSONL tool-call & token-usage logs (trace_<session>.jsonl)
+└── .cli_history      # Private prompt_toolkit input history (0600)
+```
+
+---
+
+## Privacy & Clinical Boundaries
+
+> [!IMPORTANT]
+> **Not a diagnostic tool.** Always bring a diagnosis from a licensed medical doctor or physiotherapist. If you experience red-flag symptoms (numbness, tingling, progressive weakness, severe acute instability/locking, unexplained night pain, systemic symptoms, or suspected fracture/rupture), stop training and seek prompt medical evaluation.
+
+> [!CAUTION]
+> **Free-Tier Privacy:** When using the Google AI Studio Free Tier, do **not** enter personally identifying information (real name, date of birth, clinician names, or raw medical letters). Use clean, anonymized clinical descriptions (e.g., *"left shoulder, diagnosed supraspinatus tendinopathy, 3 months, pain 4/10 overhead"*).
+
+---
+
+## Development
+
+```bash
+make sync          # Install runtime + dev dependencies (ruff, ty, pytest, pre-commit)
+make check         # Run full local CI suite: lint, format-check, typecheck, offline pytest
+make test          # Run fast offline pytest suite (tmp_path SQLite + mocked HTTP transports)
+make build         # Build sdist & wheel
+```
+
+See [docs/architecture.md](docs/architecture.md) for the module map, SQLite schema/migration conventions, and tool verification pipeline, and [docs/guide.md](docs/guide.md) for practical tips on longitudinal rehab tracking.
+
+---
+
+## Roadmap
+
+See [ROADMAP.md](ROADMAP.md) for full details:
+
+| Milestone | Status | Highlights |
+| :--- | :---: | :--- |
+| **V1 — Lean Foundation** | Shipped | Strands + Gemini agent, 2-pillar plans, SQLite memory, PubMed/Crossref tools, local JSONL tracing |
+| **V2 — Evolving Knowledge Base & UX** | Shipped | Verified `data/kb/*.md` Topic KBs, freshness/evidence tiers, Tier-1/Tier-2 progressive memory, `prompt_toolkit` + `Typer` CLI |
+| **V3 — Curated YouTube Research** | Shipped | Trusted channel allowlist, chapter/transcript extraction, auto-verified description PMIDs/DOIs, exercise video demos |
+| **V4 — Verification & Safety Critic** | Planned | Automated citation/contraindication critic pass, multi-week pain-trend progression insights |
+| **V5 — Local Models, Privacy & UI** | Planned | Local Ollama toggle & hybrid routing, pre-API PII redaction, OpenTelemetry export (Phoenix/MLflow), local Web UI |
