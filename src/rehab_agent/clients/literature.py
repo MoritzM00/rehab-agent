@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import Any
 
 import httpx
 
 from rehab_agent.storage.db import RehabDatabase
-from rehab_agent.utils.identifiers import parse_identifier
+from rehab_agent.utils.identifiers import canonical_paper_url, parse_identifier
 
 PUBMED_ESEARCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
 PUBMED_EFETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
@@ -21,6 +23,12 @@ HIGH_EVIDENCE_FILTER = (
 )
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _format_authors(author_names: list[str], *, max_authors: int = 3) -> str:
+    if len(author_names) > max_authors:
+        return ", ".join(author_names[:max_authors]) + " et al."
+    return ", ".join(author_names)
 
 
 def parse_pubmed_xml(xml_text: str) -> list[dict[str, Any]]:
@@ -54,10 +62,7 @@ def parse_pubmed_xml(xml_text: str) -> list[dict[str, Any]]:
                 author_names.append(f"{last} {initials}".strip())
             elif collective:
                 author_names.append(collective)
-        if len(author_names) > 3:
-            authors_str = ", ".join(author_names[:3]) + " et al."
-        else:
-            authors_str = ", ".join(author_names)
+        authors_str = _format_authors(author_names)
 
         # Publication types (signals evidence tier)
         pub_types_list = [
@@ -94,7 +99,7 @@ def parse_pubmed_xml(xml_text: str) -> list[dict[str, Any]]:
                 "pub_year": pub_year,
                 "pub_types": pub_types,
                 "abstract": abstract,
-                "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else "",
+                "url": canonical_paper_url(pmid=pmid),
             }
         )
 
@@ -122,10 +127,7 @@ def _parse_crossref_work(payload: dict[str, Any], doi: str) -> dict[str, Any]:
         for a in authors_raw
         if a.get("family")
     ]
-    if len(author_names) > 3:
-        authors_str = ", ".join(author_names[:3]) + " et al."
-    else:
-        authors_str = ", ".join(author_names)
+    authors_str = _format_authors(author_names)
 
     raw_abstract = msg.get("abstract") or ""
     clean_abstract = re.sub(r"\s+", " ", _HTML_TAG_RE.sub(" ", raw_abstract)).strip()
@@ -139,7 +141,7 @@ def _parse_crossref_work(payload: dict[str, Any], doi: str) -> dict[str, Any]:
         "pub_year": pub_year,
         "pub_types": str(msg.get("type") or ""),
         "abstract": clean_abstract,
-        "url": msg.get("URL") or f"https://doi.org/{doi.lower()}",
+        "url": msg.get("URL") or canonical_paper_url(doi=doi),
     }
 
 
@@ -169,10 +171,13 @@ class LiteratureClient:
             )
         }
 
-    def _get_client(self) -> tuple[httpx.Client, bool]:
+    @contextmanager
+    def _client(self) -> Generator[httpx.Client]:
         if self._http_client is not None:
-            return self._http_client, False
-        return httpx.Client(timeout=15.0, headers=self._headers, follow_redirects=True), True
+            yield self._http_client
+            return
+        with httpx.Client(timeout=15.0, headers=self._headers, follow_redirects=True) as client:
+            yield client
 
     def _ncbi_params(self, extra: dict[str, Any]) -> dict[str, Any]:
         params = {"tool": "rehab-agent", **extra}
@@ -243,8 +248,7 @@ class LiteratureClient:
             raise ValueError("Query cannot be empty.")
 
         limit = max(1, min(int(max_results), 8))
-        client, should_close = self._get_client()
-        try:
+        with self._client() as client:
             search_mode = "high_evidence_filter"
             pmids: list[str] = []
             if prioritize_reviews:
@@ -283,9 +287,6 @@ class LiteratureClient:
                 "count": len(formatted),
                 "papers": formatted,
             }
-        finally:
-            if should_close:
-                client.close()
 
     def fetch_paper(self, identifier: str) -> tuple[str, dict[str, Any]] | None:
         """Fetch a paper by PMID or DOI from cache, PubMed, or Crossref.
@@ -306,8 +307,7 @@ class LiteratureClient:
         if cached:
             return "local_cache", cached
 
-        client, should_close = self._get_client()
-        try:
+        with self._client() as client:
             if id_type == "pmid":
                 papers = self._efetch_pmids(client, [clean_id])
                 return ("pubmed", papers[0]) if papers else None
@@ -326,6 +326,3 @@ class LiteratureClient:
             paper = _parse_crossref_work(cr_resp.json(), clean_id)
             self.db.cache_paper(paper)
             return "crossref", paper
-        finally:
-            if should_close:
-                client.close()

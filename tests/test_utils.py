@@ -12,7 +12,11 @@ from rehab_agent.utils.fs import (
     touch_private_file,
     write_private_file_atomic,
 )
-from rehab_agent.utils.identifiers import format_canonical_citation, parse_identifier
+from rehab_agent.utils.identifiers import (
+    canonical_paper_url,
+    format_canonical_citation,
+    parse_identifier,
+)
 from rehab_agent.utils.time import utc_now
 
 
@@ -46,6 +50,9 @@ def test_format_canonical_citation_and_utc_now() -> None:
     assert format_canonical_citation(pmid="32456789", doi="10.1000/abc") == "PMID:32456789"
     assert format_canonical_citation(doi="10.1000/ABC") == "DOI:10.1000/abc"
     assert format_canonical_citation() == ""
+    assert canonical_paper_url(pmid="32456789") == "https://pubmed.ncbi.nlm.nih.gov/32456789/"
+    assert canonical_paper_url(doi="10.1000/ABC") == "https://doi.org/10.1000/abc"
+    assert canonical_paper_url() == ""
     assert parse_identifier("") is None
 
     ts_sec = utc_now()

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from strands import tool
 
 from rehab_agent.storage.kb import DEFAULT_REVIEW_AFTER_DAYS, TopicKnowledgeBase
+from rehab_agent.tools.responses import tool_error, tool_json
 
 
 def create_kb_tools(kb: TopicKnowledgeBase) -> list[Any]:
@@ -25,15 +25,12 @@ def create_kb_tools(kb: TopicKnowledgeBase) -> list[Any]:
         """
         topics = kb.list_topics()
         if not topics:
-            return json.dumps(
-                {
-                    "status": "empty",
-                    "message": "No Topic Knowledge Bases saved yet.",
-                    "topics": [],
-                },
-                indent=2,
+            return tool_json(
+                "empty",
+                message="No Topic Knowledge Bases saved yet.",
+                topics=[],
             )
-        return json.dumps({"status": "ok", "topics": topics}, indent=2)
+        return tool_json("ok", topics=topics)
 
     @tool
     def read_topic_kb(slug: str) -> str:
@@ -50,14 +47,8 @@ def create_kb_tools(kb: TopicKnowledgeBase) -> list[Any]:
         """
         entry = kb.read_topic(slug)
         if entry is None:
-            return json.dumps(
-                {
-                    "status": "not_found",
-                    "error": f"No Topic Knowledge Base found for '{slug}'.",
-                },
-                indent=2,
-            )
-        return json.dumps({"status": "ok", "kb": entry}, indent=2)
+            return tool_json("not_found", error=f"No Topic Knowledge Base found for '{slug}'.")
+        return tool_json("ok", kb=entry)
 
     @tool
     def save_topic_kb(
@@ -92,8 +83,8 @@ def create_kb_tools(kb: TopicKnowledgeBase) -> list[Any]:
                 slug=slug,
                 review_after_days=review_after_days,
             )
-            return json.dumps({"status": "saved", "kb": saved}, indent=2)
+            return tool_json("saved", kb=saved)
         except ValueError as exc:
-            return json.dumps({"status": "error", "error": str(exc)}, indent=2)
+            return tool_error(str(exc))
 
     return [list_topic_kbs, read_topic_kb, save_topic_kb]

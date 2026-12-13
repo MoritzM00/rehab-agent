@@ -15,7 +15,7 @@ from strands.hooks.events import (
 )
 from strands.hooks.registry import HookProvider, HookRegistry
 
-from rehab_agent.utils.fs import append_private_line
+from rehab_agent.utils.fs import append_private_line, ensure_private_dir
 from rehab_agent.utils.time import utc_now
 
 
@@ -60,8 +60,7 @@ class SimpleTraceHook(HookProvider):
         show_in_cli: bool = True,
     ) -> None:
         self.session_id = session_id
-        self.traces_dir = Path(traces_dir)
-        self.traces_dir.mkdir(parents=True, exist_ok=True)
+        self.traces_dir = ensure_private_dir(Path(traces_dir))
         self.trace_file = self.traces_dir / f"trace_{session_id}.jsonl"
         self.console = console or Console()
         self.show_in_cli = show_in_cli

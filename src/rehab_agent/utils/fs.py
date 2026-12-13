@@ -35,13 +35,10 @@ def touch_private_file(path: Path) -> Path:
 
 def append_private_line(path: Path, line: str) -> None:
     """Append a single UTF-8 line to a file, ensuring 0600 permissions on creation."""
-    is_new = not path.exists()
-    if is_new:
+    if not path.exists():
         touch_private_file(path)
     with path.open("a", encoding="utf-8") as handle:
         handle.write(line + "\n")
-    if is_new:
-        path.chmod(PRIVATE_FILE_MODE)
 
 
 def write_private_file_atomic(target: Path, content: str, *, prefix: str = ".tmp-") -> None:

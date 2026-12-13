@@ -79,12 +79,15 @@ class RichMarkdownStreamHandler:
         self._live: Live | None = None
         self._buffer: list[str] = []
 
+    @staticmethod
+    def _thinking_spinner() -> Spinner:
+        return Spinner("dots", text="[cyan]Thinking...[/cyan]")
+
     @contextmanager
     def turn(self) -> Generator[None, None, None]:
         self._buffer = []
-        spinner = Spinner("dots", text="[cyan]Thinking...[/cyan]")
         with Live(
-            spinner,
+            self._thinking_spinner(),
             console=self._console,
             refresh_per_second=12,
             transient=True,
@@ -112,7 +115,7 @@ class RichMarkdownStreamHandler:
             if preamble:
                 self._console.print(Markdown(preamble))
                 self._buffer = []
-            self._live.update(Spinner("dots", text="[cyan]Thinking...[/cyan]"))
+            self._live.update(self._thinking_spinner())
             return
 
         data = kwargs.get("data")

@@ -15,6 +15,10 @@ from rehab_agent.storage.kb import TopicKnowledgeBase
 from rehab_agent.tracing import read_trace_events, summarize_session_usage
 
 
+def _styled_table(title: str) -> Table:
+    return Table(title=title, show_header=True, header_style="bold cyan")
+
+
 def print_banner(console: Console, settings: Settings, session_id: str) -> None:
     console.print(
         Panel.fit(
@@ -30,7 +34,7 @@ def print_banner(console: Console, settings: Settings, session_id: str) -> None:
 
 
 def print_help(console: Console) -> None:
-    table = Table(title="CLI Commands", show_header=True, header_style="bold cyan")
+    table = _styled_table("CLI Commands")
     table.add_column("Command", style="bold")
     table.add_column("Description")
     for cmd, arg_hint, description in SLASH_COMMANDS:
@@ -95,11 +99,7 @@ def print_kb(console: Console, kb: TopicKnowledgeBase) -> None:
         console.print(f"[dim]No Topic Knowledge Bases saved yet in {kb.kb_dir}.[/dim]")
         return
 
-    table = Table(
-        title=f"Topic Knowledge Bases ({kb.kb_dir})",
-        show_header=True,
-        header_style="bold cyan",
-    )
+    table = _styled_table(f"Topic Knowledge Bases ({kb.kb_dir})")
     table.add_column("Slug", style="bold", no_wrap=True)
     table.add_column("Topic")
     table.add_column("Rev", justify="right", style="dim")
@@ -138,11 +138,7 @@ def print_traces(console: Console, trace_file: Path) -> None:
         console.print(f"[dim]No tool traces recorded yet ({trace_file}).[/dim]")
         return
 
-    table = Table(
-        title=f"Recent Tool Traces ({trace_file.name})",
-        show_header=True,
-        header_style="bold cyan",
-    )
+    table = _styled_table(f"Recent Tool Traces ({trace_file.name})")
     table.add_column("Time", style="dim")
     table.add_column("Event")
     table.add_column("Tool", style="bold")
@@ -173,11 +169,7 @@ def print_usage(console: Console, trace_file: Path, session_id: str) -> None:
         console.print("[dim]No token usage recorded for this session yet.[/dim]")
         return
 
-    table = Table(
-        title=f"Token Usage — {session_id}",
-        show_header=True,
-        header_style="bold cyan",
-    )
+    table = _styled_table(f"Token Usage — {session_id}")
     table.add_column("Turn", justify="right", style="dim")
     table.add_column("Time", style="dim")
     table.add_column("Cycles", justify="right")

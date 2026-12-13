@@ -15,6 +15,14 @@ from rehab_agent.utils.identifiers import format_canonical_citation, parse_ident
 from rehab_agent.utils.time import utc_now
 
 
+def _parse_json_list(raw: str | None) -> list[Any]:
+    try:
+        parsed = json.loads(raw or "[]")
+    except json.JSONDecodeError:
+        return []
+    return parsed if isinstance(parsed, list) else []
+
+
 class RehabDatabase:
     """Thin, transparent SQLite wrapper for local-first rehab data."""
 
@@ -67,6 +75,15 @@ class RehabDatabase:
                 f"version {SCHEMA_VERSION}."
             )
 
+    @staticmethod
+    def _require_condition(conn: sqlite3.Connection, condition_id: int) -> None:
+        existing = conn.execute(
+            "SELECT id FROM conditions WHERE id = ?",
+            (condition_id,),
+        ).fetchone()
+        if existing is None:
+            raise ValueError(f"Condition ID {condition_id} not found.")
+
     # ------------------------------------------------------------------
     # Conditions (doctor-diagnosed issues)
     # ------------------------------------------------------------------
@@ -85,18 +102,19 @@ class RehabDatabase:
     ) -> dict[str, Any]:
         """Insert a new condition or update an existing one by ID."""
         now = utc_now()
-        clean_side = side.strip().lower() or "unspecified"
-        clean_status = status.strip().lower() or "active"
+        fields = (
+            diagnosis.strip(),
+            body_area.strip(),
+            side.strip().lower() or "unspecified",
+            onset_notes.strip(),
+            doctor_precautions.strip(),
+            equipment.strip(),
+            status.strip().lower() or "active",
+        )
 
         with self._connect() as conn:
             if condition_id is not None:
-                existing = conn.execute(
-                    "SELECT id FROM conditions WHERE id = ?",
-                    (condition_id,),
-                ).fetchone()
-                if existing is None:
-                    raise ValueError(f"Condition ID {condition_id} not found.")
-
+                self._require_condition(conn, condition_id)
                 conn.execute(
                     """
                     UPDATE conditions
@@ -110,17 +128,7 @@ class RehabDatabase:
                         updated_at = ?
                     WHERE id = ?
                     """,
-                    (
-                        diagnosis.strip(),
-                        body_area.strip(),
-                        clean_side,
-                        onset_notes.strip(),
-                        doctor_precautions.strip(),
-                        equipment.strip(),
-                        clean_status,
-                        now,
-                        condition_id,
-                    ),
+                    (*fields, now, condition_id),
                 )
                 row_id = condition_id
             else:
@@ -132,17 +140,7 @@ class RehabDatabase:
                         created_at, updated_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (
-                        diagnosis.strip(),
-                        body_area.strip(),
-                        clean_side,
-                        onset_notes.strip(),
-                        doctor_precautions.strip(),
-                        equipment.strip(),
-                        clean_status,
-                        now,
-                        now,
-                    ),
+                    (*fields, now, now),
                 )
                 assert cursor.lastrowid is not None
                 row_id = int(cursor.lastrowid)
@@ -156,18 +154,10 @@ class RehabDatabase:
         *,
         include_resolved: bool = False,
     ) -> list[dict[str, Any]]:
-        if include_resolved:
-            rows = conn.execute(
-                "SELECT * FROM conditions ORDER BY updated_at DESC, id DESC"
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """
-                SELECT * FROM conditions
-                WHERE status != 'resolved'
-                ORDER BY updated_at DESC, id DESC
-                """
-            ).fetchall()
+        where_clause = "" if include_resolved else "WHERE status != 'resolved'"
+        rows = conn.execute(
+            f"SELECT * FROM conditions {where_clause} ORDER BY updated_at DESC, id DESC"
+        ).fetchall()
         return [dict(r) for r in rows]
 
     def list_conditions(self, *, include_resolved: bool = False) -> list[dict[str, Any]]:
@@ -206,12 +196,7 @@ class RehabDatabase:
         raw_sources = [s.strip() for s in (cited_sources or []) if s and s.strip()]
 
         with self._connect() as conn:
-            cond = conn.execute(
-                "SELECT id FROM conditions WHERE id = ?",
-                (condition_id,),
-            ).fetchone()
-            if cond is None:
-                raise ValueError(f"Condition ID {condition_id} not found.")
+            self._require_condition(conn, condition_id)
 
             verified_papers, unverified = self._resolve_verified_papers_in_conn(conn, raw_sources)
             if require_verified_sources and unverified:
@@ -316,11 +301,7 @@ class RehabDatabase:
         row: dict[str, Any],
         conn: sqlite3.Connection | None = None,
     ) -> dict[str, Any]:
-        raw = row.pop("cited_sources_json", "[]")
-        try:
-            row["cited_sources"] = json.loads(raw)
-        except json.JSONDecodeError:
-            row["cited_sources"] = []
+        row["cited_sources"] = _parse_json_list(row.pop("cited_sources_json", "[]"))
 
         if conn is not None and row.get("id") is not None:
             linked = conn.execute(
@@ -360,12 +341,7 @@ class RehabDatabase:
 
         now = utc_now()
         with self._connect() as conn:
-            cond = conn.execute(
-                "SELECT id FROM conditions WHERE id = ?",
-                (condition_id,),
-            ).fetchone()
-            if cond is None:
-                raise ValueError(f"Condition ID {condition_id} not found.")
+            self._require_condition(conn, condition_id)
 
             cursor = conn.execute(
                 """
@@ -403,25 +379,12 @@ class RehabDatabase:
         limit: int = 10,
     ) -> list[dict[str, Any]]:
         if condition_id is not None:
-            rows = conn.execute(
-                """
-                SELECT * FROM checkins
-                WHERE condition_id = ?
-                ORDER BY created_at DESC, id DESC
-                LIMIT ?
-                """,
-                (condition_id, limit),
-            ).fetchall()
+            query = "SELECT * FROM checkins WHERE condition_id = ? ORDER BY created_at DESC, id DESC LIMIT ?"
+            params: tuple[Any, ...] = (condition_id, limit)
         else:
-            rows = conn.execute(
-                """
-                SELECT * FROM checkins
-                ORDER BY created_at DESC, id DESC
-                LIMIT ?
-                """,
-                (limit,),
-            ).fetchall()
-        return [dict(r) for r in rows]
+            query = "SELECT * FROM checkins ORDER BY created_at DESC, id DESC LIMIT ?"
+            params = (limit,)
+        return [dict(r) for r in conn.execute(query, params).fetchall()]
 
     def list_checkins(
         self,
@@ -716,10 +679,7 @@ class RehabDatabase:
                 ).fetchone()
                 plan_summary: dict[str, Any] | None = None
                 if plan_row is not None:
-                    try:
-                        cited = json.loads(plan_row["cited_sources_json"] or "[]")
-                    except json.JSONDecodeError:
-                        cited = []
+                    cited = _parse_json_list(plan_row["cited_sources_json"])
                     plan_summary = {
                         "id": int(plan_row["id"]),
                         "version": int(plan_row["version"]),

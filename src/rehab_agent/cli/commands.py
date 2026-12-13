@@ -29,6 +29,26 @@ app = typer.Typer(
     no_args_is_help=False,
 )
 
+SessionOption = Annotated[
+    str | None,
+    typer.Option(
+        "--session",
+        "-s",
+        help="Session ID to create or resume (e.g. 'shoulder-rehab').",
+    ),
+]
+NoTraceOption = Annotated[
+    bool,
+    typer.Option(
+        "--no-trace-output",
+        help="Hide live tool-call lines in the CLI (traces still log to JSONL).",
+    ),
+]
+TraceSessionArg = Annotated[
+    str | None,
+    typer.Argument(help="Session ID to inspect (defaults to the most recent trace)."),
+]
+
 
 def _load_storage() -> tuple[Console, Settings, RehabDatabase]:
     console = Console()
@@ -55,19 +75,8 @@ def _resolve_trace_or_exit(
 @app.callback(invoke_without_command=True)
 def _root(
     ctx: typer.Context,
-    session: Annotated[
-        str | None,
-        typer.Option(
-            "--session", "-s", help="Session ID to create or resume (e.g. 'shoulder-rehab')."
-        ),
-    ] = None,
-    no_trace_output: Annotated[
-        bool,
-        typer.Option(
-            "--no-trace-output",
-            help="Hide live tool-call lines in the CLI (traces still log to JSONL).",
-        ),
-    ] = False,
+    session: SessionOption = None,
+    no_trace_output: NoTraceOption = False,
 ) -> None:
     """Launch the interactive rehab-agent chat (default when no subcommand is given)."""
     if ctx.invoked_subcommand is None:
@@ -76,19 +85,8 @@ def _root(
 
 @app.command()
 def chat(
-    session: Annotated[
-        str | None,
-        typer.Option(
-            "--session", "-s", help="Session ID to create or resume (e.g. 'shoulder-rehab')."
-        ),
-    ] = None,
-    no_trace_output: Annotated[
-        bool,
-        typer.Option(
-            "--no-trace-output",
-            help="Hide live tool-call lines in the CLI (traces still log to JSONL).",
-        ),
-    ] = False,
+    session: SessionOption = None,
+    no_trace_output: NoTraceOption = False,
 ) -> None:
     """Start or resume an interactive chat session."""
     start_chat(session=session, no_trace_output=no_trace_output)
@@ -135,12 +133,7 @@ def sessions() -> None:
 
 
 @app.command()
-def usage(
-    session: Annotated[
-        str | None,
-        typer.Argument(help="Session ID to inspect (defaults to the most recent trace)."),
-    ] = None,
-) -> None:
+def usage(session: TraceSessionArg = None) -> None:
     """Show per-turn and cumulative token usage for a session."""
     console = Console()
     settings = load_settings()
@@ -152,12 +145,7 @@ def usage(
 
 
 @app.command()
-def traces(
-    session: Annotated[
-        str | None,
-        typer.Argument(help="Session ID to inspect (defaults to the most recent trace)."),
-    ] = None,
-) -> None:
+def traces(session: TraceSessionArg = None) -> None:
     """Show recent tool-call traces for a session."""
     console = Console()
     settings = load_settings()

@@ -9,7 +9,7 @@ from typing import Any
 
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.utils.fs import ensure_private_dir, write_private_file_atomic
-from rehab_agent.utils.identifiers import format_canonical_citation
+from rehab_agent.utils.identifiers import canonical_paper_url, format_canonical_citation
 
 DEFAULT_REVIEW_AFTER_DAYS = 180
 MAX_RECOMMENDED_BODY_CHARS = 5000
@@ -192,12 +192,9 @@ def render_kb_markdown(
     source_lines = ["## Verified Sources", ""]
     for src in sources:
         title = (src.get("title") or "Untitled Article").strip()
-        url = (src.get("url") or "").strip()
-        if not url:
-            if src.get("pmid"):
-                url = f"https://pubmed.ncbi.nlm.nih.gov/{src['pmid']}/"
-            elif src.get("doi"):
-                url = f"https://doi.org/{src['doi']}"
+        url = (src.get("url") or "").strip() or canonical_paper_url(
+            pmid=src.get("pmid"), doi=src.get("doi")
+        )
 
         id_tags: list[str] = []
         if src.get("pmid"):
@@ -358,38 +355,44 @@ class TopicKnowledgeBase:
                     pass
         return last_verified, review_days
 
+    def _build_topic_summary(
+        self,
+        meta: dict[str, Any],
+        file_content: str | None,
+        *,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        last_verified, review_days = self._effective_metadata(meta, file_content)
+        freshness = evaluate_freshness(
+            last_verified_at=last_verified,
+            review_after_days=review_days,
+            evidence_tier=meta["evidence_tier"],
+            now=now,
+        )
+        return {
+            "slug": meta["slug"],
+            "topic": meta["topic"],
+            "file_path": meta["file_path"],
+            "revision": int(meta["revision"]),
+            "evidence_tier": meta["evidence_tier"],
+            "source_count": int(meta["source_count"]),
+            "last_verified_at": last_verified,
+            "review_after_days": review_days,
+            "age_days": freshness["age_days"],
+            "is_stale": freshness["is_stale"],
+            "is_low_evidence": freshness["is_low_evidence"],
+            "freshness_warning": freshness["freshness_warning"],
+        }
+
     def list_topics(self, *, now: datetime | None = None) -> list[dict[str, Any]]:
         """List all stored Topic KBs with live freshness status and evidence tier."""
-        topics = self.db.list_kb_topics()
         results: list[dict[str, Any]] = []
-        for meta in topics:
+        for meta in self.db.list_kb_topics():
             file_path = Path(meta["file_path"])
             file_exists = file_path.is_file()
             file_content = file_path.read_text(encoding="utf-8") if file_exists else None
-            last_verified, review_days = self._effective_metadata(meta, file_content)
-            freshness = evaluate_freshness(
-                last_verified_at=last_verified,
-                review_after_days=review_days,
-                evidence_tier=meta["evidence_tier"],
-                now=now,
-            )
-            results.append(
-                {
-                    "slug": meta["slug"],
-                    "topic": meta["topic"],
-                    "file_path": meta["file_path"],
-                    "file_exists": file_exists,
-                    "revision": int(meta["revision"]),
-                    "evidence_tier": meta["evidence_tier"],
-                    "source_count": int(meta["source_count"]),
-                    "last_verified_at": last_verified,
-                    "review_after_days": review_days,
-                    "age_days": freshness["age_days"],
-                    "is_stale": freshness["is_stale"],
-                    "is_low_evidence": freshness["is_low_evidence"],
-                    "freshness_warning": freshness["freshness_warning"],
-                }
-            )
+            summary = self._build_topic_summary(meta, file_content, now=now)
+            results.append({**summary, "file_exists": file_exists})
         return results
 
     def read_topic(
@@ -410,27 +413,9 @@ class TopicKnowledgeBase:
             return None
 
         content_md = file_path.read_text(encoding="utf-8")
-        last_verified, review_days = self._effective_metadata(meta, content_md)
-        freshness = evaluate_freshness(
-            last_verified_at=last_verified,
-            review_after_days=review_days,
-            evidence_tier=meta["evidence_tier"],
-            now=now,
-        )
-
+        summary = self._build_topic_summary(meta, content_md, now=now)
         return {
-            "slug": meta["slug"],
-            "topic": meta["topic"],
-            "file_path": meta["file_path"],
-            "revision": int(meta["revision"]),
-            "evidence_tier": meta["evidence_tier"],
-            "last_verified_at": last_verified,
-            "review_after_days": review_days,
-            "age_days": freshness["age_days"],
-            "is_stale": freshness["is_stale"],
-            "is_low_evidence": freshness["is_low_evidence"],
-            "freshness_warning": freshness["freshness_warning"],
-            "source_count": meta["source_count"],
+            **summary,
             "verified_sources": _format_verified_sources(meta["sources"]),
             "content_md": content_md,
         }

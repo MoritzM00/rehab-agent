@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import xml.etree.ElementTree as ET
 from typing import Any
 
@@ -11,6 +10,7 @@ from strands import tool
 
 from rehab_agent.clients.literature import LiteratureClient
 from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.tools.responses import tool_error, tool_json
 
 
 def create_literature_tools(
@@ -48,19 +48,13 @@ def create_literature_tools(
                 max_results=max_results,
                 prioritize_reviews=prioritize_reviews,
             )
-            return json.dumps({"status": "ok", **result}, indent=2)
+            return tool_json("ok", **result)
         except ValueError as exc:
-            return json.dumps({"status": "error", "error": str(exc)}, indent=2)
+            return tool_error(str(exc))
         except httpx.HTTPError as exc:
-            return json.dumps(
-                {"status": "error", "error": f"PubMed HTTP error: {exc}"},
-                indent=2,
-            )
+            return tool_error(f"PubMed HTTP error: {exc}")
         except ET.ParseError as exc:
-            return json.dumps(
-                {"status": "error", "error": f"Failed to parse PubMed XML: {exc}"},
-                indent=2,
-            )
+            return tool_error(f"Failed to parse PubMed XML: {exc}")
 
     @tool
     def fetch_paper_details(identifier: str) -> str:
@@ -78,16 +72,13 @@ def create_literature_tools(
         try:
             fetched = client.fetch_paper(identifier)
         except ValueError as exc:
-            return json.dumps({"status": "error", "error": str(exc)}, indent=2)
+            return tool_error(str(exc))
         except httpx.HTTPError as exc:
-            return json.dumps(
-                {"status": "error", "error": f"Literature lookup HTTP error: {exc}"},
-                indent=2,
-            )
+            return tool_error(f"Literature lookup HTTP error: {exc}")
 
         if fetched is None:
-            return json.dumps({"status": "not_found", "identifier": identifier}, indent=2)
+            return tool_json("not_found", identifier=identifier)
         source, paper = fetched
-        return json.dumps({"status": "ok", "source": source, "paper": paper}, indent=2)
+        return tool_json("ok", source=source, paper=paper)
 
     return [search_pubmed, fetch_paper_details]
