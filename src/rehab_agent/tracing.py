@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -84,12 +85,14 @@ class SimpleTraceHook(HookProvider):
         traces_dir: Path,
         console: Console | None = None,
         show_in_cli: bool = True,
+        event_listener: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.session_id = session_id
         self.traces_dir = ensure_private_dir(Path(traces_dir))
         self.trace_file = self.traces_dir / f"trace_{session_id}.jsonl"
         self.console = console or Console()
         self.show_in_cli = show_in_cli
+        self.event_listener = event_listener
         self._tool_call_count = 0
 
     def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
@@ -108,6 +111,13 @@ class SimpleTraceHook(HookProvider):
             self.trace_file,
             json.dumps(payload, ensure_ascii=False, default=str),
         )
+        listener = self.event_listener
+        if listener is not None:
+            try:
+                listener(payload)
+            except Exception:
+                # Never allow a UI listener failure to interrupt agent execution or trace logging.
+                pass
 
     def on_before_invocation(self, event: BeforeInvocationEvent) -> None:
         self._write_event({"event": "invocation_start"})

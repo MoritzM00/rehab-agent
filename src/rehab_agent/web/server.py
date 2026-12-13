@@ -1,0 +1,83 @@
+"""Local uvicorn launcher for the rehab-agent web chat UI."""
+
+from __future__ import annotations
+
+import threading
+import webbrowser
+from urllib.parse import urlencode
+
+import uvicorn
+from rich.console import Console
+from rich.panel import Panel
+
+from rehab_agent.cli.sessions import sanitize_session_id
+from rehab_agent.config import load_settings
+from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.web.app import create_web_app
+
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def is_loopback_host(host: str) -> bool:
+    """Return True when the bind address is restricted to the local machine."""
+    return host.strip().lower() in _LOOPBACK_HOSTS
+
+
+def build_web_url(host: str, port: int, session: str | None = None) -> str:
+    """Construct a clickable browser URL for the local web UI."""
+    display_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+    if ":" in display_host and not display_host.startswith("["):
+        display_host = f"[{display_host}]"
+    base = f"http://{display_host}:{port}/"
+    if session:
+        query = urlencode({"session": sanitize_session_id(session)})
+        return f"{base}?{query}"
+    return base
+
+
+def start_web_server(
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    session: str | None = None,
+    open_browser: bool = True,
+) -> None:
+    """Initialize local storage, create the FastAPI app, and run uvicorn."""
+    console = Console()
+    settings = load_settings()
+    settings.ensure_dirs()
+    db = RehabDatabase(settings.db_path)
+
+    app = create_web_app(settings=settings, db=db)
+    url = build_web_url(host, port, session=session)
+
+    lines = [
+        f"[bold]URL:[/bold]      [cyan]{url}[/cyan]",
+        f"[bold]Model:[/bold]    {settings.gemini_model_id}",
+        f"[bold]Data Dir:[/bold] {settings.data_dir}",
+        "[dim]Sessions & memory are shared live with the CLI. Press Ctrl+C to stop.[/dim]",
+    ]
+    if not settings.gemini_api_key:
+        lines.append(
+            "[yellow]Warning: GEMINI_API_KEY is not set in .env — chat requests will fail until configured.[/yellow]"
+        )
+    if not is_loopback_host(host):
+        lines.append(
+            "[bold red]Security warning:[/bold red] [yellow]Binding to a non-loopback host "
+            f"({host}) exposes local health data on your network without authentication.[/yellow]"
+        )
+
+    console.print(
+        Panel(
+            "\n".join(lines),
+            title="Rehab Agent Web UI (Local-First)",
+            border_style="cyan",
+        )
+    )
+
+    if open_browser:
+        timer = threading.Timer(0.8, webbrowser.open, args=(url,))
+        timer.daemon = True
+        timer.start()
+
+    uvicorn.run(app, host=host, port=port, log_level="warning")

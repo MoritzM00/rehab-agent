@@ -88,6 +88,24 @@ def start_chat(*, session: str | None, no_trace_output: bool) -> None:
         raise typer.Exit(code=1) from exc
 
 
+def start_web(
+    *,
+    host: str,
+    port: int,
+    session: str | None,
+    open_browser: bool,
+) -> None:
+    """Lazy-load and start the local FastAPI web chat UI."""
+    from rehab_agent.web.server import start_web_server
+
+    start_web_server(
+        host=host,
+        port=port,
+        session=session,
+        open_browser=open_browser,
+    )
+
+
 @app.callback(invoke_without_command=True)
 def _root(
     ctx: typer.Context,
@@ -106,6 +124,26 @@ def chat(
 ) -> None:
     """Start or resume an interactive chat session."""
     start_chat(session=session, no_trace_output=no_trace_output)
+
+
+@app.command()
+def web(
+    host: Annotated[
+        str,
+        typer.Option("--host", help="Bind address (keep 127.0.0.1 for local-only privacy)."),
+    ] = "127.0.0.1",
+    port: Annotated[
+        int,
+        typer.Option("--port", "-p", min=1, max=65535, help="Local TCP port to listen on."),
+    ] = 8000,
+    session: SessionOption = None,
+    no_open: Annotated[
+        bool,
+        typer.Option("--no-open", help="Do not automatically open the web UI in a browser."),
+    ] = False,
+) -> None:
+    """Launch the local FastAPI web chat interface."""
+    start_web(host=host, port=port, session=session, open_browser=not no_open)
 
 
 @app.command()

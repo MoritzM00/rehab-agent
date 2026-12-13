@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Rehab Agent — Local Chat</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <main class="chat-main">
+        <header class="topbar">
+          <div class="topbar-left">
+            <a href="/" class="brand-logo-link" aria-label="Rehab Agent">
+              <img
+                src="/static/logo-light.png"
+                alt="rehab-agent"
+                class="brand-logo logo-light"
+              />
+              <img
+                src="/static/logo-dark.png"
+                alt="rehab-agent"
+                class="brand-logo logo-dark"
+              />
+            </a>
+
+            <span class="topbar-divider" aria-hidden="true"></span>
+
+            <div class="session-menu" id="session-menu">
+              <button
+                id="session-menu-btn"
+                class="session-trigger"
+                type="button"
+                aria-haspopup="true"
+                aria-expanded="false"
+                aria-controls="session-popover"
+                title="Switch or create a session"
+              >
+                <span id="active-session-label" class="session-pill">Loading…</span>
+                <svg
+                  class="chevron"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M6 9l6 6 6-6" />
+                </svg>
+              </button>
+
+              <div
+                id="session-popover"
+                class="session-popover"
+                role="dialog"
+                aria-label="Conversation sessions"
+                hidden
+              >
+                <div class="popover-actions">
+                  <form id="new-session-form" class="new-session-form">
+                    <input
+                      id="new-session-input"
+                      type="text"
+                      placeholder="Name a new session…"
+                      maxlength="120"
+                      aria-label="Optional name for new session"
+                      autocomplete="off"
+                    />
+                    <button
+                      id="new-session-btn"
+                      class="primary-btn new-btn"
+                      type="submit"
+                      aria-label="Create new session"
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2.2"
+                        stroke-linecap="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M12 5v14M5 12h14" />
+                      </svg>
+                      <span>New</span>
+                    </button>
+                  </form>
+                </div>
+
+                <div class="popover-section-header">
+                  <span>Sessions</span>
+                  <button
+                    id="refresh-sessions-btn"
+                    class="icon-btn small"
+                    type="button"
+                    title="Refresh sessions from disk (syncs CLI sessions)"
+                    aria-label="Refresh sessions"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                      <path d="M21 3v6h-6" />
+                    </svg>
+                  </button>
+                </div>
+
+                <nav id="session-list" class="session-list" aria-label="Saved sessions"></nav>
+
+                <div class="popover-footer">
+                  <p class="privacy-note">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <rect x="4" y="11" width="16" height="10" rx="2" />
+                      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                    </svg>
+                    <span>Local in <code>./data</code> · synced with CLI</span>
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="topbar-right">
+            <span id="model-badge" class="meta-badge" title="Configured Gemini model"></span>
+            <span id="usage-pill" class="usage-pill" hidden></span>
+            <button
+              id="theme-toggle-btn"
+              class="icon-btn"
+              type="button"
+              aria-label="Toggle color theme"
+              title="Toggle color theme"
+            ></button>
+          </div>
+        </header>
+
+        <div id="status-banner" class="status-banner" role="alert" hidden></div>
+
+        <section id="messages-container" class="messages-container" aria-live="polite">
+          <div id="messages-inner" class="messages-inner"></div>
+        </section>
+
+        <footer class="composer-shell">
+          <form id="composer-form" class="composer-form">
+            <textarea
+              id="message-input"
+              rows="1"
+              placeholder="Ask about your rehab, log a check-in, or request a progression…"
+              aria-label="Chat message"
+            ></textarea>
+            <div class="composer-buttons">
+              <button
+                id="stop-btn"
+                class="round-btn stop"
+                type="button"
+                aria-label="Stop generating"
+                title="Stop"
+                hidden
+              >
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <rect x="7" y="7" width="10" height="10" rx="2" />
+                </svg>
+              </button>
+              <button
+                id="send-btn"
+                class="round-btn send"
+                type="submit"
+                aria-label="Send message"
+                title="Send"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 19V5M5 12l7-7 7 7" />
+                </svg>
+              </button>
+            </div>
+          </form>
+          <p class="composer-hint">
+            <kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for newline · Educational
+            support only — follow your clinician’s advice
+          </p>
+        </footer>
+      </main>
+    </div>
+
+    <script type="module" src="/static/app.js"></script>
+  </body>
+</html>
