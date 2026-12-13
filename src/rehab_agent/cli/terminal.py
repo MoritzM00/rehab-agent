@@ -131,11 +131,22 @@ class PrivateFileHistory(FileHistory):
         super().store_string(string)
 
 
-class SlashCommandCompleter(Completer):
-    """Tab-completes slash commands and saved session names for /resume."""
+def _list_kb_slugs(kb_dir: Path | None) -> list[str]:
+    if kb_dir is None or not kb_dir.exists():
+        return []
+    return sorted(
+        entry.stem
+        for entry in kb_dir.iterdir()
+        if entry.is_file() and entry.suffix == ".md" and not entry.name.startswith(".")
+    )
 
-    def __init__(self, sessions_dir: Path) -> None:
+
+class SlashCommandCompleter(Completer):
+    """Tab-completes slash commands, saved session names for /resume, and KB slugs for /kb."""
+
+    def __init__(self, sessions_dir: Path, kb_dir: Path | None = None) -> None:
         self._sessions_dir = sessions_dir
+        self._kb_dir = kb_dir
 
     def get_completions(
         self, document: Document, complete_event: CompleteEvent
@@ -158,14 +169,24 @@ class SlashCommandCompleter(Completer):
             return
 
         cmd_part, _, arg_part = text.partition(" ")
-        if cmd_part.lower() == "/resume":
-            prefix = arg_part.lstrip()
+        cmd_lower = cmd_part.lower()
+        prefix = arg_part.lstrip()
+        if cmd_lower == "/resume":
             for session_id in list_saved_sessions(self._sessions_dir):
                 if session_id.startswith(prefix):
                     yield Completion(
                         session_id,
                         start_position=-len(prefix),
                         display_meta="saved session",
+                    )
+        elif cmd_lower == "/kb":
+            lowered_prefix = prefix.lower()
+            for slug in _list_kb_slugs(self._kb_dir):
+                if slug.startswith(lowered_prefix):
+                    yield Completion(
+                        slug,
+                        start_position=-len(prefix),
+                        display_meta="topic KB",
                     )
 
 
@@ -206,7 +227,7 @@ def create_prompt_session(
 
     return PromptSession(
         history=PrivateFileHistory(settings.history_path),
-        completer=SlashCommandCompleter(settings.sessions_dir),
+        completer=SlashCommandCompleter(settings.sessions_dir, settings.kb_dir),
         complete_while_typing=True,
         key_bindings=build_key_bindings(),
         bottom_toolbar=_bottom_toolbar,

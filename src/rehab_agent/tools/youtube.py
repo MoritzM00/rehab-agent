@@ -92,7 +92,8 @@ def create_youtube_tools(
 
         Checks the local SQLite `video_cache` first before calling external endpoints.
         Automatically extracts any PubMed URLs, PMIDs, or DOIs in the video description and
-        cross-checks them via PubMed/Crossref when `verify_citations=True`.
+        cross-checks up to 5 of them via PubMed/Crossref when `verify_citations=True`
+        (returning compact abstract snippets and listing any remaining IDs in `skipped_citations`).
 
         Args:
             video_url_or_id: A YouTube watch/shorts/youtu.be URL, `YT:<id>`, or 11-character video ID.

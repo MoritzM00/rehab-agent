@@ -18,6 +18,7 @@ from rehab_agent.cli.render import (
     print_context,
     print_help,
     print_kb,
+    print_kb_entry,
     print_sessions,
     print_traces,
     print_usage,
@@ -135,7 +136,17 @@ def _handle_slash_command(
         print_context(console, db)
         return True
     if cmd == "/kb":
-        print_kb(console, kb)
+        if not arg:
+            print_kb(console, kb)
+            return True
+        entry = kb.read_topic(arg)
+        if entry is None:
+            console.print(
+                f"[yellow]Topic Knowledge Base '{arg}' not found. "
+                "Use /kb to list saved topics.[/yellow]"
+            )
+            return True
+        print_kb_entry(console, entry)
         return True
     if cmd == "/channels":
         _handle_channels_slash(arg, console=console, db=db)

@@ -38,6 +38,7 @@ YOUTUBE_OEMBED_URL = "https://www.youtube.com/oembed"
 DEFAULT_TRANSCRIPT_LANGUAGES: tuple[str, ...] = ("en", "en-US", "en-GB")
 MAX_TRUSTED_CHANNELS_PER_SEARCH = 4
 MAX_AUTO_VERIFY_CITATIONS = 5
+DEFAULT_CITATION_ABSTRACT_CHARS = 400
 DEFAULT_MAX_TRANSCRIPT_CHARS = 12000
 
 TranscriptFetcher = Callable[[str, tuple[str, ...]], tuple[str, str]]
@@ -497,14 +498,16 @@ class YouTubeClient:
     def _verify_extracted_citations(
         self,
         citations: list[str],
-    ) -> tuple[list[dict[str, str]], list[str]]:
+    ) -> tuple[list[dict[str, str]], list[str], list[str]]:
         if not citations or self.literature_client is None:
-            return [], []
+            return [], [], []
 
+        to_check = citations[:MAX_AUTO_VERIFY_CITATIONS]
+        skipped = list(citations[MAX_AUTO_VERIFY_CITATIONS:])
         verified: list[dict[str, str]] = []
         seen_verified: set[str] = set()
         unverified: list[str] = []
-        for cid in citations[:MAX_AUTO_VERIFY_CITATIONS]:
+        for cid in to_check:
             try:
                 fetched = self.literature_client.fetch_paper(cid)
             except (ValueError, httpx.HTTPError, Exception):
@@ -519,18 +522,21 @@ class YouTubeClient:
                 continue
             if canonical:
                 seen_verified.add(canonical)
+            abstract_clean = re.sub(r"\s+", " ", str(paper.get("abstract", ""))).strip()
+            abstract_snippet, _ = truncate_text(abstract_clean, DEFAULT_CITATION_ABSTRACT_CHARS)
             verified.append(
                 {
                     "citation": canonical,
                     "title": str(paper.get("title", "")),
                     "pub_year": str(paper.get("pub_year", "")),
                     "pub_types": str(paper.get("pub_types", "")),
+                    "abstract_snippet": abstract_snippet,
                     "url": str(paper.get("url", ""))
                     or canonical_paper_url(pmid=paper.get("pmid"), doi=paper.get("doi")),
                     "lookup_source": source,
                 }
             )
-        return verified, unverified
+        return verified, unverified, skipped
 
     def get_video(
         self,
@@ -600,8 +606,11 @@ class YouTubeClient:
         extracted = list(record.get("extracted_citations") or [])
         verified_citations: list[dict[str, str]] = []
         unverified_citations: list[str] = []
+        skipped_citations: list[str] = []
         if verify_citations and extracted:
-            verified_citations, unverified_citations = self._verify_extracted_citations(extracted)
+            verified_citations, unverified_citations, skipped_citations = (
+                self._verify_extracted_citations(extracted)
+            )
 
         transcript_out = ""
         transcript_truncated = False
@@ -632,10 +641,17 @@ class YouTubeClient:
                 "extracted_citations": extracted,
                 "verified_citations": verified_citations,
                 "unverified_citations": unverified_citations,
+                "skipped_citations": skipped_citations,
             },
         }
         if transcript_note:
             payload["transcript_note"] = transcript_note
+        if skipped_citations:
+            payload["citations_note"] = (
+                f"Auto-verified the first {MAX_AUTO_VERIFY_CITATIONS} of {len(extracted)} "
+                f"extracted citations; {len(skipped_citations)} additional citation(s) were "
+                "not auto-checked (call fetch_paper_details to inspect any of them)."
+            )
         if metadata_source == "oembed":
             payload["metadata_note"] = (
                 "Fetched basic metadata via keyless oEmbed (YOUTUBE_API_KEY not set); "
