@@ -215,7 +215,13 @@ def test_static_assets_health_and_security_headers(tmp_path: Path) -> None:
     assert index_resp.headers["x-frame-options"] == "DENY"
     assert index_resp.headers["referrer-policy"] == "no-referrer"
 
-    for asset in ("/static/app.js", "/static/markdown.js", "/static/styles.css"):
+    for asset in (
+        "/static/app.js",
+        "/static/markdown.js",
+        "/static/styles.css",
+        "/static/logo-light.png",
+        "/static/logo-dark.png",
+    ):
         resp = client.get(asset)
         assert resp.status_code == 200
 

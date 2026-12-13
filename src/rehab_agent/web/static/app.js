@@ -56,10 +56,9 @@ const state = {
 };
 
 const els = {
-  sidebar: document.getElementById("sidebar"),
-  sidebarBackdrop: document.getElementById("sidebar-backdrop"),
-  openSidebarBtn: document.getElementById("open-sidebar-btn"),
-  closeSidebarBtn: document.getElementById("close-sidebar-btn"),
+  sessionMenu: document.getElementById("session-menu"),
+  sessionMenuBtn: document.getElementById("session-menu-btn"),
+  sessionPopover: document.getElementById("session-popover"),
   newSessionForm: document.getElementById("new-session-form"),
   newSessionInput: document.getElementById("new-session-input"),
   refreshSessionsBtn: document.getElementById("refresh-sessions-btn"),
@@ -128,9 +127,10 @@ function initTheme() {
   setTheme(saved || (prefersDark ? "dark" : "light"));
 }
 
-function toggleSidebar(open) {
-  els.sidebar.classList.toggle("open", open);
-  els.sidebarBackdrop.hidden = !open;
+function toggleSessionPopover(open) {
+  const next = typeof open === "boolean" ? open : els.sessionPopover.hidden;
+  els.sessionPopover.hidden = !next;
+  els.sessionMenuBtn.setAttribute("aria-expanded", String(next));
 }
 
 function syncUrlSession(sessionId) {
@@ -204,11 +204,11 @@ function renderSessionList() {
     btn.className = `session-item${s.session_id === state.sessionId ? " active" : ""}`;
     btn.addEventListener("click", () => {
       if (state.streaming || s.session_id === state.sessionId) {
-        toggleSidebar(false);
+        toggleSessionPopover(false);
         return;
       }
       selectSession(s.session_id);
-      toggleSidebar(false);
+      toggleSessionPopover(false);
     });
 
     const titleRow = document.createElement("div");
@@ -726,9 +726,23 @@ function bindEvents() {
     setTheme(current === "dark" ? "light" : "dark");
   });
 
-  els.openSidebarBtn.addEventListener("click", () => toggleSidebar(true));
-  els.closeSidebarBtn.addEventListener("click", () => toggleSidebar(false));
-  els.sidebarBackdrop.addEventListener("click", () => toggleSidebar(false));
+  els.sessionMenuBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleSessionPopover();
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!els.sessionPopover.hidden && !els.sessionMenu.contains(e.target)) {
+      toggleSessionPopover(false);
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !els.sessionPopover.hidden) {
+      toggleSessionPopover(false);
+      els.sessionMenuBtn.focus();
+    }
+  });
 
   els.refreshSessionsBtn.addEventListener("click", () => {
     els.refreshSessionsBtn.classList.remove("spinning");
@@ -746,7 +760,7 @@ function bindEvents() {
     const customName = els.newSessionInput.value.trim();
     els.newSessionInput.value = "";
     await createNewSession(customName);
-    toggleSidebar(false);
+    toggleSessionPopover(false);
   });
 
   els.messageInput.addEventListener("input", autoResizeTextarea);
