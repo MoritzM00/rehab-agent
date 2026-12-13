@@ -118,4 +118,7 @@ def test_create_rehab_agent_wires_tools_and_hooks(tmp_path: Path) -> None:
         "save_topic_kb",
         "search_pubmed",
         "fetch_paper_details",
+        "list_trusted_youtube_channels",
+        "search_youtube",
+        "get_youtube_video",
     }

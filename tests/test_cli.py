@@ -63,6 +63,7 @@ def test_slash_command_completer(tmp_path: Path) -> None:
     all_cmds = [c.text for c in completer.get_completions(Document("/"), event)]
     assert "/help" in all_cmds
     assert "/kb" in all_cmds
+    assert "/channels" in all_cmds
     assert "/resume" in all_cmds
     assert "/quit" in all_cmds
 
@@ -156,6 +157,9 @@ def test_run_repl_commands_agent_turn_and_resume(tmp_path: Path) -> None:
     scripted_inputs = iter(
         [
             "/help",
+            "/channels",
+            "/channels add Squat University @SquatUniversity",
+            "/channels remove @SquatUniversity",
             "/sessions",
             "/resume",
             "/resume does-not-exist",
@@ -180,6 +184,9 @@ def test_run_repl_commands_agent_turn_and_resume(tmp_path: Path) -> None:
 
     output = console.export_text()
     assert "CLI Commands" in output
+    assert "Trusted YouTube Channels" in output
+    assert "Saved trusted channel: Squat University (@SquatUniversity)" in output
+    assert "Removed trusted channel: @SquatUniversity" in output
     assert "saved-shoulder" in output
     assert "Session 'does-not-exist' not found" in output
     assert "Resumed session: saved-shoulder" in output
@@ -247,7 +254,7 @@ def test_typer_help_lists_subcommands() -> None:
     runner = CliRunner()
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
-    for cmd in ("chat", "context", "kb", "sessions", "usage", "traces"):
+    for cmd in ("chat", "context", "kb", "channels", "sessions", "usage", "traces"):
         assert cmd in result.output
 
 
@@ -378,6 +385,32 @@ def test_typer_offline_inspection_subcommands(
     traces_missing = runner.invoke(app, ["traces", "missing-session"])
     assert traces_missing.exit_code == 1
 
+    # Trusted YouTube channels CLI subcommands work offline.
+    ch_list = runner.invoke(app, ["channels"])
+    assert ch_list.exit_code == 0
+    assert "E3 Rehab" in ch_list.output
+
+    ch_add = runner.invoke(
+        app,
+        [
+            "channels",
+            "add",
+            "Squat University",
+            "--handle",
+            "@SquatUniversity",
+            "--focus",
+            "Mobility",
+        ],
+    )
+    assert ch_add.exit_code == 0
+    assert "Squat University" in ch_add.output
+
+    ch_rm = runner.invoke(app, ["channels", "remove", "Squat University"])
+    assert ch_rm.exit_code == 0
+
+    ch_rm_missing = runner.invoke(app, ["channels", "remove", "NoSuchChannel"])
+    assert ch_rm_missing.exit_code == 1
+
 
 def test_typer_root_and_chat_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str | None, bool]] = []
@@ -429,6 +462,31 @@ def test_rich_markdown_stream_handler_streams_and_flushes_preamble() -> None:
     assert "Checking PubMed first." in output
     assert handler._live is None
     assert handler._buffer == []
+
+
+def test_rich_markdown_stream_handler_clears_long_output_before_live_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+
+    monkeypatch.setenv("TERM", "xterm-256color")
+    buf = io.StringIO()
+    console = Console(
+        file=buf,
+        force_terminal=True,
+        width=80,
+        height=16,
+        color_system="truecolor",
+    )
+    handler = RichMarkdownStreamHandler(console)
+    long_md = "\n\n".join(f"### Section {i}\nDetail paragraph {i}." for i in range(1, 25))
+
+    with handler.turn():
+        handler(data=long_md)
+
+    # Live.stop() must not flush the overflowed tail ("Section 24") into scrollback;
+    # the caller prints the full final Markdown once after the turn ends.
+    assert "Section 24" not in buf.getvalue()
 
 
 def test_create_rehab_agent_accepts_custom_callback_handler(tmp_path: Path) -> None:

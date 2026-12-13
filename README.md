@@ -12,8 +12,10 @@ You bring a **medical doctor's or physiotherapist's diagnosis** (this tool does 
 ### Architecture
 
 - **Agent SDK:** `strands-agents[gemini]` with `FileSessionManager` for local conversation persistence.
-- **Durable Local Memory (`./data/rehab.db`):** SQLite database storing your diagnoses (`conditions`), versioned 2-pillar `plans`, workout/pain `checkins`, and cached literature (`paper_cache`).
+- **Durable Local Memory (`./data/rehab.db`):** SQLite database storing your diagnoses (`conditions`), versioned 2-pillar `plans`, workout/pain `checkins`, cached literature (`paper_cache`), curated YouTube channels (`trusted_channels`), and cached video metadata/transcripts (`video_cache`).
 - **Literature Tools:** Free NCBI PubMed E-utilities search (prioritizing clinical guidelines & systematic reviews) + PMID/DOI verification (PubMed + Crossref fallback), cached locally in SQLite.
+- **Curated YouTube Tools:** Official YouTube Data API v3 search (prioritizing your configured trusted channels like E3 Rehab, Physiotutors, and Jeff Nippard) + transcript & chapter extraction (`youtube-transcript-api`) + automatic verification of PubMed/DOI citations linked in video descriptions.
+- **Topic Knowledge Base (`./data/kb/*.md`):** Patient-agnostic Markdown briefs grounded in verified PubMed papers and/or trusted-channel YouTube videos with deterministic frontmatter and freshness tracking.
 - **Simple Tracing:** Live CLI tool-call inspector + structured JSONL trace logs saved to `./data/traces/`.
 
 > **Privacy note:** While using the Google AI Studio Free Tier, avoid typing personal identifiers (real name, date of birth, raw medical letters). Use anonymized clinical context (e.g., *"left shoulder, diagnosed supraspinatus tendinopathy, 3 months"*).
@@ -49,6 +51,7 @@ Run `uv run rehab-agent --help` for full options. Inspection commands work offli
 - `uv run rehab-agent` (or `chat -s <name>`) — launch or resume an interactive chat session
 - `uv run rehab-agent context` — print saved conditions, latest plans, and recent check-ins
 - `uv run rehab-agent kb [slug]` — list saved Topic Knowledge Bases, or render a specific topic's Markdown
+- `uv run rehab-agent channels [add|remove ...]` — list or manage configured trusted YouTube channels
 - `uv run rehab-agent sessions` — list saved local conversation sessions
 - `uv run rehab-agent usage [session]` — show per-turn and cumulative token usage (defaults to latest trace)
 - `uv run rehab-agent traces [session]` — show recent tool-call traces (defaults to latest trace)
@@ -57,6 +60,7 @@ Run `uv run rehab-agent --help` for full options. Inspection commands work offli
 
 - `/context` — view saved conditions, plans, and recent check-ins in your local SQLite DB
 - `/kb` — list saved Topic Knowledge Base Markdown files and freshness status
+- `/channels [add|remove ...]` — list or manage trusted YouTube channels
 - `/usage` — view per-turn and cumulative token usage for the current session
 - `/traces` — inspect recent tool calls from the current session's trace log
 - `/sessions` — list saved local conversation sessions

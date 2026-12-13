@@ -9,6 +9,7 @@ import typer
 from rich.console import Console
 
 from rehab_agent.cli.render import (
+    print_channels,
     print_context,
     print_kb,
     print_kb_entry,
@@ -26,6 +27,12 @@ app = typer.Typer(
     help="Local-first personalized physiotherapy & rehab agent CLI.",
     no_args_is_help=False,
 )
+channels_app = typer.Typer(
+    name="channels",
+    help="List or manage trusted YouTube channels for rehab & exercise video search.",
+    no_args_is_help=False,
+)
+app.add_typer(channels_app, name="channels")
 
 SessionOption = Annotated[
     str | None,
@@ -161,6 +168,70 @@ def traces(session: TraceSessionArg = None) -> None:
         return
     _, trace_file = resolved
     print_traces(console, trace_file)
+
+
+@channels_app.callback(invoke_without_command=True)
+def _channels_root(ctx: typer.Context) -> None:
+    """List configured trusted YouTube channels (default when no subcommand is given)."""
+    if ctx.invoked_subcommand is None:
+        console, _, db = _load_storage()
+        print_channels(console, db)
+
+
+@channels_app.command("list")
+def channels_list() -> None:
+    """List configured trusted YouTube channels."""
+    console, _, db = _load_storage()
+    print_channels(console, db)
+
+
+@channels_app.command("add")
+def channels_add(
+    name: Annotated[
+        str, typer.Argument(help="Display name of the YouTube channel (e.g. 'E3 Rehab').")
+    ],
+    handle: Annotated[
+        str,
+        typer.Option("--handle", "-H", help="YouTube handle (e.g. '@E3Rehab')."),
+    ] = "",
+    channel_id: Annotated[
+        str,
+        typer.Option("--channel-id", help="Optional YouTube channel ID (e.g. 'UC...')."),
+    ] = "",
+    focus: Annotated[
+        str,
+        typer.Option("--focus", "-f", help="Short note on the channel's rehab/training focus."),
+    ] = "",
+) -> None:
+    """Add or update a trusted YouTube channel."""
+    console, _, db = _load_storage()
+    try:
+        saved = db.upsert_trusted_channel(
+            name=name,
+            handle=handle,
+            channel_id=channel_id,
+            focus=focus,
+        )
+    except ValueError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+    handle_str = f" ({saved['handle']})" if saved["handle"] else ""
+    console.print(f"[green]Saved trusted channel:[/green] [bold]{saved['name']}[/bold]{handle_str}")
+
+
+@channels_app.command("remove")
+def channels_remove(
+    identifier: Annotated[
+        str,
+        typer.Argument(help="Channel name, @handle, or channel ID to remove."),
+    ],
+) -> None:
+    """Remove a trusted YouTube channel."""
+    console, _, db = _load_storage()
+    if not db.remove_trusted_channel(identifier):
+        console.print(f"[yellow]Trusted channel '{identifier}' not found.[/yellow]")
+        raise typer.Exit(code=1)
+    console.print(f"[green]Removed trusted channel:[/green] [bold]{identifier}[/bold]")
 
 
 def main() -> None:

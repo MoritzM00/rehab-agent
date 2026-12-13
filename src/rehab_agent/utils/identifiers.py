@@ -1,12 +1,29 @@
-"""Normalization helpers for scientific paper identifiers (PMID and DOI)."""
+"""Normalization helpers for scientific paper (PMID/DOI) and YouTube video identifiers."""
 
 from __future__ import annotations
 
 import re
+from typing import Literal
+from urllib.parse import parse_qs, urlparse
 
 _PMID_RE = re.compile(r"^(?:pmid\s*[:#]?\s*)?(\d{5,9})$", re.IGNORECASE)
 _PUBMED_URL_RE = re.compile(r"pubmed\.ncbi\.nlm\.nih\.gov/(\d{5,9})", re.IGNORECASE)
 _DOI_RE = re.compile(r"(10\.\d{4,9}/[^\s\"'<>]+)", re.IGNORECASE)
+
+_PMID_IN_TEXT_RE = re.compile(r"\bpmid\s*[:#]\s*(\d{5,9})\b", re.IGNORECASE)
+_YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_YT_PREFIX_RE = re.compile(r"^(?:yt|youtube)\s*[:#]?\s*([A-Za-z0-9_-]{11})$", re.IGNORECASE)
+
+_YT_HOSTS = frozenset(
+    {
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "music.youtube.com",
+        "youtu.be",
+        "www.youtu.be",
+    }
+)
 
 
 def parse_identifier(raw: str) -> tuple[str, str] | None:
@@ -25,8 +42,66 @@ def parse_identifier(raw: str) -> tuple[str, str] | None:
 
     doi_match = _DOI_RE.search(text)
     if doi_match:
-        doi = doi_match.group(1).rstrip(".,;)")
+        doi = doi_match.group(1).rstrip(".,;)]}")
         return ("doi", doi.lower())
+
+    return None
+
+
+def parse_youtube_video_id(raw: str, *, allow_bare_id: bool = False) -> str | None:
+    """Extract an 11-character YouTube video ID from a YT: citation, URL, or bare ID."""
+    text = raw.strip()
+    if not text:
+        return None
+
+    prefix_match = _YT_PREFIX_RE.match(text)
+    if prefix_match:
+        return prefix_match.group(1)
+
+    if allow_bare_id and _YT_ID_RE.match(text):
+        return text
+
+    candidate_url = text
+    if not candidate_url.startswith(("http://", "https://")) and (
+        "youtube.com/" in candidate_url.lower() or "youtu.be/" in candidate_url.lower()
+    ):
+        candidate_url = f"https://{candidate_url}"
+
+    parsed = urlparse(candidate_url)
+    host = parsed.netloc.lower()
+    if host not in _YT_HOSTS:
+        return None
+
+    if host in ("youtu.be", "www.youtu.be"):
+        seg = parsed.path.lstrip("/").split("/", 1)[0]
+        return seg if _YT_ID_RE.match(seg) else None
+
+    if parsed.path.rstrip("/") == "/watch":
+        v_vals = parse_qs(parsed.query).get("v")
+        if v_vals and _YT_ID_RE.match(v_vals[0]):
+            return v_vals[0]
+        return None
+
+    parts = [p for p in parsed.path.split("/") if p]
+    if len(parts) >= 2 and parts[0] in ("shorts", "embed", "live", "v"):
+        if _YT_ID_RE.match(parts[1]):
+            return parts[1]
+
+    return None
+
+
+def parse_source_identifier(raw: str) -> tuple[Literal["pmid", "doi", "youtube"], str] | None:
+    """Normalize any supported verified source citation (PMID, DOI, or YouTube URL/YT:ID)."""
+    yt_id = parse_youtube_video_id(raw, allow_bare_id=False)
+    if yt_id is not None:
+        return ("youtube", yt_id)
+
+    paper_parsed = parse_identifier(raw)
+    if paper_parsed is not None:
+        id_type, clean_id = paper_parsed
+        if id_type == "pmid":
+            return ("pmid", clean_id)
+        return ("doi", clean_id)
 
     return None
 
@@ -42,6 +117,12 @@ def format_canonical_citation(pmid: str | None = None, doi: str | None = None) -
     return ""
 
 
+def format_youtube_citation(video_id: str) -> str:
+    """Format a canonical YouTube citation label (e.g. 'YT:dQw4w9WgXcQ')."""
+    clean_id = video_id.strip()
+    return f"YT:{clean_id}" if clean_id else ""
+
+
 def canonical_paper_url(pmid: str | None = None, doi: str | None = None) -> str:
     """Build a canonical PubMed or DOI URL for a scientific paper."""
     clean_pmid = (pmid or "").strip()
@@ -51,3 +132,39 @@ def canonical_paper_url(pmid: str | None = None, doi: str | None = None) -> str:
     if clean_doi:
         return f"https://doi.org/{clean_doi}"
     return ""
+
+
+def canonical_youtube_url(video_id: str, *, start_seconds: int | None = None) -> str:
+    """Build a canonical YouTube watch URL, optionally at a specific timestamp."""
+    clean_id = video_id.strip()
+    if not clean_id:
+        return ""
+    base = f"https://www.youtube.com/watch?v={clean_id}"
+    if start_seconds is not None and start_seconds > 0:
+        return f"{base}&t={int(start_seconds)}s"
+    return base
+
+
+def extract_citations_from_text(text: str) -> list[str]:
+    """Extract deduplicated canonical PMID and DOI citations from free text (e.g. video descriptions)."""
+    if not text:
+        return []
+
+    found: list[tuple[int, str]] = []
+    for match in _PUBMED_URL_RE.finditer(text):
+        found.append((match.start(), f"PMID:{match.group(1)}"))
+    for match in _PMID_IN_TEXT_RE.finditer(text):
+        found.append((match.start(), f"PMID:{match.group(1)}"))
+    for match in _DOI_RE.finditer(text):
+        doi = match.group(1).rstrip(".,;)]}\"'")
+        if doi:
+            found.append((match.start(), f"DOI:{doi.lower()}"))
+
+    found.sort(key=lambda item: item[0])
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for _, citation in found:
+        if citation not in seen:
+            seen.add(citation)
+            ordered.append(citation)
+    return ordered

@@ -19,6 +19,7 @@ from rehab_agent.tracing import read_trace_events, summarize_session_usage
 SLASH_COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("/context", "", "Show saved diagnoses, latest plans, and recent check-ins in SQLite"),
     ("/kb", "", "List saved Topic Knowledge Base Markdown files and freshness status"),
+    ("/channels", "[add|remove]", "List or manage trusted YouTube channels"),
     ("/usage", "", "Show per-turn and cumulative token usage for the current session"),
     ("/traces", "", "Show recent tool-call traces for the current session"),
     ("/sessions", "", "List saved local conversation sessions"),
@@ -149,6 +150,32 @@ def print_kb_entry(console: Console, entry: KBTopicDetail) -> None:
     if entry.get("freshness_warning"):
         console.print(Panel(str(entry["freshness_warning"]), border_style="yellow"))
     console.print(Markdown(str(entry["content_md"])))
+
+
+def print_channels(console: Console, db: RehabDatabase) -> None:
+    channels = db.list_trusted_channels()
+    if not channels:
+        console.print(
+            "[dim]No trusted YouTube channels configured. "
+            "Use `rehab-agent channels add <name> --handle @Handle` or `/channels add <name> @Handle`.[/dim]"
+        )
+        return
+
+    table = _styled_table("Trusted YouTube Channels")
+    table.add_column("Name", style="bold", no_wrap=True)
+    table.add_column("Handle", style="cyan")
+    table.add_column("Focus")
+    table.add_column("Channel ID", style="dim")
+
+    for ch in channels:
+        table.add_row(
+            ch["name"],
+            ch["handle"] or "-",
+            ch["focus"] or "-",
+            ch["channel_id"] or "(auto-resolve)",
+        )
+
+    console.print(table)
 
 
 def print_traces(console: Console, trace_file: Path) -> None:

@@ -59,20 +59,22 @@ def create_kb_tools(kb: TopicKnowledgeBase) -> list[DecoratedFunctionTool[..., s
     ) -> str:
         """Create or update a concise, patient-agnostic Topic Knowledge Base Markdown file.
 
-        Strictly requires at least one verified PMID or DOI already cached via `search_pubmed`
-        or `fetch_paper_details`—any unverified or invented citation is rejected. Python automatically
-        generates YAML frontmatter and the `## Verified Sources` footer with canonical PubMed/DOI URLs.
+        Strictly requires at least one verified PMID/DOI (cached via `search_pubmed` or
+        `fetch_paper_details`) or a verified YouTube video from a configured trusted channel
+        (cached via `search_youtube` or `get_youtube_video`). Any unverified or invented
+        citation is rejected. Python automatically generates YAML frontmatter and the
+        `## Verified Sources` footer with canonical PubMed/DOI and YouTube URLs.
         Never include personal user data in a Topic KB.
 
         Args:
             topic: Clean clinical topic name (e.g., "Subacromial Pain Syndrome (Shoulder Impingement)").
-            body_md: Concise, scannable Markdown body (~400-700 words) with inline [PMID:...] citations covering mechanism, load/pain rules, rehab principles/timelines, and red flags.
-            cited_sources: Non-empty list of verified PMIDs or DOIs already in local paper_cache.
+            body_md: Concise, scannable Markdown body (~400-700 words) with inline [PMID:...] and/or [YT:...] citations covering mechanism, load/pain rules, rehab principles/timelines, and red flags.
+            cited_sources: Non-empty list of verified PMIDs, DOIs, or YouTube citations/URLs (e.g., ["PMID:32456789", "YT:abc12345678"]) already in local cache.
             slug: Optional stable kebab-case slug (e.g., "shoulder-impingement"). Derived from `topic` if omitted.
-            review_after_days: Days before this KB is flagged stale for PubMed re-verification (default 180).
+            review_after_days: Days before this KB is flagged stale for re-verification (default 180).
 
         Returns:
-            JSON object with saved KB metadata, file path, revision, evidence tier, and verified sources.
+            JSON object with saved KB metadata, file path, revision, evidence tier, and verified sources/videos.
         """
         try:
             saved = kb.save_topic(

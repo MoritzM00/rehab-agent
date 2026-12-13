@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import sys
 from collections.abc import Callable
 
@@ -13,6 +14,7 @@ from strands import Agent
 from rehab_agent.agent import create_rehab_agent
 from rehab_agent.cli.render import (
     print_banner,
+    print_channels,
     print_context,
     print_help,
     print_kb,
@@ -58,6 +60,56 @@ def _switch_session(
     state.session_tokens, state.context_size = _session_token_stats(state.trace_hook)
 
 
+def _handle_channels_slash(arg: str, *, console: Console, db: RehabDatabase) -> None:
+    """Dispatch /channels [list | add <name> [@handle] | remove <name|@handle>]."""
+    if not arg or arg.lower() == "list":
+        print_channels(console, db)
+        return
+
+    try:
+        tokens = shlex.split(arg)
+    except ValueError:
+        tokens = arg.split()
+
+    action = tokens[0].lower()
+    rest = tokens[1:]
+
+    if action == "add":
+        if not rest:
+            console.print("[yellow]Usage: /channels add <name> [@handle][/yellow]")
+            return
+        handle = ""
+        if len(rest) >= 2 and rest[-1].startswith("@"):
+            handle = rest[-1]
+            name = " ".join(rest[:-1]).strip()
+        else:
+            name = " ".join(rest).strip()
+        if not name:
+            console.print("[yellow]Usage: /channels add <name> [@handle][/yellow]")
+            return
+        saved = db.upsert_trusted_channel(name=name, handle=handle)
+        handle_str = f" ({saved['handle']})" if saved["handle"] else ""
+        console.print(
+            f"[green]Saved trusted channel:[/green] [bold]{saved['name']}[/bold]{handle_str}"
+        )
+        return
+
+    if action in ("remove", "rm", "delete"):
+        target = " ".join(rest).strip()
+        if not target:
+            console.print("[yellow]Usage: /channels remove <name|@handle>[/yellow]")
+            return
+        if db.remove_trusted_channel(target):
+            console.print(f"[green]Removed trusted channel:[/green] [bold]{target}[/bold]")
+        else:
+            console.print(f"[yellow]Trusted channel '{target}' not found.[/yellow]")
+        return
+
+    console.print(
+        "[yellow]Usage: /channels [list | add <name> [@handle] | remove <name|@handle>][/yellow]"
+    )
+
+
 def _handle_slash_command(
     user_input: str,
     *,
@@ -84,6 +136,9 @@ def _handle_slash_command(
         return True
     if cmd == "/kb":
         print_kb(console, kb)
+        return True
+    if cmd == "/channels":
+        _handle_channels_slash(arg, console=console, db=db)
         return True
     if cmd == "/usage":
         print_usage(console, state.trace_hook.trace_file, state.trace_hook.session_id)

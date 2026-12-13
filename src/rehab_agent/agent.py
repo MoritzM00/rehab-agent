@@ -10,11 +10,17 @@ from strands import Agent
 from strands.models.gemini import GeminiModel
 from strands.session.file_session_manager import FileSessionManager
 
+from rehab_agent.clients.literature import LiteratureClient
 from rehab_agent.config import Settings
 from rehab_agent.prompts import SYSTEM_PROMPT
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
-from rehab_agent.tools import create_kb_tools, create_literature_tools, create_memory_tools
+from rehab_agent.tools import (
+    create_kb_tools,
+    create_literature_tools,
+    create_memory_tools,
+    create_youtube_tools,
+)
 from rehab_agent.tracing import SimpleTraceHook
 
 
@@ -56,11 +62,17 @@ def create_rehab_agent(
     )
 
     kb = TopicKnowledgeBase(db, settings.kb_dir)
+    lit_client = LiteratureClient(db, ncbi_email=settings.ncbi_email)
 
     tools: list[Any] = [
         *create_memory_tools(db),
         *create_kb_tools(kb),
-        *create_literature_tools(db, ncbi_email=settings.ncbi_email),
+        *create_literature_tools(db, client=lit_client),
+        *create_youtube_tools(
+            db,
+            api_key=settings.youtube_api_key,
+            literature_client=lit_client,
+        ),
     ]
 
     agent = Agent(

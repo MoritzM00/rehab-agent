@@ -19,6 +19,7 @@ class Settings:
     gemini_model_id: str
     data_dir: Path
     ncbi_email: str | None = None
+    youtube_api_key: str | None = None
 
     @property
     def db_path(self) -> Path:
@@ -57,10 +58,12 @@ def load_settings(env_path: Path | None = None) -> Settings:
     model_id = os.getenv("GEMINI_MODEL_ID", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
     raw_data_dir = os.getenv("REHAB_DATA_DIR", "./data").strip() or "./data"
     ncbi_email = os.getenv("NCBI_EMAIL", "").strip() or None
+    youtube_api_key = os.getenv("YOUTUBE_API_KEY", "").strip() or None
 
     return Settings(
         gemini_api_key=api_key,
         gemini_model_id=model_id,
         data_dir=Path(raw_data_dir).expanduser().resolve(),
         ncbi_email=ncbi_email,
+        youtube_api_key=youtube_api_key,
     )

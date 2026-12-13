@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from rehab_agent.storage.db import RehabDatabase
-from rehab_agent.storage.schema import SCHEMA_SQL, SCHEMA_VERSION
+from rehab_agent.storage.schema import SCHEMA_SQL, SCHEMA_V2_SQL, SCHEMA_VERSION
 
 
 def test_condition_plan_and_checkin_lifecycle(tmp_path: Path) -> None:
@@ -292,3 +292,139 @@ def test_save_plan_strict_source_verification(tmp_path: Path) -> None:
     assert plan["version"] == 1
     assert plan["cited_sources"] == []
     assert plan["verified_sources"] == []
+    assert plan["verified_videos"] == []
+
+
+def test_schema_v2_to_v3_migration_preserves_data_and_seeds_channels(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy_v2.db"
+
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(SCHEMA_SQL)
+        conn.executescript(SCHEMA_V2_SQL)
+        conn.execute(
+            """
+            INSERT INTO conditions (
+                diagnosis, body_area, side, onset_notes,
+                doctor_precautions, equipment, status, created_at, updated_at
+            ) VALUES (
+                'Rotator cuff tendinopathy', 'shoulder', 'left', '2 months',
+                'No painful overhead press', 'bands', 'active',
+                '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'
+            )
+            """
+        )
+        conn.execute("PRAGMA user_version = 2;")
+        conn.commit()
+
+    db = RehabDatabase(db_path)
+    assert db.get_schema_version() == SCHEMA_VERSION
+    assert len(db.list_conditions()) == 1
+
+    with sqlite3.connect(db_path) as conn:
+        tables = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+    assert {"trusted_channels", "video_cache", "kb_videos", "plan_videos"}.issubset(tables)
+
+    channels = db.list_trusted_channels()
+    names = {c["name"] for c in channels}
+    assert "E3 Rehab" in names
+
+    # Removing a seeded channel is respected on subsequent DB opens (migration is idempotent).
+    assert db.remove_trusted_channel("E3 Rehab") is True
+    reopened = RehabDatabase(db_path)
+    assert reopened.get_schema_version() == SCHEMA_VERSION
+    assert "E3 Rehab" not in {c["name"] for c in reopened.list_trusted_channels()}
+
+
+def test_trusted_channels_video_cache_and_plan_video_links(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "rehab.db")
+
+    added = db.upsert_trusted_channel(
+        name="Squat University",
+        handle="SquatUniversity",
+        focus="Mobility and squat rehab",
+    )
+    assert added["handle"] == "@SquatUniversity"
+
+    # Cache a video with transcript, then refresh metadata without transcript -> transcript preserved.
+    db.cache_video(
+        {
+            "video_id": "abc12345678",
+            "title": "Shoulder External Rotation Demo",
+            "channel_id": "UC_SQUAT_01",
+            "channel_title": "Squat University",
+            "published_at": "2025-05-01",
+            "duration_seconds": 180,
+            "description": "Form cues.",
+            "chapters": [],
+            "transcript": "[0:00] Keep your elbow tucked.",
+            "transcript_language": "en",
+            "extracted_citations": [],
+            "url": "https://www.youtube.com/watch?v=abc12345678",
+            "is_trusted_channel": False,
+        }
+    )
+    cached = db.get_cached_video("abc12345678")
+    assert cached is not None
+    assert cached["is_trusted_channel"] is True
+    assert "elbow tucked" in cached["transcript"]
+
+    db.cache_video(
+        {
+            "video_id": "abc12345678",
+            "title": "Shoulder External Rotation Demo (Updated)",
+            "channel_id": "UC_SQUAT_01",
+            "channel_title": "Squat University",
+            "published_at": "2025-05-01",
+            "duration_seconds": 180,
+            "description": "",
+            "chapters": [],
+            "transcript": "",
+            "transcript_language": "",
+            "extracted_citations": [],
+            "url": "https://www.youtube.com/watch?v=abc12345678",
+            "is_trusted_channel": True,
+        }
+    )
+    refreshed = db.get_cached_video("abc12345678")
+    assert refreshed is not None
+    assert refreshed["title"] == "Shoulder External Rotation Demo (Updated)"
+    assert "elbow tucked" in refreshed["transcript"]
+
+    # Attach cached video to a rehab plan alongside a cached paper.
+    db.cache_paper(
+        {
+            "pmid": "32456789",
+            "doi": "10.2519/jospt.2020.9123",
+            "title": "Shoulder CPG",
+            "authors": "Diercks R",
+            "journal": "JOSPT",
+            "pub_year": "2020",
+            "pub_types": "Practice Guideline",
+            "abstract": "Graded loading.",
+            "url": "https://pubmed.ncbi.nlm.nih.gov/32456789/",
+        }
+    )
+    cond = db.upsert_condition(diagnosis="Shoulder impingement", body_area="shoulder", side="left")
+    plan = db.save_plan(
+        condition_id=cond["id"],
+        title="Phase 1 with Video Demo",
+        understanding_md="Load management.",
+        action_plan_md="External rotation demo: https://www.youtube.com/watch?v=abc12345678",
+        cited_sources=["PMID:32456789", "https://www.youtube.com/watch?v=abc12345678"],
+        require_verified_sources=True,
+    )
+    assert plan["cited_sources"] == ["PMID:32456789", "YT:abc12345678"]
+    assert len(plan["verified_sources"]) == 1
+    assert len(plan["verified_videos"]) == 1
+    assert plan["verified_videos"][0]["video_id"] == "abc12345678"
+
+    # Removing the trusted channel flips cached video trust flag to False.
+    assert db.remove_trusted_channel("@SquatUniversity") is True
+    after_remove = db.get_cached_video("abc12345678")
+    assert after_remove is not None
+    assert after_remove["is_trusted_channel"] is False

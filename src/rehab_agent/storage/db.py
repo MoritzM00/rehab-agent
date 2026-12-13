@@ -23,11 +23,46 @@ from rehab_agent.storage.models import (
     PlanOverviewSummary,
     PlanRecord,
     PlanVersionSummary,
+    TrustedChannelRecord,
+    VideoBase,
+    VideoChapter,
+    VideoRecord,
 )
-from rehab_agent.storage.schema import SCHEMA_SQL, SCHEMA_V2_SQL, SCHEMA_VERSION
+from rehab_agent.storage.schema import SCHEMA_SQL, SCHEMA_V2_SQL, SCHEMA_V3_SQL, SCHEMA_VERSION
 from rehab_agent.utils.fs import ensure_private_file
-from rehab_agent.utils.identifiers import format_canonical_citation, parse_identifier
+from rehab_agent.utils.identifiers import (
+    canonical_youtube_url,
+    format_canonical_citation,
+    format_youtube_citation,
+    parse_identifier,
+    parse_source_identifier,
+)
 from rehab_agent.utils.time import utc_now
+
+DEFAULT_TRUSTED_CHANNELS: tuple[tuple[str, str, str], ...] = (
+    (
+        "E3 Rehab",
+        "@E3Rehab",
+        "Evidence-based rehab, injury education, and exercise progressions",
+    ),
+    (
+        "Physiotutors",
+        "@Physiotutors",
+        "Clinical physiotherapy assessments, evidence summaries, and rehab drills",
+    ),
+    (
+        "Jeff Nippard",
+        "@JeffNippard",
+        "Science-based strength training technique and programming",
+    ),
+)
+
+
+def _normalize_handle(raw: str) -> str:
+    clean = raw.strip()
+    if not clean:
+        return ""
+    return clean if clean.startswith("@") else f"@{clean}"
 
 
 def _parse_str_list(raw: str | None) -> list[str]:
@@ -36,6 +71,28 @@ def _parse_str_list(raw: str | None) -> list[str]:
     except json.JSONDecodeError:
         return []
     return [str(item) for item in parsed] if isinstance(parsed, list) else []
+
+
+def _parse_chapters(raw: str | None) -> list[VideoChapter]:
+    try:
+        parsed = json.loads(raw or "[]")
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    chapters: list[VideoChapter] = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        chapters.append(
+            {
+                "time": str(item.get("time", "")),
+                "seconds": int(item.get("seconds", 0)),
+                "title": str(item.get("title", "")),
+                "url": str(item.get("url", "")),
+            }
+        )
+    return chapters
 
 
 class RehabDatabase:
@@ -84,6 +141,20 @@ class RehabDatabase:
             conn.executescript(SCHEMA_V2_SQL)
             conn.execute("PRAGMA user_version = 2;")
             current_version = 2
+        if current_version < 3:
+            conn.executescript(SCHEMA_V3_SQL)
+            now = utc_now()
+            for name, handle, focus in DEFAULT_TRUSTED_CHANNELS:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO trusted_channels (
+                        name, handle, channel_id, focus, created_at, updated_at
+                    ) VALUES (?, ?, '', ?, ?, ?)
+                    """,
+                    (name, handle, focus, now, now),
+                )
+            conn.execute("PRAGMA user_version = 3;")
+            current_version = 3
         if current_version > SCHEMA_VERSION:
             raise RuntimeError(
                 f"Database schema version {current_version} is newer than supported "
@@ -221,18 +292,21 @@ class RehabDatabase:
         with self._connect() as conn:
             self._require_condition(conn, condition_id)
 
-            verified_papers, unverified = self._resolve_verified_papers_in_conn(conn, raw_sources)
+            verified_papers, verified_videos, unverified = self._resolve_verified_sources_in_conn(
+                conn, raw_sources
+            )
             if require_verified_sources and unverified:
                 joined = ", ".join(unverified)
                 raise ValueError(
-                    f"Unverified cited_sources (not found in local paper_cache): {joined}. "
-                    "Retrieve and verify each source with search_pubmed or fetch_paper_details first."
+                    f"Unverified cited_sources (not found in local paper_cache or video_cache): "
+                    f"{joined}. Retrieve and verify each source with search_pubmed, "
+                    "fetch_paper_details, search_youtube, or get_youtube_video first."
                 )
 
-            if verified_papers and not unverified:
+            if (verified_papers or verified_videos) and not unverified:
                 stored_sources = [
                     format_canonical_citation(p.get("pmid"), p.get("doi")) for p in verified_papers
-                ]
+                ] + [format_youtube_citation(v["video_id"]) for v in verified_videos]
             else:
                 stored_sources = raw_sources
 
@@ -273,6 +347,15 @@ class RehabDatabase:
                         """,
                         (plan_id, cache_key),
                     )
+
+            for video in verified_videos:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO plan_videos (plan_id, video_id)
+                    VALUES (?, ?)
+                    """,
+                    (plan_id, video["video_id"]),
+                )
 
             conn.execute(
                 "UPDATE conditions SET updated_at = ? WHERE id = ?",
@@ -322,12 +405,42 @@ class RehabDatabase:
             return [self._hydrate_plan(r, conn) for r in rows]
 
     @staticmethod
+    def _hydrate_video_base(row: sqlite3.Row) -> VideoBase:
+        return {
+            "video_id": str(row["video_id"]),
+            "title": str(row["title"]),
+            "channel_id": str(row["channel_id"]),
+            "channel_title": str(row["channel_title"]),
+            "published_at": str(row["published_at"]),
+            "duration_seconds": (
+                int(row["duration_seconds"]) if row["duration_seconds"] is not None else None
+            ),
+            "url": str(row["url"]),
+            "is_trusted_channel": bool(row["is_trusted_channel"]),
+        }
+
+    @classmethod
+    def _hydrate_video(cls, row: sqlite3.Row) -> VideoRecord:
+        base = cls._hydrate_video_base(row)
+        return {
+            **base,
+            "description": str(row["description"]),
+            "chapters": _parse_chapters(row["chapters_json"]),
+            "transcript": str(row["transcript"]),
+            "transcript_language": str(row["transcript_language"]),
+            "extracted_citations": _parse_str_list(row["extracted_citations_json"]),
+            "fetched_at": str(row["fetched_at"]),
+        }
+
+    @classmethod
     def _hydrate_plan(
+        cls,
         row: sqlite3.Row,
         conn: sqlite3.Connection | None = None,
     ) -> PlanRecord:
         plan_id = int(row["id"])
         verified_sources: list[LinkedPaperRecord] = []
+        verified_videos: list[VideoBase] = []
         if conn is not None:
             linked = conn.execute(
                 """
@@ -342,6 +455,19 @@ class RehabDatabase:
             ).fetchall()
             verified_sources = [cast(LinkedPaperRecord, dict(r)) for r in linked]
 
+            linked_videos = conn.execute(
+                """
+                SELECT vc.video_id, vc.title, vc.channel_id, vc.channel_title,
+                       vc.published_at, vc.duration_seconds, vc.url, vc.is_trusted_channel
+                FROM plan_videos pv
+                JOIN video_cache vc ON vc.video_id = pv.video_id
+                WHERE pv.plan_id = ?
+                ORDER BY vc.is_trusted_channel DESC, vc.published_at DESC, vc.video_id ASC
+                """,
+                (plan_id,),
+            ).fetchall()
+            verified_videos = [cls._hydrate_video_base(r) for r in linked_videos]
+
         return {
             "id": plan_id,
             "condition_id": int(row["condition_id"]),
@@ -351,6 +477,7 @@ class RehabDatabase:
             "action_plan_md": str(row["action_plan_md"]),
             "cited_sources": _parse_str_list(row["cited_sources_json"]),
             "verified_sources": verified_sources,
+            "verified_videos": verified_videos,
             "created_at": str(row["created_at"]),
         }
 
@@ -553,6 +680,313 @@ class RehabDatabase:
         with self._connect() as conn:
             return self._resolve_verified_papers_in_conn(conn, identifiers)
 
+    def _resolve_verified_sources_in_conn(
+        self,
+        conn: sqlite3.Connection,
+        identifiers: list[str],
+    ) -> tuple[list[PaperRecord], list[VideoRecord], list[str]]:
+        """Resolve raw PMID/DOI/YouTube identifiers against local paper_cache and video_cache."""
+        verified_papers: list[PaperRecord] = []
+        verified_videos: list[VideoRecord] = []
+        seen_paper_keys: set[str] = set()
+        seen_video_ids: set[str] = set()
+        unverified: list[str] = []
+
+        for raw in identifiers:
+            clean = raw.strip()
+            if not clean:
+                continue
+            parsed = parse_source_identifier(clean)
+            if parsed is None:
+                unverified.append(clean)
+                continue
+            id_type, clean_id = parsed
+            if id_type == "youtube":
+                video = self._get_cached_video_in_conn(conn, clean_id)
+                if video is None:
+                    unverified.append(clean)
+                    continue
+                if clean_id not in seen_video_ids:
+                    seen_video_ids.add(clean_id)
+                    verified_videos.append(video)
+                continue
+
+            paper = (
+                self._get_cached_paper_in_conn(conn, pmid=clean_id)
+                if id_type == "pmid"
+                else self._get_cached_paper_in_conn(conn, doi=clean_id)
+            )
+            if paper is None:
+                unverified.append(clean)
+                continue
+            key = str(paper.get("cache_key", ""))
+            if key not in seen_paper_keys:
+                seen_paper_keys.add(key)
+                verified_papers.append(paper)
+
+        return verified_papers, verified_videos, unverified
+
+    def resolve_verified_sources(
+        self,
+        identifiers: list[str],
+    ) -> tuple[list[PaperRecord], list[VideoRecord], list[str]]:
+        """Return (verified_papers, verified_videos, unverified_raw_identifiers)."""
+        with self._connect() as conn:
+            return self._resolve_verified_sources_in_conn(conn, identifiers)
+
+    # ------------------------------------------------------------------
+    # Trusted YouTube Channels & Video Cache
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _is_channel_trusted_in_conn(
+        conn: sqlite3.Connection,
+        *,
+        channel_id: str = "",
+        channel_title: str = "",
+    ) -> bool:
+        cid = channel_id.strip()
+        title = channel_title.strip()
+        if cid:
+            row = conn.execute(
+                "SELECT 1 FROM trusted_channels WHERE channel_id = ? LIMIT 1",
+                (cid,),
+            ).fetchone()
+            if row is not None:
+                return True
+        if title:
+            row = conn.execute(
+                """
+                SELECT 1 FROM trusted_channels
+                WHERE LOWER(name) = LOWER(?) OR LOWER(handle) = LOWER(?)
+                LIMIT 1
+                """,
+                (title, _normalize_handle(title)),
+            ).fetchone()
+            if row is not None:
+                return True
+        return False
+
+    def _sync_video_trust_flags_in_conn(self, conn: sqlite3.Connection) -> None:
+        rows = conn.execute(
+            "SELECT video_id, channel_id, channel_title, is_trusted_channel FROM video_cache"
+        ).fetchall()
+        for row in rows:
+            trusted = (
+                1
+                if self._is_channel_trusted_in_conn(
+                    conn,
+                    channel_id=str(row["channel_id"]),
+                    channel_title=str(row["channel_title"]),
+                )
+                else 0
+            )
+            if int(row["is_trusted_channel"]) != trusted:
+                conn.execute(
+                    "UPDATE video_cache SET is_trusted_channel = ? WHERE video_id = ?",
+                    (trusted, str(row["video_id"])),
+                )
+
+    def list_trusted_channels(self) -> list[TrustedChannelRecord]:
+        """List configured trusted YouTube channels ordered alphabetically."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM trusted_channels ORDER BY name COLLATE NOCASE ASC"
+            ).fetchall()
+            return [cast(TrustedChannelRecord, dict(r)) for r in rows]
+
+    def upsert_trusted_channel(
+        self,
+        *,
+        name: str,
+        handle: str = "",
+        channel_id: str = "",
+        focus: str = "",
+    ) -> TrustedChannelRecord:
+        """Add or update a configured trusted YouTube channel."""
+        clean_name = name.strip()
+        if not clean_name:
+            raise ValueError("Channel name cannot be empty.")
+
+        clean_handle = _normalize_handle(handle)
+        clean_cid = channel_id.strip()
+        clean_focus = focus.strip()
+        now = utc_now()
+
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT * FROM trusted_channels WHERE LOWER(name) = LOWER(?)",
+                (clean_name,),
+            ).fetchone()
+            if existing is None and clean_handle:
+                existing = conn.execute(
+                    "SELECT * FROM trusted_channels WHERE LOWER(handle) = LOWER(?)",
+                    (clean_handle,),
+                ).fetchone()
+            if existing is None and clean_cid:
+                existing = conn.execute(
+                    "SELECT * FROM trusted_channels WHERE channel_id = ?",
+                    (clean_cid,),
+                ).fetchone()
+
+            if existing is not None:
+                row_id = int(existing["id"])
+                conn.execute(
+                    """
+                    UPDATE trusted_channels
+                    SET name = ?,
+                        handle = CASE WHEN ? != '' THEN ? ELSE handle END,
+                        channel_id = CASE WHEN ? != '' THEN ? ELSE channel_id END,
+                        focus = CASE WHEN ? != '' THEN ? ELSE focus END,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        clean_name,
+                        clean_handle,
+                        clean_handle,
+                        clean_cid,
+                        clean_cid,
+                        clean_focus,
+                        clean_focus,
+                        now,
+                        row_id,
+                    ),
+                )
+            else:
+                cursor = conn.execute(
+                    """
+                    INSERT INTO trusted_channels (
+                        name, handle, channel_id, focus, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (clean_name, clean_handle, clean_cid, clean_focus, now, now),
+                )
+                assert cursor.lastrowid is not None
+                row_id = int(cursor.lastrowid)
+
+            self._sync_video_trust_flags_in_conn(conn)
+            row = conn.execute(
+                "SELECT * FROM trusted_channels WHERE id = ?",
+                (row_id,),
+            ).fetchone()
+            return cast(TrustedChannelRecord, dict(row))
+
+    def remove_trusted_channel(self, identifier: str) -> bool:
+        """Remove a configured trusted YouTube channel by name, handle, or channel ID."""
+        clean = identifier.strip()
+        if not clean:
+            return False
+        norm_handle = _normalize_handle(clean)
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                DELETE FROM trusted_channels
+                WHERE LOWER(name) = LOWER(?)
+                   OR LOWER(handle) = LOWER(?)
+                   OR channel_id = ?
+                """,
+                (clean, norm_handle, clean),
+            )
+            deleted = cursor.rowcount > 0
+            if deleted:
+                self._sync_video_trust_flags_in_conn(conn)
+            return deleted
+
+    def is_trusted_channel(self, *, channel_id: str = "", channel_title: str = "") -> bool:
+        """Return True if the given channel ID or title matches a configured trusted channel."""
+        with self._connect() as conn:
+            return self._is_channel_trusted_in_conn(
+                conn, channel_id=channel_id, channel_title=channel_title
+            )
+
+    def cache_video(self, video: VideoRecord) -> VideoRecord:
+        """Store or refresh a retrieved YouTube video in local SQLite cache."""
+        video_id = video["video_id"].strip()
+        if not video_id:
+            raise ValueError("video_id cannot be empty.")
+
+        now = utc_now()
+        channel_id = (video.get("channel_id") or "").strip()
+        channel_title = (video.get("channel_title") or "").strip()
+        url = (video.get("url") or "").strip() or canonical_youtube_url(video_id)
+        chapters = video.get("chapters") or []
+        extracted = video.get("extracted_citations") or []
+
+        with self._connect() as conn:
+            trusted = bool(video.get("is_trusted_channel")) or self._is_channel_trusted_in_conn(
+                conn, channel_id=channel_id, channel_title=channel_title
+            )
+            conn.execute(
+                """
+                INSERT INTO video_cache (
+                    video_id, title, channel_id, channel_title, published_at,
+                    duration_seconds, description, chapters_json, transcript,
+                    transcript_language, extracted_citations_json, url,
+                    is_trusted_channel, fetched_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(video_id) DO UPDATE SET
+                    title = CASE WHEN excluded.title != '' THEN excluded.title ELSE video_cache.title END,
+                    channel_id = CASE WHEN excluded.channel_id != '' THEN excluded.channel_id ELSE video_cache.channel_id END,
+                    channel_title = CASE WHEN excluded.channel_title != '' THEN excluded.channel_title ELSE video_cache.channel_title END,
+                    published_at = CASE WHEN excluded.published_at != '' THEN excluded.published_at ELSE video_cache.published_at END,
+                    duration_seconds = COALESCE(excluded.duration_seconds, video_cache.duration_seconds),
+                    description = CASE WHEN excluded.description != '' THEN excluded.description ELSE video_cache.description END,
+                    chapters_json = CASE WHEN excluded.chapters_json != '[]' THEN excluded.chapters_json ELSE video_cache.chapters_json END,
+                    transcript = CASE WHEN excluded.transcript != '' THEN excluded.transcript ELSE video_cache.transcript END,
+                    transcript_language = CASE WHEN excluded.transcript_language != '' THEN excluded.transcript_language ELSE video_cache.transcript_language END,
+                    extracted_citations_json = CASE WHEN excluded.extracted_citations_json != '[]' THEN excluded.extracted_citations_json ELSE video_cache.extracted_citations_json END,
+                    url = excluded.url,
+                    is_trusted_channel = excluded.is_trusted_channel,
+                    fetched_at = excluded.fetched_at
+                """,
+                (
+                    video_id,
+                    (video.get("title") or "").strip(),
+                    channel_id,
+                    channel_title,
+                    (video.get("published_at") or "").strip(),
+                    video.get("duration_seconds"),
+                    (video.get("description") or "").strip(),
+                    json.dumps(chapters),
+                    (video.get("transcript") or "").strip(),
+                    (video.get("transcript_language") or "").strip(),
+                    json.dumps(extracted),
+                    url,
+                    1 if trusted else 0,
+                    now,
+                ),
+            )
+            cached = self._get_cached_video_in_conn(conn, video_id)
+            assert cached is not None
+            return cached
+
+    @classmethod
+    def _get_cached_video_in_conn(
+        cls,
+        conn: sqlite3.Connection,
+        video_id: str,
+    ) -> VideoRecord | None:
+        row = conn.execute(
+            "SELECT * FROM video_cache WHERE video_id = ? LIMIT 1",
+            (video_id.strip(),),
+        ).fetchone()
+        return cls._hydrate_video(row) if row else None
+
+    def get_cached_video(self, video_id: str) -> VideoRecord | None:
+        """Look up a cached YouTube video by its 11-character video ID."""
+        with self._connect() as conn:
+            return self._get_cached_video_in_conn(conn, video_id)
+
+    def list_cached_videos(self, *, limit: int = 50) -> list[VideoRecord]:
+        """List cached YouTube videos, newest fetches first."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM video_cache ORDER BY fetched_at DESC, video_id ASC LIMIT ?",
+                (max(1, limit),),
+            ).fetchall()
+            return [self._hydrate_video(r) for r in rows]
+
     # ------------------------------------------------------------------
     # Topic Knowledge Base Metadata & Verified Source Links
     # ------------------------------------------------------------------
@@ -567,8 +1001,9 @@ class RehabDatabase:
         review_after_days: int,
         last_verified_at: str,
         source_keys: list[str],
+        video_ids: list[str] | None = None,
     ) -> KBTopicRecord:
-        """Insert or update a KB topic row and replace its linked verified sources."""
+        """Insert or update a KB topic row and replace its linked verified sources and videos."""
         now = utc_now()
         with self._connect() as conn:
             existing = conn.execute(
@@ -631,12 +1066,22 @@ class RehabDatabase:
                     (slug, cache_key, now),
                 )
 
+            conn.execute("DELETE FROM kb_videos WHERE kb_slug = ?", (slug,))
+            for video_id in video_ids or []:
+                conn.execute(
+                    """
+                    INSERT INTO kb_videos (kb_slug, video_id, created_at)
+                    VALUES (?, ?, ?)
+                    """,
+                    (slug, video_id, now),
+                )
+
             result = self._get_kb_topic_in_conn(conn, slug)
             assert result is not None
             return result
 
-    @staticmethod
-    def _get_kb_topic_in_conn(conn: sqlite3.Connection, slug: str) -> KBTopicRecord | None:
+    @classmethod
+    def _get_kb_topic_in_conn(cls, conn: sqlite3.Connection, slug: str) -> KBTopicRecord | None:
         row = conn.execute(
             "SELECT * FROM kb_topics WHERE slug = ?",
             (slug,),
@@ -656,6 +1101,20 @@ class RehabDatabase:
             (slug,),
         ).fetchall()
         sources = [cast(LinkedPaperRecord, dict(r)) for r in src_rows]
+
+        vid_rows = conn.execute(
+            """
+            SELECT vc.video_id, vc.title, vc.channel_id, vc.channel_title,
+                   vc.published_at, vc.duration_seconds, vc.url, vc.is_trusted_channel
+            FROM kb_videos kv
+            JOIN video_cache vc ON vc.video_id = kv.video_id
+            WHERE kv.kb_slug = ?
+            ORDER BY vc.is_trusted_channel DESC, vc.published_at DESC, vc.video_id ASC
+            """,
+            (slug,),
+        ).fetchall()
+        videos = [cls._hydrate_video_base(r) for r in vid_rows]
+
         return {
             "slug": str(row["slug"]),
             "topic": str(row["topic"]),
@@ -667,7 +1126,8 @@ class RehabDatabase:
             "created_at": str(row["created_at"]),
             "updated_at": str(row["updated_at"]),
             "sources": sources,
-            "source_count": len(sources),
+            "videos": videos,
+            "source_count": len(sources) + len(videos),
         }
 
     def get_kb_topic(self, slug: str) -> KBTopicRecord | None:
@@ -678,10 +1138,10 @@ class RehabDatabase:
         with self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT kt.*, COUNT(ks.paper_cache_key) AS source_count
+                SELECT kt.*,
+                       (SELECT COUNT(*) FROM kb_sources WHERE kb_slug = kt.slug)
+                       + (SELECT COUNT(*) FROM kb_videos WHERE kb_slug = kt.slug) AS source_count
                 FROM kb_topics kt
-                LEFT JOIN kb_sources ks ON ks.kb_slug = kt.slug
-                GROUP BY kt.slug
                 ORDER BY kt.updated_at DESC, kt.slug ASC
                 """
             ).fetchall()
