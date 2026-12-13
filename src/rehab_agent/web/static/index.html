@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Rehab Agent — Local Chat</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
+      <aside id="sidebar" class="sidebar" aria-label="Conversation sessions">
+        <div class="sidebar-header">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true">RA</span>
+            <div>
+              <h1 class="brand-title">Rehab Agent</h1>
+              <p class="brand-subtitle">Local-first physio companion</p>
+            </div>
+          </div>
+          <button
+            id="close-sidebar-btn"
+            class="icon-btn mobile-only"
+            type="button"
+            aria-label="Close sessions sidebar"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="sidebar-actions">
+          <form id="new-session-form" class="new-session-form">
+            <input
+              id="new-session-input"
+              type="text"
+              placeholder="Optional session name..."
+              maxlength="120"
+              aria-label="Optional name for new session"
+              autocomplete="off"
+            />
+            <button id="new-session-btn" class="primary-btn" type="submit">
+              + New
+            </button>
+          </form>
+        </div>
+
+        <div class="sidebar-section-header">
+          <span>Saved Sessions</span>
+          <button
+            id="refresh-sessions-btn"
+            class="ghost-btn"
+            type="button"
+            title="Refresh sessions from disk (syncs CLI sessions)"
+          >
+            Refresh
+          </button>
+        </div>
+
+        <nav id="session-list" class="session-list" aria-label="Saved sessions"></nav>
+
+        <div class="sidebar-footer">
+          <p class="privacy-note">
+            Stored locally in <code>./data</code> · Shared live with CLI
+          </p>
+        </div>
+      </aside>
+
+      <main class="chat-main">
+        <header class="topbar">
+          <div class="topbar-left">
+            <button
+              id="open-sidebar-btn"
+              class="icon-btn mobile-only"
+              type="button"
+              aria-label="Open sessions sidebar"
+            >
+              ☰
+            </button>
+            <div class="session-meta">
+              <span id="active-session-label" class="session-pill">Loading...</span>
+              <span id="model-badge" class="meta-badge" title="Configured Gemini model"></span>
+            </div>
+          </div>
+
+          <div class="topbar-right">
+            <span id="usage-pill" class="usage-pill" hidden></span>
+            <button
+              id="theme-toggle-btn"
+              class="ghost-btn"
+              type="button"
+              aria-label="Toggle color theme"
+            >
+              Dark mode
+            </button>
+          </div>
+        </header>
+
+        <div id="status-banner" class="status-banner" role="alert" hidden></div>
+
+        <section id="messages-container" class="messages-container" aria-live="polite">
+          <div id="messages-inner" class="messages-inner"></div>
+        </section>
+
+        <footer class="composer-shell">
+          <form id="composer-form" class="composer-form">
+            <textarea
+              id="message-input"
+              rows="1"
+              placeholder="Ask about a doctor-diagnosed rehab condition, log a check-in, or request evidence-backed progressions..."
+              aria-label="Chat message"
+            ></textarea>
+            <div class="composer-controls">
+              <span class="composer-hint">Enter to send · Shift+Enter for newline</span>
+              <div class="composer-buttons">
+                <button id="stop-btn" class="danger-btn" type="button" hidden>
+                  Stop
+                </button>
+                <button id="send-btn" class="primary-btn" type="submit">
+                  Send
+                </button>
+              </div>
+            </div>
+          </form>
+        </footer>
+      </main>
+    </div>
+
+    <script type="module" src="/static/app.js"></script>
+  </body>
+</html>

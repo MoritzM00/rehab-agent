@@ -116,8 +116,10 @@ uv sync
 cp .env.example .env
 # Edit .env and add your GEMINI_API_KEY (plus optional YOUTUBE_API_KEY / NCBI_EMAIL)
 
-# 3. Start an interactive rehab session
+# 3. Start an interactive rehab session (CLI or local web chat UI)
 uv run rehab-agent
+# Or open the local browser chat UI (shares sessions live with the CLI)
+uv run rehab-agent web
 ```
 
 Resume or name a specific session anytime:
@@ -147,6 +149,7 @@ Run `uv run rehab-agent --help` for full flags. Every inspection command below w
 | Command | Offline | Description |
 | :--- | :---: | :--- |
 | `uv run rehab-agent` *(or `chat`)* | No | Launch or resume an interactive chat (`-s/--session <name>`, `--no-trace-output`) |
+| `uv run rehab-agent web` | No | Launch the local FastAPI web chat UI on `127.0.0.1:8000` (`--port`, `-s/--session`, `--no-open`) |
 | `uv run rehab-agent context` | Yes | Print saved diagnoses, doctor precautions, latest plans, and recent check-ins |
 | `uv run rehab-agent kb [slug]` | Yes | List saved Topic Knowledge Bases with freshness status, or render one topic |
 | `uv run rehab-agent channels [list\|add\|remove]` | Yes | List or manage trusted YouTube channels (`--handle`, `--channel-id`, `--focus`) |
