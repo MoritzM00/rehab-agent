@@ -1,61 +1,53 @@
 # Roadmap & Planned Features
 
-This document tracks the planned evolution of **`rehab-agent`**—both as a practical personal physiotherapy assistant and as a hands-on project for learning strong agent engineering patterns.
+This document tracks the evolution of **`rehab-agent`**—both as a practical personal physiotherapy companion that compounds knowledge over time and as a hands-on project for clean agent-engineering patterns.
 
 ---
 
 ## V1 — Lean Foundation *(Implemented)*
 - **Core Agent:** `strands-agents[gemini]` with `FileSessionManager` for local conversation persistence and an interactive Rich CLI.
 - **Structured 2-Pillar Output:**
-  1. *Understanding What You Need to Do (The "Why")* — tissue/load principles, timelines, stop rules, evidence basis.
+  1. *Understanding What You Need to Do (The "Why")* — tissue/load principles, timelines, stop rules, and evidence basis.
   2. *How to Tackle It (The Exercises)* — phased exercise plan where every movement links back to *why* it helps, prescription, cues, and progression criteria.
 - **Durable Local Memory (`./data/rehab.db`):** SQLite tables for doctor-diagnosed `conditions`, versioned `plans`, workout/symptom `checkins`, and raw `paper_cache` (with `0700`/`0600` owner-only permissions).
 - **Evidence Tools:** Free NCBI PubMed search (prioritizing clinical practice guidelines & systematic reviews) + PMID/DOI verification (PubMed + Crossref fallback).
-- **Simple Local Tracing:** Strands `HookProvider` printing live tool calls + durations in the CLI and writing JSONL logs to `./data/traces/`.
+- **Simple Local Tracing:** Strands `HookProvider` printing live tool calls + durations in the CLI and writing JSONL logs to `./data/traces/`, plus per-turn and cumulative token usage tracking.
 
 ---
 
-## V2 — Evolving Local Knowledge Base *(Compound Memory & Cost Reduction)*
-Right now, `paper_cache` caches raw PubMed abstracts, but the agent still has to re-read raw abstracts and re-synthesize knowledge across conversations. Adding a **living local Knowledge Base (KB)** solves two problems at once: **smarter longitudinal recall** and **significantly lower token/API costs**.
+## V2 — Evolving Local Knowledge Base & Terminal UX *(Implemented)*
+Separated **personal clinical history** (`rehab.db`) from **reusable, patient-agnostic domain knowledge** (`data/kb/*.md`) while keeping context lean and costs low:
+- **Progressive Memory Disclosure:** Two-tier memory retrieval (`get_patient_overview` → `get_condition_details`) keeps session context compact while surfacing doctor precautions across *all* active conditions.
+- **Verified Topic Knowledge Bases (`data/kb/*.md`):** Concise Markdown briefs with deterministic Python-rendered YAML frontmatter, automatic `evidence_tier` classification, 180-day freshness/staleness warnings, and a Python-owned `## Verified Sources` footer.
+- **Strict Citation Grounding:** Both `save_topic_kb` and `save_rehab_plan` reject any unverified or invented PMID/DOI not present in local cache.
+- **Upgraded CLI & REPL:** `Typer` offline inspection subcommands (`context`, `kb [slug]`, `sessions`, `usage`, `traces`), `prompt_toolkit` Tab completion, multi-line input (`Alt+Enter` / `Ctrl+J`), private `0600` history, live status toolbar, and flicker-free Rich Markdown streaming.
 
-### Core Idea: Knowledge-First Agent Loop
-1. **Check Local KB First:** Before querying external APIs (PubMed, YouTube), the agent calls `search_knowledge_base(query)` to see what it has already researched, synthesized, and validated in past sessions.
-2. **Distill & Reuse:** When the agent researches a new diagnosis, exercise, or principle, it writes a compact, structured KB entry (with verified PMIDs/DOIs and a `last_verified_at` date) rather than re-processing raw transcripts or long abstracts every time.
-3. **Incremental Synthesis:** As you ask follow-up questions or bring new sources, the agent *updates and enriches* existing KB entries (e.g., adding a progression cue or a newly verified study) instead of starting from zero.
-
-### Planned KB Structure (Local SQLite + FTS5 / Markdown)
-Separate **personal clinical history** (`conditions`, `plans`, `checkins`) from **reusable domain knowledge**:
-- **`condition_briefs`**: Synthesized evidence summaries per diagnosis (mechanism, load principles, timelines, contraindications, key guideline citations).
-- **`exercise_cards`**: Reusable exercise library (target tissue, *why* it works, form cues, regressions/progressions, linked studies, and later vetted video timestamps).
-- **`research_notes`**: Distilled takeaways from specific papers or videos so the agent can pull a 150-token takeaway instead of a 4,000-token transcript.
-- **Fast Local Retrieval:** SQLite **FTS5** (full-text BM25 search, zero extra dependencies) first; optional local embeddings later if the KB grows large.
-
-### Planned Tools
-- `search_knowledge_base(query, category=None)`
-- `save_knowledge_note(topic, category, summary_md, citations, tags)`
-- `list_knowledge_topics()` + a CLI `/kb` command to browse and inspect what the agent has learned.
+### Planned KB Enhancements *(Future)*
+- **Fast Full-Text Retrieval:** Add SQLite **FTS5** (BM25 search across Topic KBs, cached abstracts, and video transcripts) as local knowledge grows, plus optional local embeddings later.
+- **Structured Exercise Cards:** Reusable per-exercise cards (target tissue, cues, regressions/progressions, linked studies, and timestamped demos) alongside condition-level Topic KBs.
 
 ---
 
-## V3 — Curated YouTube Research & Citation Verification
-- **Trusted Channel Allowlist:** Configurable preferred channels (e.g., `E3 Rehab`, `Jeff Nippard`) stored locally so exercise searches prioritize evidence-based creators first.
-- **Video Search & Extraction (`tools/youtube.py`):**
-  - `search_youtube(query, preferred_channels)` — searches trusted channels first, then broader results if needed.
-  - `get_youtube_video(url)` — fetches metadata, description, timestamps, and transcript, cached locally in SQLite.
-- **Automatic Source Verification:** Extracts PubMed URLs and DOIs linked in video descriptions and cross-checks them with `fetch_paper_details`, flagging whether the video's claims match the cited literature.
-- **KB Integration:** Distills verified videos into reusable `exercise_cards` (cues + timestamped demo link + verified DOI) so you never re-fetch or re-read the same transcript twice.
+## V3 — Curated YouTube Research & Citation Verification *(Implemented)*
+- **Trusted Channel Allowlist:** Local SQLite `trusted_channels` table pre-seeded with **E3 Rehab** (`@E3Rehab`), **Physiotutors** (`@Physiotutors`), and **Jeff Nippard** (`@JeffNippard`), customizable via `rehab-agent channels` and `/channels`.
+- **Video Search & Deep Inspection (`tools/youtube.py`):**
+  - `list_trusted_youtube_channels()` — inspects the user's configured allowlist.
+  - `search_youtube(query, preferred_channels, trusted_only, max_results)` — searches trusted channels first before broadening, caching metadata locally in `video_cache`.
+  - `get_youtube_video(video_url_or_id, include_transcript, verify_citations)` — extracts metadata, clickable timestamped chapters, and English transcripts (`youtube-transcript-api`).
+- **Automatic Description Citation Verification:** Parses PubMed URLs, PMIDs, and DOIs linked in video descriptions and cross-checks them against PubMed/Crossref into `paper_cache`.
+- **Topic KB & Plan Grounding:** Verified `YT:<video_id>` citations link directly into `kb_videos`, `plan_videos`, deterministic KB `## Verified Sources` footers, and Pillar 2 exercise demos.
 
 ---
 
-## V4 — Verification & Safety Critic Pass
-- **Citation Grounding Check:** Programmatic or lightweight second-pass check ensuring every PMID, DOI, and YouTube URL in a generated plan actually appeared in tool outputs or the verified KB (zero hallucinated references).
-- **Contraindication Guardrail:** Cross-checks proposed exercises against stored `doctor_precautions` and recent `aggravating_factors` from `checkins` before presenting the plan.
-- **Progression Tracking:** Automated review of multi-week pain trends (`pain_during` vs. `pain_24h`) to suggest when to advance phases or deload.
+## V4 — Verification & Safety Critic Pass *(Planned)*
+- **Citation Grounding Audit:** Lightweight second-pass check ensuring every inline PMID, DOI, and YouTube URL in generated prose matches tool outputs or verified local storage (beyond tool-argument checks).
+- **Contraindication Guardrail:** Dedicated safety pass cross-checking proposed exercises against stored `doctor_precautions` and recent `aggravating_factors` from `checkins` before presenting the plan.
+- **Automated Progression Insights:** Multi-week trend analysis of `pain_during` vs. `pain_24h` check-ins to flag readiness to advance phases, hold steady, or deload.
 
 ---
 
-## V5 — Local Privacy, Model Flexibility & Observability
-- **Local Model & Hybrid Routing:** Add a one-line `.env` toggle for local **Ollama** models (e.g., `qwen3.5:9b` via Strands' native Ollama provider), or hybrid routing (local model for sensitive personal check-ins, frontier API for literature/YouTube synthesis).
-- **Pre-API PII Redaction:** Lightweight local check warning or stripping names, dates of birth, or identifiers before external model/search calls.
-- **OpenTelemetry Tracing Upgrade:** Optional `.env` toggle to export Strands' native OTel spans to a local dashboard (**Arize Phoenix** or **MLflow**) once workflows get more complex.
-- **Lightweight Local Web UI:** Local Streamlit or FastAPI UI displaying 2-pillar rehab plans, pain check-in charts, KB browser, and clickable video/PubMed citations.
+## V5 — Local Privacy, Model Flexibility & Observability *(Planned)*
+- **Local Model & Hybrid Routing:** One-line `.env` toggle for local **Ollama** models (via Strands' native Ollama provider), or hybrid routing (local model for personal check-ins, frontier API for literature/YouTube synthesis).
+- **Pre-API PII Redaction:** Lightweight local scanner warning or redacting personal identifiers (names, DOBs, clinic names) before external model or search calls.
+- **OpenTelemetry Tracing Upgrade:** Optional `.env` toggle exporting Strands' native OTel spans to a local dashboard (**Arize Phoenix** or **MLflow**).
+- **Lightweight Local Web UI:** Local FastAPI or Streamlit interface rendering 2-pillar rehab plans, longitudinal pain charts, a Topic KB browser, and clickable PubMed/YouTube sources.
