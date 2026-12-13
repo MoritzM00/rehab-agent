@@ -7,7 +7,7 @@ from typing import Any
 
 from strands import tool
 
-from rehab_agent.db import RehabDatabase
+from rehab_agent.storage.db import RehabDatabase
 
 
 def create_memory_tools(db: RehabDatabase) -> list[Any]:

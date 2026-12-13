@@ -7,7 +7,7 @@ from typing import Any
 
 from strands import tool
 
-from rehab_agent.kb import DEFAULT_REVIEW_AFTER_DAYS, TopicKnowledgeBase
+from rehab_agent.storage.kb import DEFAULT_REVIEW_AFTER_DAYS, TopicKnowledgeBase
 
 
 def create_kb_tools(kb: TopicKnowledgeBase) -> list[Any]:

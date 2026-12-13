@@ -6,110 +6,13 @@ import json
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from rehab_agent.identifiers import format_canonical_citation, parse_identifier
-
-SCHEMA_VERSION = 2
-
-SCHEMA_SQL = """
-CREATE TABLE IF NOT EXISTS conditions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    diagnosis TEXT NOT NULL,
-    body_area TEXT NOT NULL,
-    side TEXT NOT NULL DEFAULT 'unspecified',
-    onset_notes TEXT NOT NULL DEFAULT '',
-    doctor_precautions TEXT NOT NULL DEFAULT '',
-    equipment TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'active',
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS plans (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    condition_id INTEGER NOT NULL,
-    version INTEGER NOT NULL,
-    title TEXT NOT NULL,
-    understanding_md TEXT NOT NULL,
-    action_plan_md TEXT NOT NULL,
-    cited_sources_json TEXT NOT NULL DEFAULT '[]',
-    created_at TEXT NOT NULL,
-    FOREIGN KEY (condition_id) REFERENCES conditions(id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS checkins (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    condition_id INTEGER NOT NULL,
-    pain_during INTEGER,
-    pain_24h INTEGER,
-    completed_summary TEXT NOT NULL DEFAULT '',
-    aggravating_factors TEXT NOT NULL DEFAULT '',
-    notes TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    FOREIGN KEY (condition_id) REFERENCES conditions(id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS paper_cache (
-    cache_key TEXT PRIMARY KEY,
-    pmid TEXT,
-    doi TEXT,
-    title TEXT NOT NULL,
-    authors TEXT NOT NULL DEFAULT '',
-    journal TEXT NOT NULL DEFAULT '',
-    pub_year TEXT NOT NULL DEFAULT '',
-    pub_types TEXT NOT NULL DEFAULT '',
-    abstract TEXT NOT NULL DEFAULT '',
-    url TEXT NOT NULL DEFAULT '',
-    fetched_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_plans_condition_id ON plans(condition_id);
-CREATE INDEX IF NOT EXISTS idx_checkins_condition_id ON checkins(condition_id);
-CREATE INDEX IF NOT EXISTS idx_paper_cache_pmid ON paper_cache(pmid);
-CREATE INDEX IF NOT EXISTS idx_paper_cache_doi ON paper_cache(doi);
-"""
-
-SCHEMA_V2_SQL = """
-CREATE TABLE IF NOT EXISTS kb_topics (
-    slug TEXT PRIMARY KEY,
-    topic TEXT NOT NULL,
-    file_path TEXT NOT NULL,
-    evidence_tier TEXT NOT NULL DEFAULT 'general_literature',
-    review_after_days INTEGER NOT NULL DEFAULT 180,
-    revision INTEGER NOT NULL DEFAULT 1,
-    last_verified_at TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS kb_sources (
-    kb_slug TEXT NOT NULL,
-    paper_cache_key TEXT NOT NULL,
-    key_takeaway TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    PRIMARY KEY (kb_slug, paper_cache_key),
-    FOREIGN KEY (kb_slug) REFERENCES kb_topics(slug) ON DELETE CASCADE,
-    FOREIGN KEY (paper_cache_key) REFERENCES paper_cache(cache_key) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS plan_sources (
-    plan_id INTEGER NOT NULL,
-    paper_cache_key TEXT NOT NULL,
-    PRIMARY KEY (plan_id, paper_cache_key),
-    FOREIGN KEY (plan_id) REFERENCES plans(id) ON DELETE CASCADE,
-    FOREIGN KEY (paper_cache_key) REFERENCES paper_cache(cache_key) ON DELETE CASCADE
-);
-
-CREATE INDEX IF NOT EXISTS idx_kb_sources_paper_key ON kb_sources(paper_cache_key);
-CREATE INDEX IF NOT EXISTS idx_plan_sources_paper_key ON plan_sources(paper_cache_key);
-"""
-
-
-def _utc_now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
+from rehab_agent.storage.schema import SCHEMA_SQL, SCHEMA_V2_SQL, SCHEMA_VERSION
+from rehab_agent.utils.fs import ensure_private_file
+from rehab_agent.utils.identifiers import format_canonical_citation, parse_identifier
+from rehab_agent.utils.time import utc_now
 
 
 class RehabDatabase:
@@ -139,8 +42,7 @@ class RehabDatabase:
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL;")
             self._migrate(conn)
-        if self.db_path.exists():
-            self.db_path.chmod(0o600)
+        ensure_private_file(self.db_path)
 
     def get_schema_version(self) -> int:
         """Return the current SQLite PRAGMA user_version."""
@@ -182,7 +84,7 @@ class RehabDatabase:
         condition_id: int | None = None,
     ) -> dict[str, Any]:
         """Insert a new condition or update an existing one by ID."""
-        now = _utc_now()
+        now = utc_now()
         clean_side = side.strip().lower() or "unspecified"
         clean_status = status.strip().lower() or "active"
 
@@ -248,22 +150,30 @@ class RehabDatabase:
             row = conn.execute("SELECT * FROM conditions WHERE id = ?", (row_id,)).fetchone()
             return dict(row)
 
+    @staticmethod
+    def _list_conditions_in_conn(
+        conn: sqlite3.Connection,
+        *,
+        include_resolved: bool = False,
+    ) -> list[dict[str, Any]]:
+        if include_resolved:
+            rows = conn.execute(
+                "SELECT * FROM conditions ORDER BY updated_at DESC, id DESC"
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT * FROM conditions
+                WHERE status != 'resolved'
+                ORDER BY updated_at DESC, id DESC
+                """
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def list_conditions(self, *, include_resolved: bool = False) -> list[dict[str, Any]]:
         """List stored conditions, newest updates first."""
         with self._connect() as conn:
-            if include_resolved:
-                rows = conn.execute(
-                    "SELECT * FROM conditions ORDER BY updated_at DESC, id DESC"
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    """
-                    SELECT * FROM conditions
-                    WHERE status != 'resolved'
-                    ORDER BY updated_at DESC, id DESC
-                    """
-                ).fetchall()
-            return [dict(r) for r in rows]
+            return self._list_conditions_in_conn(conn, include_resolved=include_resolved)
 
     def get_condition(self, condition_id: int) -> dict[str, Any] | None:
         with self._connect() as conn:
@@ -292,7 +202,7 @@ class RehabDatabase:
         When require_verified_sources is True, every provided identifier in cited_sources
         must match a paper already stored in paper_cache (empty list is allowed).
         """
-        now = _utc_now()
+        now = utc_now()
         raw_sources = [s.strip() for s in (cited_sources or []) if s and s.strip()]
 
         with self._connect() as conn:
@@ -364,18 +274,25 @@ class RehabDatabase:
             ).fetchone()
             return self._hydrate_plan(dict(row), conn)
 
+    def _get_latest_plan_in_conn(
+        self,
+        conn: sqlite3.Connection,
+        condition_id: int,
+    ) -> dict[str, Any] | None:
+        row = conn.execute(
+            """
+            SELECT * FROM plans
+            WHERE condition_id = ?
+            ORDER BY version DESC, id DESC
+            LIMIT 1
+            """,
+            (condition_id,),
+        ).fetchone()
+        return self._hydrate_plan(dict(row), conn) if row else None
+
     def get_latest_plan(self, condition_id: int) -> dict[str, Any] | None:
         with self._connect() as conn:
-            row = conn.execute(
-                """
-                SELECT * FROM plans
-                WHERE condition_id = ?
-                ORDER BY version DESC, id DESC
-                LIMIT 1
-                """,
-                (condition_id,),
-            ).fetchone()
-            return self._hydrate_plan(dict(row), conn) if row else None
+            return self._get_latest_plan_in_conn(conn, condition_id)
 
     def list_plans(self, condition_id: int | None = None) -> list[dict[str, Any]]:
         with self._connect() as conn:
@@ -441,7 +358,7 @@ class RehabDatabase:
             if score is not None and not (0 <= score <= 10):
                 raise ValueError(f"{label} must be between 0 and 10 (got {score}).")
 
-        now = _utc_now()
+        now = utc_now()
         with self._connect() as conn:
             cond = conn.execute(
                 "SELECT id FROM conditions WHERE id = ?",
@@ -478,6 +395,34 @@ class RehabDatabase:
             ).fetchone()
             return dict(row)
 
+    @staticmethod
+    def _list_checkins_in_conn(
+        conn: sqlite3.Connection,
+        condition_id: int | None = None,
+        *,
+        limit: int = 10,
+    ) -> list[dict[str, Any]]:
+        if condition_id is not None:
+            rows = conn.execute(
+                """
+                SELECT * FROM checkins
+                WHERE condition_id = ?
+                ORDER BY created_at DESC, id DESC
+                LIMIT ?
+                """,
+                (condition_id, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT * FROM checkins
+                ORDER BY created_at DESC, id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def list_checkins(
         self,
         condition_id: int | None = None,
@@ -485,26 +430,7 @@ class RehabDatabase:
         limit: int = 10,
     ) -> list[dict[str, Any]]:
         with self._connect() as conn:
-            if condition_id is not None:
-                rows = conn.execute(
-                    """
-                    SELECT * FROM checkins
-                    WHERE condition_id = ?
-                    ORDER BY created_at DESC, id DESC
-                    LIMIT ?
-                    """,
-                    (condition_id, limit),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    """
-                    SELECT * FROM checkins
-                    ORDER BY created_at DESC, id DESC
-                    LIMIT ?
-                    """,
-                    (limit,),
-                ).fetchall()
-            return [dict(r) for r in rows]
+            return self._list_checkins_in_conn(conn, condition_id, limit=limit)
 
     # ------------------------------------------------------------------
     # Paper Cache (PubMed / Crossref literature cache)
@@ -518,7 +444,7 @@ class RehabDatabase:
         if not cache_key:
             return
 
-        now = _utc_now()
+        now = utc_now()
         with self._connect() as conn:
             conn.execute(
                 """
@@ -646,7 +572,7 @@ class RehabDatabase:
         source_keys: list[str],
     ) -> dict[str, Any]:
         """Insert or update a KB topic row and replace its linked verified sources."""
-        now = _utc_now()
+        now = utc_now()
         with self._connect() as conn:
             existing = conn.execute(
                 "SELECT revision, created_at FROM kb_topics WHERE slug = ?",
@@ -773,9 +699,9 @@ class RehabDatabase:
         Always includes doctor precautions and equipment so cross-condition safety rules
         remain visible even when focusing on a single injury.
         """
-        conditions = self.list_conditions(include_resolved=include_resolved)
         overview: list[dict[str, Any]] = []
         with self._connect() as conn:
+            conditions = self._list_conditions_in_conn(conn, include_resolved=include_resolved)
             for cond in conditions:
                 cid = int(cond["id"])
                 plan_row = conn.execute(
@@ -838,11 +764,14 @@ class RehabDatabase:
         recent_checkins: int = 5,
     ) -> dict[str, Any] | None:
         """Return Tier-2 full details for a single condition (latest plan + recent check-ins)."""
-        cond = self.get_condition(condition_id)
-        if cond is None:
-            return None
-
         with self._connect() as conn:
+            cond_row = conn.execute(
+                "SELECT * FROM conditions WHERE id = ?",
+                (condition_id,),
+            ).fetchone()
+            if cond_row is None:
+                return None
+
             history_rows = conn.execute(
                 """
                 SELECT id, version, title, created_at
@@ -853,12 +782,14 @@ class RehabDatabase:
                 (condition_id,),
             ).fetchall()
 
-        return {
-            "condition": cond,
-            "latest_plan": self.get_latest_plan(condition_id),
-            "plan_history": [dict(r) for r in history_rows],
-            "recent_checkins": self.list_checkins(condition_id, limit=max(1, recent_checkins)),
-        }
+            return {
+                "condition": dict(cond_row),
+                "latest_plan": self._get_latest_plan_in_conn(conn, condition_id),
+                "plan_history": [dict(r) for r in history_rows],
+                "recent_checkins": self._list_checkins_in_conn(
+                    conn, condition_id, limit=max(1, recent_checkins)
+                ),
+            }
 
     # ------------------------------------------------------------------
     # Full Context Snapshot
@@ -871,15 +802,15 @@ class RehabDatabase:
         recent_checkins_per_condition: int = 5,
     ) -> list[dict[str, Any]]:
         """Return conditions enriched with their latest plan and recent check-ins."""
-        conditions = self.list_conditions(include_resolved=include_resolved)
-        enriched: list[dict[str, Any]] = []
-        for cond in conditions:
-            cid = int(cond["id"])
-            enriched.append(
+        with self._connect() as conn:
+            conditions = self._list_conditions_in_conn(conn, include_resolved=include_resolved)
+            return [
                 {
                     "condition": cond,
-                    "latest_plan": self.get_latest_plan(cid),
-                    "recent_checkins": self.list_checkins(cid, limit=recent_checkins_per_condition),
+                    "latest_plan": self._get_latest_plan_in_conn(conn, int(cond["id"])),
+                    "recent_checkins": self._list_checkins_in_conn(
+                        conn, int(cond["id"]), limit=recent_checkins_per_condition
+                    ),
                 }
-            )
-        return enriched
+                for cond in conditions
+            ]

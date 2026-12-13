@@ -11,9 +11,9 @@ from strands.models.gemini import GeminiModel
 from strands.session.file_session_manager import FileSessionManager
 
 from rehab_agent.config import Settings
-from rehab_agent.db import RehabDatabase
-from rehab_agent.kb import TopicKnowledgeBase
 from rehab_agent.prompts import SYSTEM_PROMPT
+from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.storage.kb import TopicKnowledgeBase
 from rehab_agent.tools import create_kb_tools, create_literature_tools, create_memory_tools
 from rehab_agent.tracing import SimpleTraceHook
 

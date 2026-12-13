@@ -1,0 +1,246 @@
+"""Interactive chat REPL loop and slash-command dispatcher."""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Callable
+from typing import Any
+
+import typer
+from prompt_toolkit.formatted_text import FormattedText
+from rich.console import Console
+from rich.markdown import Markdown
+
+from rehab_agent.agent import create_rehab_agent
+from rehab_agent.cli.render import (
+    print_banner,
+    print_context,
+    print_help,
+    print_kb,
+    print_sessions,
+    print_traces,
+    print_usage,
+)
+from rehab_agent.cli.terminal import (
+    RichMarkdownStreamHandler,
+    SessionState,
+    create_prompt_session,
+    default_session_id,
+    list_saved_sessions,
+    sanitize_session_id,
+)
+from rehab_agent.config import Settings, load_settings
+from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.storage.kb import TopicKnowledgeBase
+from rehab_agent.tracing import SimpleTraceHook, summarize_session_usage
+
+
+def _extract_token_stats(summary: dict[str, Any]) -> tuple[int, int | None]:
+    totals = summary["totals"]
+    raw_ctx = totals.get("latest_context_size")
+    ctx = int(raw_ctx) if isinstance(raw_ctx, int) else None
+    return int(totals["total_tokens"]), ctx
+
+
+def _session_token_stats(trace_hook: SimpleTraceHook) -> tuple[int, int | None]:
+    return _extract_token_stats(summarize_session_usage(trace_hook.trace_file))
+
+
+def _switch_session(
+    state: SessionState,
+    session_id: str,
+    create_agent_for_session: Callable[[str], tuple[Any, SimpleTraceHook]],
+) -> None:
+    state.session_id = session_id
+    state.agent, state.trace_hook = create_agent_for_session(session_id)
+    state.session_tokens, state.context_size = _session_token_stats(state.trace_hook)
+
+
+def _handle_slash_command(
+    user_input: str,
+    *,
+    console: Console,
+    settings: Settings,
+    db: RehabDatabase,
+    kb: TopicKnowledgeBase,
+    state: SessionState,
+    create_agent_for_session: Callable[[str], tuple[Any, SimpleTraceHook]],
+) -> bool:
+    """Execute a slash command. Returns False when the REPL should exit."""
+    parts = user_input.split(maxsplit=1)
+    cmd = parts[0].lower()
+    arg = parts[1].strip() if len(parts) > 1 else ""
+
+    if cmd in ("/quit", "/exit", "/q"):
+        console.print("[dim]Goodbye![/dim]")
+        return False
+    if cmd == "/help":
+        print_help(console)
+        return True
+    if cmd == "/context":
+        print_context(console, db)
+        return True
+    if cmd == "/kb":
+        print_kb(console, kb)
+        return True
+    if cmd == "/usage":
+        print_usage(console, state.trace_hook.trace_file, state.trace_hook.session_id)
+        return True
+    if cmd == "/traces":
+        print_traces(console, state.trace_hook.trace_file)
+        return True
+    if cmd == "/sessions":
+        print_sessions(console, settings.sessions_dir)
+        return True
+    if cmd == "/resume":
+        sessions = list_saved_sessions(settings.sessions_dir)
+        if not arg:
+            if sessions:
+                console.print(
+                    "[yellow]Specify a session to resume (e.g. /resume "
+                    f"{sessions[0]}).[/yellow]\n"
+                    "[bold]Saved sessions:[/bold] " + ", ".join(sessions)
+                )
+            else:
+                console.print("[dim]No saved sessions yet. Use /new [name] to start one.[/dim]")
+            return True
+        target_id = sanitize_session_id(arg)
+        if target_id not in sessions:
+            console.print(
+                f"[yellow]Session '{target_id}' not found. "
+                "Use /sessions to list saved sessions or /new to create one.[/yellow]"
+            )
+            return True
+        _switch_session(state, target_id, create_agent_for_session)
+        console.print(f"[cyan]Resumed session:[/cyan] [bold]{target_id}[/bold]")
+        return True
+    if cmd == "/new":
+        new_id = sanitize_session_id(arg) if arg else default_session_id()
+        _switch_session(state, new_id, create_agent_for_session)
+        console.print(f"[cyan]Started fresh session:[/cyan] [bold]{new_id}[/bold]")
+        return True
+
+    console.print(f"[yellow]Unknown command '{cmd}'. Type /help for options.[/yellow]")
+    return True
+
+
+def run_repl(
+    *,
+    console: Console,
+    settings: Settings,
+    db: RehabDatabase,
+    kb: TopicKnowledgeBase,
+    state: SessionState,
+    create_agent_for_session: Callable[[str], tuple[Any, SimpleTraceHook]],
+    read_input: Callable[[], str],
+    stream_handler: RichMarkdownStreamHandler | None = None,
+) -> None:
+    """Run the interactive chat loop until EOF, KeyboardInterrupt, or /quit."""
+    active_stream = stream_handler or RichMarkdownStreamHandler(console)
+    while True:
+        try:
+            user_input = read_input().strip()
+        except (EOFError, KeyboardInterrupt):
+            console.print("\n[dim]Goodbye![/dim]")
+            break
+
+        if not user_input:
+            continue
+
+        if user_input.startswith("/"):
+            should_continue = _handle_slash_command(
+                user_input,
+                console=console,
+                settings=settings,
+                db=db,
+                kb=kb,
+                state=state,
+                create_agent_for_session=create_agent_for_session,
+            )
+            if not should_continue:
+                break
+            continue
+
+        console.print()
+        try:
+            with active_stream.turn():
+                result = state.agent(user_input)
+            reply_text = str(result).strip()
+            if reply_text:
+                console.print()
+                console.print(Markdown(reply_text))
+            usage_summary = summarize_session_usage(state.trace_hook.trace_file)
+            state.session_tokens, state.context_size = _extract_token_stats(usage_summary)
+            if usage_summary["turns"]:
+                last = usage_summary["turns"][-1]
+                ctx_part = (
+                    f" · ctx: {state.context_size:,}" if state.context_size is not None else ""
+                )
+                console.print(
+                    f"\n[dim]tokens: {last['input_tokens']:,} in · "
+                    f"{last['output_tokens']:,} out · {last['total_tokens']:,} turn"
+                    f"{ctx_part} (session total: {state.session_tokens:,})[/dim]"
+                )
+        except Exception as exc:
+            console.print(f"\n[bold red]Error running agent:[/bold red] {exc}")
+
+
+def start_chat(*, session: str | None, no_trace_output: bool) -> None:
+    """Initialize local storage, Strands agent, and prompt_toolkit REPL."""
+    console = Console()
+    settings = load_settings()
+    settings.ensure_dirs()
+    db = RehabDatabase(settings.db_path)
+    kb = TopicKnowledgeBase(db, settings.kb_dir)
+
+    session_id = sanitize_session_id(session) if session else default_session_id()
+    stream_handler = RichMarkdownStreamHandler(console)
+
+    def _make_agent(sid: str) -> tuple[Any, SimpleTraceHook]:
+        return create_rehab_agent(
+            settings=settings,
+            db=db,
+            session_id=sid,
+            console=console,
+            show_traces_in_cli=not no_trace_output,
+            callback_handler=stream_handler,
+        )
+
+    try:
+        agent, trace_hook = _make_agent(session_id)
+    except ValueError as exc:
+        console.print(f"[bold red]Configuration error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    session_tokens, context_size = _session_token_stats(trace_hook)
+    state = SessionState(
+        session_id=session_id,
+        agent=agent,
+        trace_hook=trace_hook,
+        session_tokens=session_tokens,
+        context_size=context_size,
+    )
+
+    print_banner(console, settings, session_id)
+
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        prompt_session = create_prompt_session(settings, state)
+
+        def _read_input() -> str:
+            console.print()
+            return prompt_session.prompt(FormattedText([("class:prompt", "you> ")]))
+    else:
+
+        def _read_input() -> str:
+            return console.input("\n[bold green]you>[/bold green] ")
+
+    run_repl(
+        console=console,
+        settings=settings,
+        db=db,
+        kb=kb,
+        state=state,
+        create_agent_for_session=_make_agent,
+        read_input=_read_input,
+        stream_handler=stream_handler,
+    )

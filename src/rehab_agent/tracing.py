@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -16,9 +15,8 @@ from strands.hooks.events import (
 )
 from strands.hooks.registry import HookProvider, HookRegistry
 
-
-def _utc_now() -> str:
-    return datetime.now(UTC).isoformat(timespec="milliseconds")
+from rehab_agent.utils.fs import append_private_line
+from rehab_agent.utils.time import utc_now
 
 
 def _preview_text(value: Any, max_chars: int = 240) -> str:
@@ -77,15 +75,14 @@ class SimpleTraceHook(HookProvider):
 
     def _write_event(self, record: dict[str, Any]) -> None:
         payload = {
-            "timestamp": _utc_now(),
+            "timestamp": utc_now(timespec="milliseconds"),
             "session_id": self.session_id,
             **record,
         }
-        is_new = not self.trace_file.exists()
-        with self.trace_file.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
-        if is_new:
-            self.trace_file.chmod(0o600)
+        append_private_line(
+            self.trace_file,
+            json.dumps(payload, ensure_ascii=False, default=str),
+        )
 
     def on_before_invocation(self, event: BeforeInvocationEvent) -> None:
         self._write_event({"event": "invocation_start"})

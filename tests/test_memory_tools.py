@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from rehab_agent.db import RehabDatabase
+from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.tools.memory import create_memory_tools
 
 

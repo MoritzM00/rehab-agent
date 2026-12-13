@@ -7,12 +7,10 @@ from pathlib import Path
 
 import httpx
 
-from rehab_agent.db import RehabDatabase
-from rehab_agent.tools.literature import (
-    create_literature_tools,
-    parse_identifier,
-    parse_pubmed_xml,
-)
+from rehab_agent.clients.literature import parse_pubmed_xml
+from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.tools.literature import create_literature_tools
+from rehab_agent.utils.identifiers import parse_identifier
 
 SAMPLE_PUBMED_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <PubmedArticleSet>

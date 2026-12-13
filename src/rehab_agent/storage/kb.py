@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import os
 import re
-import tempfile
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-from rehab_agent.db import RehabDatabase
-from rehab_agent.identifiers import format_canonical_citation
+from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.utils.fs import ensure_private_dir, write_private_file_atomic
+from rehab_agent.utils.identifiers import format_canonical_citation
 
 DEFAULT_REVIEW_AFTER_DAYS = 180
 MAX_RECOMMENDED_BODY_CHARS = 5000
@@ -146,6 +145,20 @@ def _yaml_escape(value: str) -> str:
     return clean
 
 
+def _format_verified_sources(sources: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Serialize linked paper records into compact citation summaries."""
+    return [
+        {
+            "citation": format_canonical_citation(s.get("pmid"), s.get("doi")),
+            "title": str(s.get("title", "")),
+            "pub_year": str(s.get("pub_year", "")),
+            "pub_types": str(s.get("pub_types", "")),
+            "url": str(s.get("url", "")),
+        }
+        for s in sources
+    ]
+
+
 def render_kb_markdown(
     *,
     slug: str,
@@ -224,33 +237,12 @@ class TopicKnowledgeBase:
         self.db = db
         self.kb_dir = Path(kb_dir)
 
-    def _ensure_kb_dir(self) -> Path:
-        self.kb_dir.mkdir(parents=True, exist_ok=True)
-        self.kb_dir.chmod(0o700)
-        return self.kb_dir.resolve()
-
     def _safe_kb_path(self, slug: str) -> Path:
-        base = self._ensure_kb_dir()
+        base = ensure_private_dir(self.kb_dir).resolve()
         target = (base / f"{slug}.md").resolve()
         if not target.is_relative_to(base):
             raise ValueError(f"Invalid KB slug '{slug}': path escapes KB directory.")
         return target
-
-    def _write_file_atomic(self, target: Path, content: str) -> None:
-        """Write Markdown atomically with owner-only permissions (0600)."""
-        self._ensure_kb_dir()
-        fd, tmp_name = tempfile.mkstemp(prefix=".kb-", suffix=".tmp", dir=str(target.parent))
-        tmp_path = Path(tmp_name)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(content)
-            tmp_path.chmod(0o600)
-            tmp_path.replace(target)
-            target.chmod(0o600)
-        except Exception:
-            if tmp_path.exists():
-                tmp_path.unlink(missing_ok=True)
-            raise
 
     def save_topic(
         self,
@@ -308,7 +300,7 @@ class TopicKnowledgeBase:
             revision=next_revision,
             last_verified_at=verified_date_str,
         )
-        self._write_file_atomic(target_path, markdown_content)
+        write_private_file_atomic(target_path, markdown_content, prefix=".kb-")
 
         saved_meta = self.db.upsert_kb_topic(
             slug=clean_slug,
@@ -342,16 +334,7 @@ class TopicKnowledgeBase:
             "last_verified_at": saved_meta["last_verified_at"],
             "review_after_days": saved_meta["review_after_days"],
             "source_count": saved_meta["source_count"],
-            "verified_sources": [
-                {
-                    "citation": format_canonical_citation(s.get("pmid"), s.get("doi")),
-                    "title": s.get("title", ""),
-                    "pub_year": s.get("pub_year", ""),
-                    "pub_types": s.get("pub_types", ""),
-                    "url": s.get("url", ""),
-                }
-                for s in saved_meta["sources"]
-            ],
+            "verified_sources": _format_verified_sources(saved_meta["sources"]),
             "freshness_warning": freshness["freshness_warning"],
             "size_warning": size_warning,
         }
@@ -448,15 +431,6 @@ class TopicKnowledgeBase:
             "is_low_evidence": freshness["is_low_evidence"],
             "freshness_warning": freshness["freshness_warning"],
             "source_count": meta["source_count"],
-            "verified_sources": [
-                {
-                    "citation": format_canonical_citation(s.get("pmid"), s.get("doi")),
-                    "title": s.get("title", ""),
-                    "pub_year": s.get("pub_year", ""),
-                    "pub_types": s.get("pub_types", ""),
-                    "url": s.get("url", ""),
-                }
-                for s in meta["sources"]
-            ],
+            "verified_sources": _format_verified_sources(meta["sources"]),
             "content_md": content_md,
         }

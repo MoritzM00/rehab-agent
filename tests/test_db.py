@@ -1,4 +1,4 @@
-"""Unit tests for local SQLite persistence in rehab_agent.db."""
+"""Unit tests for local SQLite persistence in rehab_agent.storage.db."""
 
 from __future__ import annotations
 
@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from rehab_agent.db import SCHEMA_SQL, SCHEMA_VERSION, RehabDatabase
+from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.storage.schema import SCHEMA_SQL, SCHEMA_VERSION
 
 
 def test_condition_plan_and_checkin_lifecycle(tmp_path: Path) -> None:
