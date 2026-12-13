@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable
-from typing import Any
 
 from prompt_toolkit.formatted_text import FormattedText
 from rich.console import Console
 from rich.markdown import Markdown
+from strands import Agent
 
 from rehab_agent.agent import create_rehab_agent
 from rehab_agent.cli.render import (
@@ -26,6 +26,7 @@ from rehab_agent.cli.sessions import (
     sanitize_session_id,
 )
 from rehab_agent.cli.terminal import (
+    AgentCallable,
     RichMarkdownStreamHandler,
     SessionState,
     create_prompt_session,
@@ -33,14 +34,14 @@ from rehab_agent.cli.terminal import (
 from rehab_agent.config import Settings, load_settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
-from rehab_agent.tracing import SimpleTraceHook, summarize_session_usage
+from rehab_agent.tracing import SessionUsageSummary, SimpleTraceHook, summarize_session_usage
+
+AgentFactory = Callable[[str], tuple[AgentCallable, SimpleTraceHook]]
 
 
-def _extract_token_stats(summary: dict[str, Any]) -> tuple[int, int | None]:
+def _extract_token_stats(summary: SessionUsageSummary) -> tuple[int, int | None]:
     totals = summary["totals"]
-    raw_ctx = totals.get("latest_context_size")
-    ctx = int(raw_ctx) if isinstance(raw_ctx, int) else None
-    return int(totals["total_tokens"]), ctx
+    return totals["total_tokens"], totals["latest_context_size"]
 
 
 def _session_token_stats(trace_hook: SimpleTraceHook) -> tuple[int, int | None]:
@@ -50,7 +51,7 @@ def _session_token_stats(trace_hook: SimpleTraceHook) -> tuple[int, int | None]:
 def _switch_session(
     state: SessionState,
     session_id: str,
-    create_agent_for_session: Callable[[str], tuple[Any, SimpleTraceHook]],
+    create_agent_for_session: AgentFactory,
 ) -> None:
     state.session_id = session_id
     state.agent, state.trace_hook = create_agent_for_session(session_id)
@@ -65,7 +66,7 @@ def _handle_slash_command(
     db: RehabDatabase,
     kb: TopicKnowledgeBase,
     state: SessionState,
-    create_agent_for_session: Callable[[str], tuple[Any, SimpleTraceHook]],
+    create_agent_for_session: AgentFactory,
 ) -> bool:
     """Execute a slash command. Returns False when the REPL should exit."""
     parts = user_input.split(maxsplit=1)
@@ -132,7 +133,7 @@ def run_repl(
     db: RehabDatabase,
     kb: TopicKnowledgeBase,
     state: SessionState,
-    create_agent_for_session: Callable[[str], tuple[Any, SimpleTraceHook]],
+    create_agent_for_session: AgentFactory,
     read_input: Callable[[], str],
     stream_handler: RichMarkdownStreamHandler | None = None,
 ) -> None:
@@ -197,7 +198,7 @@ def start_chat(*, session: str | None, no_trace_output: bool) -> None:
     session_id = sanitize_session_id(session) if session else default_session_id()
     stream_handler = RichMarkdownStreamHandler(console)
 
-    def _make_agent(sid: str) -> tuple[Any, SimpleTraceHook]:
+    def _make_agent(sid: str) -> tuple[Agent, SimpleTraceHook]:
         return create_rehab_agent(
             settings=settings,
             db=db,

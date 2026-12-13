@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from rich.console import Console
 from strands.hooks.events import (
@@ -19,7 +19,33 @@ from rehab_agent.utils.fs import append_private_line, ensure_private_dir
 from rehab_agent.utils.time import utc_now
 
 
-def _preview_text(value: Any, max_chars: int = 240) -> str:
+class TurnUsage(TypedDict):
+    turn: int
+    timestamp: str
+    cycles: int | None
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    cache_read_tokens: int
+    context_size: int | None
+
+
+class UsageTotals(TypedDict):
+    turn_count: int
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    latest_context_size: int | None
+
+
+class SessionUsageSummary(TypedDict):
+    totals: UsageTotals
+    turns: list[TurnUsage]
+
+
+def _preview_text(value: object, max_chars: int = 240) -> str:
     if isinstance(value, str):
         text = value
     else:
@@ -33,7 +59,7 @@ def _preview_text(value: Any, max_chars: int = 240) -> str:
     return text[:max_chars].rstrip() + "..."
 
 
-def _extract_tool_result_text(result: Any) -> str:
+def _extract_tool_result_text(result: object) -> str:
     if not isinstance(result, dict):
         return _preview_text(result)
     content = result.get("content")
@@ -207,11 +233,11 @@ def read_trace_events(trace_file: Path, *, limit: int | None = 20) -> list[dict[
     return events[-limit:]
 
 
-def summarize_session_usage(trace_file: Path) -> dict[str, Any]:
+def summarize_session_usage(trace_file: Path) -> SessionUsageSummary:
     """Aggregate per-turn and cumulative token usage across an entire session trace file."""
     events = read_trace_events(trace_file, limit=None)
-    turns: list[dict[str, Any]] = []
-    totals = {
+    turns: list[TurnUsage] = []
+    totals: UsageTotals = {
         "turn_count": 0,
         "input_tokens": 0,
         "output_tokens": 0,

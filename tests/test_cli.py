@@ -18,6 +18,7 @@ from rehab_agent.cli import app, commands
 from rehab_agent.cli.repl import run_repl
 from rehab_agent.cli.sessions import sanitize_session_id
 from rehab_agent.cli.terminal import (
+    AgentCallable,
     PrivateFileHistory,
     RichMarkdownStreamHandler,
     SessionState,
@@ -109,7 +110,7 @@ def test_run_repl_commands_agent_turn_and_resume(tmp_path: Path) -> None:
 
     created_sessions: list[str] = []
 
-    def make_fake_agent(session_id: str) -> tuple[Any, SimpleTraceHook]:
+    def make_fake_agent(session_id: str) -> tuple[AgentCallable, SimpleTraceHook]:
         created_sessions.append(session_id)
         hook = SimpleTraceHook(
             session_id=session_id,
@@ -201,7 +202,7 @@ def test_bottom_toolbar_displays_context_size_and_total_tokens(tmp_path: Path) -
     hook = SimpleTraceHook(session_id="shoulder", traces_dir=settings.traces_dir, console=Console())
     state = SessionState(
         session_id="shoulder",
-        agent=None,
+        agent=lambda _: "",
         trace_hook=hook,
         session_tokens=1500,
         context_size=820,

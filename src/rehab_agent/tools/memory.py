@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from strands import tool
+from strands.tools.decorator import DecoratedFunctionTool
 
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.tools.responses import tool_error, tool_json
 
 
-def create_memory_tools(db: RehabDatabase) -> list[Any]:
+def create_memory_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., str]]:
     """Build Strands @tool functions bound to the given local RehabDatabase."""
 
     @tool
@@ -139,7 +138,7 @@ def create_memory_tools(db: RehabDatabase) -> list[Any]:
         except ValueError as exc:
             return tool_error(str(exc))
 
-        extra: dict[str, Any] = {}
+        extra: dict[str, str] = {}
         if not plan.get("verified_sources"):
             if prior_plan and prior_plan.get("verified_sources"):
                 extra["evidence_warning"] = (

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 from rich.console import Console
 from rich.markdown import Markdown
@@ -14,6 +13,7 @@ from rehab_agent.cli.sessions import list_saved_sessions
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
+from rehab_agent.storage.models import KBTopicDetail
 from rehab_agent.tracing import read_trace_events, summarize_session_usage
 
 SLASH_COMMANDS: tuple[tuple[str, str, str], ...] = (
@@ -145,7 +145,7 @@ def print_kb(console: Console, kb: TopicKnowledgeBase) -> None:
     console.print(table)
 
 
-def print_kb_entry(console: Console, entry: dict[str, Any]) -> None:
+def print_kb_entry(console: Console, entry: KBTopicDetail) -> None:
     if entry.get("freshness_warning"):
         console.print(Panel(str(entry["freshness_warning"]), border_style="yellow"))
     console.print(Markdown(str(entry["content_md"])))

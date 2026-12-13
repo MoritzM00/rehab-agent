@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import json
-from typing import Any
 
 
-def tool_json(status: str, **payload: Any) -> str:
+def tool_json(status: str, **payload: object) -> str:
     """Serialize a structured tool response with a consistent top-level status."""
     return json.dumps({"status": status, **payload}, indent=2)
 

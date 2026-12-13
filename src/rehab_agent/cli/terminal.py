@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator, Iterable
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from prompt_toolkit import PromptSession
-from prompt_toolkit.completion import Completer, Completion
+from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.history import FileHistory
@@ -40,12 +39,15 @@ PROMPT_STYLE = Style.from_dict(
 )
 
 
+AgentCallable = Callable[[str], object]
+
+
 @dataclass
 class SessionState:
     """Mutable state for the active interactive CLI session."""
 
     session_id: str
-    agent: Any
+    agent: AgentCallable
     trace_hook: SimpleTraceHook
     session_tokens: int = 0
     context_size: int | None = None
@@ -86,7 +88,7 @@ class RichMarkdownStreamHandler:
                 self._live = None
                 self._buffer = []
 
-    def __call__(self, **kwargs: Any) -> None:
+    def __call__(self, **kwargs: object) -> None:
         if self._live is None:
             return
 
@@ -130,7 +132,9 @@ class SlashCommandCompleter(Completer):
     def __init__(self, sessions_dir: Path) -> None:
         self._sessions_dir = sessions_dir
 
-    def get_completions(self, document: Document, complete_event: Any) -> Iterable[Completion]:
+    def get_completions(
+        self, document: Document, complete_event: CompleteEvent
+    ) -> Iterable[Completion]:
         text = document.text_before_cursor
         if not text.startswith("/"):
             return

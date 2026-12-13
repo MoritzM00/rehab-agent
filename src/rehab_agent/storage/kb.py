@@ -3,11 +3,23 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any
 
 from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.storage.models import (
+    EvidenceTier,
+    FreshnessResult,
+    KBSaveResult,
+    KBTopicDetail,
+    KBTopicListItem,
+    KBTopicRow,
+    KBTopicSummary,
+    LinkedPaperRecord,
+    PaperBase,
+    VerifiedSourceSummary,
+)
 from rehab_agent.utils.fs import ensure_private_dir, write_private_file_atomic
 from rehab_agent.utils.identifiers import canonical_paper_url, format_canonical_citation
 
@@ -38,9 +50,9 @@ def slugify_topic(raw: str) -> str:
     return cleaned
 
 
-def classify_evidence_tier(papers: list[dict[str, Any]]) -> str:
+def classify_evidence_tier(papers: Sequence[Mapping[str, object]]) -> EvidenceTier:
     """Compute the highest evidence tier represented by a list of cached papers."""
-    all_types = " ".join((p.get("pub_types") or "").lower() for p in papers)
+    all_types = " ".join(str(p.get("pub_types") or "").lower() for p in papers)
     if "practice guideline" in all_types or "guideline" in all_types:
         return "clinical_practice_guideline"
     if "meta-analysis" in all_types or "systematic review" in all_types:
@@ -89,7 +101,7 @@ def evaluate_freshness(
     review_after_days: int,
     evidence_tier: str,
     now: datetime | None = None,
-) -> dict[str, Any]:
+) -> FreshnessResult:
     """Compute age, staleness, and evidence-quality warnings for a topic KB."""
     today = (now or datetime.now(UTC)).date()
     verified_date = _parse_iso_date(last_verified_at)
@@ -145,7 +157,7 @@ def _yaml_escape(value: str) -> str:
     return clean
 
 
-def _format_verified_sources(sources: list[dict[str, Any]]) -> list[dict[str, str]]:
+def _format_verified_sources(sources: Sequence[LinkedPaperRecord]) -> list[VerifiedSourceSummary]:
     """Serialize linked paper records into compact citation summaries."""
     return [
         {
@@ -164,7 +176,7 @@ def render_kb_markdown(
     slug: str,
     topic: str,
     body_md: str,
-    sources: list[dict[str, Any]],
+    sources: Sequence[PaperBase],
     evidence_tier: str,
     review_after_days: int,
     revision: int,
@@ -250,7 +262,7 @@ class TopicKnowledgeBase:
         slug: str | None = None,
         review_after_days: int = DEFAULT_REVIEW_AFTER_DAYS,
         now: datetime | None = None,
-    ) -> dict[str, Any]:
+    ) -> KBSaveResult:
         """Create or update a Topic KB Markdown file after strictly verifying every cited source."""
         clean_topic = topic.strip()
         if not clean_topic:
@@ -285,7 +297,7 @@ class TopicKnowledgeBase:
         next_revision = int(existing["revision"]) + 1 if existing is not None else 1
         verified_date_str = (now or datetime.now(UTC)).date().isoformat()
         evidence_tier = classify_evidence_tier(verified_papers)
-        source_keys = [str(paper["cache_key"]) for paper in verified_papers]
+        source_keys = [str(paper.get("cache_key", "")) for paper in verified_papers]
 
         markdown_content = render_kb_markdown(
             slug=clean_slug,
@@ -336,9 +348,7 @@ class TopicKnowledgeBase:
             "size_warning": size_warning,
         }
 
-    def _effective_metadata(
-        self, meta: dict[str, Any], file_content: str | None
-    ) -> tuple[str, int]:
+    def _effective_metadata(self, meta: KBTopicRow, file_content: str | None) -> tuple[str, int]:
         """Honor manual frontmatter edits to last_verified_at / review_after_days on disk."""
         last_verified = str(meta["last_verified_at"])
         review_days = int(meta["review_after_days"])
@@ -357,11 +367,11 @@ class TopicKnowledgeBase:
 
     def _build_topic_summary(
         self,
-        meta: dict[str, Any],
+        meta: KBTopicRow,
         file_content: str | None,
         *,
         now: datetime | None = None,
-    ) -> dict[str, Any]:
+    ) -> KBTopicSummary:
         last_verified, review_days = self._effective_metadata(meta, file_content)
         freshness = evaluate_freshness(
             last_verified_at=last_verified,
@@ -384,9 +394,9 @@ class TopicKnowledgeBase:
             "freshness_warning": freshness["freshness_warning"],
         }
 
-    def list_topics(self, *, now: datetime | None = None) -> list[dict[str, Any]]:
+    def list_topics(self, *, now: datetime | None = None) -> list[KBTopicListItem]:
         """List all stored Topic KBs with live freshness status and evidence tier."""
-        results: list[dict[str, Any]] = []
+        results: list[KBTopicListItem] = []
         for meta in self.db.list_kb_topics():
             file_path = Path(meta["file_path"])
             file_exists = file_path.is_file()
@@ -397,7 +407,7 @@ class TopicKnowledgeBase:
 
     def read_topic(
         self, slug_or_topic: str, *, now: datetime | None = None
-    ) -> dict[str, Any] | None:
+    ) -> KBTopicDetail | None:
         """Read a Topic KB Markdown document along with freshness & evidence-quality signals."""
         try:
             clean_slug = slugify_topic(slug_or_topic)

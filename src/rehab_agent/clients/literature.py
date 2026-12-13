@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.storage.models import PaperRecord, PaperSource, PubMedSearchResult
 from rehab_agent.utils.identifiers import canonical_paper_url, parse_identifier
 
 PUBMED_ESEARCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
@@ -31,10 +32,10 @@ def _format_authors(author_names: list[str], *, max_authors: int = 3) -> str:
     return ", ".join(author_names)
 
 
-def parse_pubmed_xml(xml_text: str) -> list[dict[str, Any]]:
+def parse_pubmed_xml(xml_text: str) -> list[PaperRecord]:
     """Parse PubMed efetch XML into structured paper dictionaries."""
     root = ET.fromstring(xml_text)
-    papers: list[dict[str, Any]] = []
+    papers: list[PaperRecord] = []
 
     for article in root.findall(".//PubmedArticle"):
         pmid = (article.findtext(".//MedlineCitation/PMID") or "").strip()
@@ -106,7 +107,7 @@ def parse_pubmed_xml(xml_text: str) -> list[dict[str, Any]]:
     return papers
 
 
-def _parse_crossref_work(payload: dict[str, Any], doi: str) -> dict[str, Any]:
+def _parse_crossref_work(payload: dict[str, Any], doi: str) -> PaperRecord:
     msg = payload.get("message", {})
     titles = msg.get("title") or []
     title = titles[0] if titles else ""
@@ -179,8 +180,8 @@ class LiteratureClient:
         with httpx.Client(timeout=15.0, headers=self._headers, follow_redirects=True) as client:
             yield client
 
-    def _ncbi_params(self, extra: dict[str, Any]) -> dict[str, Any]:
-        params = {"tool": "rehab-agent", **extra}
+    def _ncbi_params(self, extra: dict[str, str | int]) -> dict[str, str | int]:
+        params: dict[str, str | int] = {"tool": "rehab-agent", **extra}
         if self.ncbi_email:
             params["email"] = self.ncbi_email
         return params
@@ -202,11 +203,11 @@ class LiteratureClient:
         data = resp.json()
         return list(data.get("esearchresult", {}).get("idlist", []))
 
-    def _efetch_pmids(self, client: httpx.Client, pmids: list[str]) -> list[dict[str, Any]]:
+    def _efetch_pmids(self, client: httpx.Client, pmids: list[str]) -> list[PaperRecord]:
         if not pmids:
             return []
 
-        results_by_pmid: dict[str, dict[str, Any]] = {}
+        results_by_pmid: dict[str, PaperRecord] = {}
         missing: list[str] = []
         for pmid in pmids:
             cached = self.db.get_cached_paper(pmid=pmid)
@@ -230,8 +231,9 @@ class LiteratureClient:
             fetched = parse_pubmed_xml(resp.text)
             for paper in fetched:
                 self.db.cache_paper(paper)
-                if paper.get("pmid"):
-                    results_by_pmid[paper["pmid"]] = paper
+                pmid = paper.get("pmid")
+                if pmid:
+                    results_by_pmid[pmid] = paper
 
         return [results_by_pmid[p] for p in pmids if p in results_by_pmid]
 
@@ -241,7 +243,7 @@ class LiteratureClient:
         *,
         max_results: int = 5,
         prioritize_reviews: bool = True,
-    ) -> dict[str, Any]:
+    ) -> PubMedSearchResult:
         """Search PubMed prioritizing guidelines/reviews, caching results in SQLite."""
         clean_query = query.strip()
         if not clean_query:
@@ -267,10 +269,10 @@ class LiteratureClient:
                             pmids.append(pid)
 
             papers = self._efetch_pmids(client, pmids)
-            formatted = [
+            formatted: list[PaperRecord] = [
                 {
-                    "pmid": p.get("pmid", ""),
-                    "doi": p.get("doi", ""),
+                    "pmid": p.get("pmid") or "",
+                    "doi": p.get("doi") or "",
                     "title": p.get("title", ""),
                     "authors": p.get("authors", ""),
                     "journal": p.get("journal", ""),
@@ -288,7 +290,7 @@ class LiteratureClient:
                 "papers": formatted,
             }
 
-    def fetch_paper(self, identifier: str) -> tuple[str, dict[str, Any]] | None:
+    def fetch_paper(self, identifier: str) -> tuple[PaperSource, PaperRecord] | None:
         """Fetch a paper by PMID or DOI from cache, PubMed, or Crossref.
 
         Returns (source_name, paper_dict), or None if not found.

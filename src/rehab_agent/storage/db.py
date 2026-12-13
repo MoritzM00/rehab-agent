@@ -7,20 +7,35 @@ import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import cast
 
+from rehab_agent.storage.models import (
+    CheckinRecord,
+    ConditionDetails,
+    ConditionRecord,
+    KBTopicRecord,
+    KBTopicRow,
+    LastCheckinSummary,
+    LinkedPaperRecord,
+    PaperRecord,
+    PatientOverviewItem,
+    PatientSnapshotItem,
+    PlanOverviewSummary,
+    PlanRecord,
+    PlanVersionSummary,
+)
 from rehab_agent.storage.schema import SCHEMA_SQL, SCHEMA_V2_SQL, SCHEMA_VERSION
 from rehab_agent.utils.fs import ensure_private_file
 from rehab_agent.utils.identifiers import format_canonical_citation, parse_identifier
 from rehab_agent.utils.time import utc_now
 
 
-def _parse_json_list(raw: str | None) -> list[Any]:
+def _parse_str_list(raw: str | None) -> list[str]:
     try:
         parsed = json.loads(raw or "[]")
     except json.JSONDecodeError:
         return []
-    return parsed if isinstance(parsed, list) else []
+    return [str(item) for item in parsed] if isinstance(parsed, list) else []
 
 
 class RehabDatabase:
@@ -99,7 +114,7 @@ class RehabDatabase:
         equipment: str = "",
         status: str = "active",
         condition_id: int | None = None,
-    ) -> dict[str, Any]:
+    ) -> ConditionRecord:
         """Insert a new condition or update an existing one by ID."""
         now = utc_now()
         fields = (
@@ -146,14 +161,14 @@ class RehabDatabase:
                 row_id = int(cursor.lastrowid)
 
             row = conn.execute("SELECT * FROM conditions WHERE id = ?", (row_id,)).fetchone()
-            return dict(row)
+            return cast(ConditionRecord, dict(row))
 
     @staticmethod
     def _list_conditions_in_conn(
         conn: sqlite3.Connection,
         *,
         include_resolved: bool = False,
-    ) -> list[dict[str, Any]]:
+    ) -> list[ConditionRecord]:
         if include_resolved:
             rows = conn.execute(
                 "SELECT * FROM conditions ORDER BY updated_at DESC, id DESC"
@@ -166,20 +181,20 @@ class RehabDatabase:
                 ORDER BY updated_at DESC, id DESC
                 """
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [cast(ConditionRecord, dict(r)) for r in rows]
 
-    def list_conditions(self, *, include_resolved: bool = False) -> list[dict[str, Any]]:
+    def list_conditions(self, *, include_resolved: bool = False) -> list[ConditionRecord]:
         """List stored conditions, newest updates first."""
         with self._connect() as conn:
             return self._list_conditions_in_conn(conn, include_resolved=include_resolved)
 
-    def get_condition(self, condition_id: int) -> dict[str, Any] | None:
+    def get_condition(self, condition_id: int) -> ConditionRecord | None:
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM conditions WHERE id = ?",
                 (condition_id,),
             ).fetchone()
-            return dict(row) if row else None
+            return cast(ConditionRecord, dict(row)) if row else None
 
     # ------------------------------------------------------------------
     # Rehab Plans (versioned 2-pillar plans)
@@ -194,7 +209,7 @@ class RehabDatabase:
         action_plan_md: str,
         cited_sources: list[str] | None = None,
         require_verified_sources: bool = False,
-    ) -> dict[str, Any]:
+    ) -> PlanRecord:
         """Save a new versioned 2-pillar rehab plan for a condition.
 
         When require_verified_sources is True, every provided identifier in cited_sources
@@ -249,13 +264,15 @@ class RehabDatabase:
             plan_id = int(cursor.lastrowid)
 
             for paper in verified_papers:
-                conn.execute(
-                    """
-                    INSERT OR IGNORE INTO plan_sources (plan_id, paper_cache_key)
-                    VALUES (?, ?)
-                    """,
-                    (plan_id, paper["cache_key"]),
-                )
+                cache_key = paper.get("cache_key")
+                if cache_key:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO plan_sources (plan_id, paper_cache_key)
+                        VALUES (?, ?)
+                        """,
+                        (plan_id, cache_key),
+                    )
 
             conn.execute(
                 "UPDATE conditions SET updated_at = ? WHERE id = ?",
@@ -265,13 +282,13 @@ class RehabDatabase:
                 "SELECT * FROM plans WHERE id = ?",
                 (plan_id,),
             ).fetchone()
-            return self._hydrate_plan(dict(row), conn)
+            return self._hydrate_plan(row, conn)
 
     def _get_latest_plan_in_conn(
         self,
         conn: sqlite3.Connection,
         condition_id: int,
-    ) -> dict[str, Any] | None:
+    ) -> PlanRecord | None:
         row = conn.execute(
             """
             SELECT * FROM plans
@@ -281,13 +298,13 @@ class RehabDatabase:
             """,
             (condition_id,),
         ).fetchone()
-        return self._hydrate_plan(dict(row), conn) if row else None
+        return self._hydrate_plan(row, conn) if row else None
 
-    def get_latest_plan(self, condition_id: int) -> dict[str, Any] | None:
+    def get_latest_plan(self, condition_id: int) -> PlanRecord | None:
         with self._connect() as conn:
             return self._get_latest_plan_in_conn(conn, condition_id)
 
-    def list_plans(self, condition_id: int | None = None) -> list[dict[str, Any]]:
+    def list_plans(self, condition_id: int | None = None) -> list[PlanRecord]:
         with self._connect() as conn:
             if condition_id is not None:
                 rows = conn.execute(
@@ -302,16 +319,16 @@ class RehabDatabase:
                 rows = conn.execute(
                     "SELECT * FROM plans ORDER BY created_at DESC, id DESC"
                 ).fetchall()
-            return [self._hydrate_plan(dict(r), conn) for r in rows]
+            return [self._hydrate_plan(r, conn) for r in rows]
 
     @staticmethod
     def _hydrate_plan(
-        row: dict[str, Any],
+        row: sqlite3.Row,
         conn: sqlite3.Connection | None = None,
-    ) -> dict[str, Any]:
-        row["cited_sources"] = _parse_json_list(row.pop("cited_sources_json", "[]"))
-
-        if conn is not None and row.get("id") is not None:
+    ) -> PlanRecord:
+        plan_id = int(row["id"])
+        verified_sources: list[LinkedPaperRecord] = []
+        if conn is not None:
             linked = conn.execute(
                 """
                 SELECT pc.cache_key, pc.pmid, pc.doi, pc.title, pc.authors,
@@ -321,12 +338,21 @@ class RehabDatabase:
                 WHERE ps.plan_id = ?
                 ORDER BY pc.pub_year DESC, pc.cache_key ASC
                 """,
-                (row["id"],),
+                (plan_id,),
             ).fetchall()
-            row["verified_sources"] = [dict(r) for r in linked]
-        else:
-            row["verified_sources"] = []
-        return row
+            verified_sources = [cast(LinkedPaperRecord, dict(r)) for r in linked]
+
+        return {
+            "id": plan_id,
+            "condition_id": int(row["condition_id"]),
+            "version": int(row["version"]),
+            "title": str(row["title"]),
+            "understanding_md": str(row["understanding_md"]),
+            "action_plan_md": str(row["action_plan_md"]),
+            "cited_sources": _parse_str_list(row["cited_sources_json"]),
+            "verified_sources": verified_sources,
+            "created_at": str(row["created_at"]),
+        }
 
     # ------------------------------------------------------------------
     # Check-ins (symptom & workout progression log)
@@ -341,7 +367,7 @@ class RehabDatabase:
         completed_summary: str = "",
         aggravating_factors: str = "",
         notes: str = "",
-    ) -> dict[str, Any]:
+    ) -> CheckinRecord:
         """Log a workout or symptom check-in for an existing condition."""
         for label, score in (("pain_during", pain_during), ("pain_24h", pain_24h)):
             if score is not None and not (0 <= score <= 10):
@@ -377,7 +403,7 @@ class RehabDatabase:
                 "SELECT * FROM checkins WHERE id = ?",
                 (int(cursor.lastrowid),),
             ).fetchone()
-            return dict(row)
+            return cast(CheckinRecord, dict(row))
 
     @staticmethod
     def _list_checkins_in_conn(
@@ -385,21 +411,21 @@ class RehabDatabase:
         condition_id: int | None = None,
         *,
         limit: int = 10,
-    ) -> list[dict[str, Any]]:
+    ) -> list[CheckinRecord]:
         if condition_id is not None:
             query = "SELECT * FROM checkins WHERE condition_id = ? ORDER BY created_at DESC, id DESC LIMIT ?"
-            params: tuple[Any, ...] = (condition_id, limit)
+            params: tuple[int, ...] = (condition_id, limit)
         else:
             query = "SELECT * FROM checkins ORDER BY created_at DESC, id DESC LIMIT ?"
             params = (limit,)
-        return [dict(r) for r in conn.execute(query, params).fetchall()]
+        return [cast(CheckinRecord, dict(r)) for r in conn.execute(query, params).fetchall()]
 
     def list_checkins(
         self,
         condition_id: int | None = None,
         *,
         limit: int = 10,
-    ) -> list[dict[str, Any]]:
+    ) -> list[CheckinRecord]:
         with self._connect() as conn:
             return self._list_checkins_in_conn(conn, condition_id, limit=limit)
 
@@ -407,7 +433,7 @@ class RehabDatabase:
     # Paper Cache (PubMed / Crossref literature cache)
     # ------------------------------------------------------------------
 
-    def cache_paper(self, paper: dict[str, Any]) -> None:
+    def cache_paper(self, paper: PaperRecord) -> None:
         """Store or refresh a retrieved scientific paper in local SQLite cache."""
         pmid = (paper.get("pmid") or "").strip() or None
         doi = (paper.get("doi") or "").strip().lower() or None
@@ -458,7 +484,7 @@ class RehabDatabase:
         *,
         pmid: str | None = None,
         doi: str | None = None,
-    ) -> dict[str, Any] | None:
+    ) -> PaperRecord | None:
         with self._connect() as conn:
             return self._get_cached_paper_in_conn(conn, pmid=pmid, doi=doi)
 
@@ -468,30 +494,30 @@ class RehabDatabase:
         *,
         pmid: str | None = None,
         doi: str | None = None,
-    ) -> dict[str, Any] | None:
+    ) -> PaperRecord | None:
         if pmid:
             row = conn.execute(
                 "SELECT * FROM paper_cache WHERE pmid = ? LIMIT 1",
                 (pmid.strip(),),
             ).fetchone()
             if row:
-                return dict(row)
+                return cast(PaperRecord, dict(row))
         if doi:
             row = conn.execute(
                 "SELECT * FROM paper_cache WHERE LOWER(doi) = LOWER(?) LIMIT 1",
                 (doi.strip(),),
             ).fetchone()
             if row:
-                return dict(row)
+                return cast(PaperRecord, dict(row))
         return None
 
     def _resolve_verified_papers_in_conn(
         self,
         conn: sqlite3.Connection,
         identifiers: list[str],
-    ) -> tuple[list[dict[str, Any]], list[str]]:
+    ) -> tuple[list[PaperRecord], list[str]]:
         """Resolve raw PMID/DOI identifiers against paper_cache, preserving order."""
-        verified: list[dict[str, Any]] = []
+        verified: list[PaperRecord] = []
         seen_keys: set[str] = set()
         unverified: list[str] = []
 
@@ -512,7 +538,7 @@ class RehabDatabase:
             if paper is None:
                 unverified.append(clean)
                 continue
-            key = str(paper["cache_key"])
+            key = str(paper.get("cache_key", ""))
             if key not in seen_keys:
                 seen_keys.add(key)
                 verified.append(paper)
@@ -522,7 +548,7 @@ class RehabDatabase:
     def resolve_verified_papers(
         self,
         identifiers: list[str],
-    ) -> tuple[list[dict[str, Any]], list[str]]:
+    ) -> tuple[list[PaperRecord], list[str]]:
         """Return (verified_papers, unverified_raw_identifiers) using local paper_cache."""
         with self._connect() as conn:
             return self._resolve_verified_papers_in_conn(conn, identifiers)
@@ -541,7 +567,7 @@ class RehabDatabase:
         review_after_days: int,
         last_verified_at: str,
         source_keys: list[str],
-    ) -> dict[str, Any]:
+    ) -> KBTopicRecord:
         """Insert or update a KB topic row and replace its linked verified sources."""
         now = utc_now()
         with self._connect() as conn:
@@ -610,14 +636,13 @@ class RehabDatabase:
             return result
 
     @staticmethod
-    def _get_kb_topic_in_conn(conn: sqlite3.Connection, slug: str) -> dict[str, Any] | None:
+    def _get_kb_topic_in_conn(conn: sqlite3.Connection, slug: str) -> KBTopicRecord | None:
         row = conn.execute(
             "SELECT * FROM kb_topics WHERE slug = ?",
             (slug,),
         ).fetchone()
         if row is None:
             return None
-        record = dict(row)
         src_rows = conn.execute(
             """
             SELECT ks.paper_cache_key AS cache_key,
@@ -630,15 +655,26 @@ class RehabDatabase:
             """,
             (slug,),
         ).fetchall()
-        record["sources"] = [dict(r) for r in src_rows]
-        record["source_count"] = len(record["sources"])
-        return record
+        sources = [cast(LinkedPaperRecord, dict(r)) for r in src_rows]
+        return {
+            "slug": str(row["slug"]),
+            "topic": str(row["topic"]),
+            "file_path": str(row["file_path"]),
+            "evidence_tier": str(row["evidence_tier"]),
+            "review_after_days": int(row["review_after_days"]),
+            "revision": int(row["revision"]),
+            "last_verified_at": str(row["last_verified_at"]),
+            "created_at": str(row["created_at"]),
+            "updated_at": str(row["updated_at"]),
+            "sources": sources,
+            "source_count": len(sources),
+        }
 
-    def get_kb_topic(self, slug: str) -> dict[str, Any] | None:
+    def get_kb_topic(self, slug: str) -> KBTopicRecord | None:
         with self._connect() as conn:
             return self._get_kb_topic_in_conn(conn, slug)
 
-    def list_kb_topics(self) -> list[dict[str, Any]]:
+    def list_kb_topics(self) -> list[KBTopicRow]:
         with self._connect() as conn:
             rows = conn.execute(
                 """
@@ -649,7 +685,7 @@ class RehabDatabase:
                 ORDER BY kt.updated_at DESC, kt.slug ASC
                 """
             ).fetchall()
-            return [dict(r) for r in rows]
+            return [cast(KBTopicRow, dict(r)) for r in rows]
 
     def delete_kb_topic(self, slug: str) -> bool:
         with self._connect() as conn:
@@ -664,13 +700,13 @@ class RehabDatabase:
         self,
         *,
         include_resolved: bool = False,
-    ) -> list[dict[str, Any]]:
+    ) -> list[PatientOverviewItem]:
         """Return a lean Tier-1 index of conditions without full plan markdown blobs.
 
         Always includes doctor precautions and equipment so cross-condition safety rules
         remain visible even when focusing on a single injury.
         """
-        overview: list[dict[str, Any]] = []
+        overview: list[PatientOverviewItem] = []
         with self._connect() as conn:
             conditions = self._list_conditions_in_conn(conn, include_resolved=include_resolved)
             for cond in conditions:
@@ -685,15 +721,15 @@ class RehabDatabase:
                     """,
                     (cid,),
                 ).fetchone()
-                plan_summary: dict[str, Any] | None = None
+                plan_summary: PlanOverviewSummary | None = None
                 if plan_row is not None:
-                    cited = _parse_json_list(plan_row["cited_sources_json"])
+                    cited = _parse_str_list(plan_row["cited_sources_json"])
                     plan_summary = {
                         "id": int(plan_row["id"]),
                         "version": int(plan_row["version"]),
-                        "title": plan_row["title"],
+                        "title": str(plan_row["title"]),
                         "cited_source_count": len(cited),
-                        "created_at": plan_row["created_at"],
+                        "created_at": str(plan_row["created_at"]),
                     }
 
                 checkin_row = conn.execute(
@@ -706,7 +742,9 @@ class RehabDatabase:
                     """,
                     (cid,),
                 ).fetchone()
-                last_checkin = dict(checkin_row) if checkin_row is not None else None
+                last_checkin = (
+                    cast(LastCheckinSummary, dict(checkin_row)) if checkin_row is not None else None
+                )
 
                 overview.append(
                     {
@@ -730,7 +768,7 @@ class RehabDatabase:
         condition_id: int,
         *,
         recent_checkins: int = 5,
-    ) -> dict[str, Any] | None:
+    ) -> ConditionDetails | None:
         """Return Tier-2 full details for a single condition (latest plan + recent check-ins)."""
         with self._connect() as conn:
             cond_row = conn.execute(
@@ -751,9 +789,9 @@ class RehabDatabase:
             ).fetchall()
 
             return {
-                "condition": dict(cond_row),
+                "condition": cast(ConditionRecord, dict(cond_row)),
                 "latest_plan": self._get_latest_plan_in_conn(conn, condition_id),
-                "plan_history": [dict(r) for r in history_rows],
+                "plan_history": [cast(PlanVersionSummary, dict(r)) for r in history_rows],
                 "recent_checkins": self._list_checkins_in_conn(
                     conn, condition_id, limit=max(1, recent_checkins)
                 ),
@@ -768,7 +806,7 @@ class RehabDatabase:
         *,
         include_resolved: bool = False,
         recent_checkins_per_condition: int = 5,
-    ) -> list[dict[str, Any]]:
+    ) -> list[PatientSnapshotItem]:
         """Return conditions enriched with their latest plan and recent check-ins."""
         with self._connect() as conn:
             conditions = self._list_conditions_in_conn(conn, include_resolved=include_resolved)

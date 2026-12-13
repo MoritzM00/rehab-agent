@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from strands import tool
+from strands.tools.decorator import DecoratedFunctionTool
 
 from rehab_agent.storage.kb import DEFAULT_REVIEW_AFTER_DAYS, TopicKnowledgeBase
 from rehab_agent.tools.responses import tool_error, tool_json
 
 
-def create_kb_tools(kb: TopicKnowledgeBase) -> list[Any]:
+def create_kb_tools(kb: TopicKnowledgeBase) -> list[DecoratedFunctionTool[..., str]]:
     """Build Strands @tool functions bound to the given local TopicKnowledgeBase."""
 
     @tool

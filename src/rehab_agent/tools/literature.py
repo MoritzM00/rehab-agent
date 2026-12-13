@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
-from typing import Any
 
 import httpx
 from strands import tool
+from strands.tools.decorator import DecoratedFunctionTool
 
 from rehab_agent.clients.literature import LiteratureClient
 from rehab_agent.storage.db import RehabDatabase
@@ -18,7 +18,7 @@ def create_literature_tools(
     *,
     ncbi_email: str | None = None,
     http_client: httpx.Client | None = None,
-) -> list[Any]:
+) -> list[DecoratedFunctionTool[..., str]]:
     """Build Strands @tool functions for PubMed search and DOI/PMID verification."""
     client = LiteratureClient(db, ncbi_email=ncbi_email, http_client=http_client)
 

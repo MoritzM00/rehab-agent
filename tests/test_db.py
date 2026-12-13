@@ -76,6 +76,7 @@ def test_condition_plan_and_checkin_lifecycle(tmp_path: Path) -> None:
     snapshot = db.get_patient_snapshot()
     assert len(snapshot) == 1
     assert snapshot[0]["condition"]["diagnosis"] == "Supraspinatus tendinopathy"
+    assert snapshot[0]["latest_plan"] is not None
     assert snapshot[0]["latest_plan"]["version"] == 2
     assert len(snapshot[0]["recent_checkins"]) == 1
 
@@ -239,20 +240,26 @@ def test_progressive_disclosure_overview_and_condition_details(tmp_path: Path) -
     assert len(overview) == 2
     by_id = {item["condition_id"]: item for item in overview}
     assert by_id[back["id"]]["doctor_precautions"] == "Avoid heavy loaded spinal flexion"
-    assert by_id[shoulder["id"]]["latest_plan"]["version"] == 2
-    assert by_id[shoulder["id"]]["latest_plan"]["title"] == "Shoulder Phase 2"
-    assert by_id[shoulder["id"]]["latest_plan"]["cited_source_count"] == 1
-    assert "understanding_md" not in by_id[shoulder["id"]]["latest_plan"]
-    assert "action_plan_md" not in by_id[shoulder["id"]]["latest_plan"]
-    assert by_id[shoulder["id"]]["last_checkin"]["pain_during"] == 2
+    shoulder_plan = by_id[shoulder["id"]]["latest_plan"]
+    assert shoulder_plan is not None
+    assert shoulder_plan["version"] == 2
+    assert shoulder_plan["title"] == "Shoulder Phase 2"
+    assert shoulder_plan["cited_source_count"] == 1
+    assert "understanding_md" not in shoulder_plan
+    assert "action_plan_md" not in shoulder_plan
+    shoulder_checkin = by_id[shoulder["id"]]["last_checkin"]
+    assert shoulder_checkin is not None
+    assert shoulder_checkin["pain_during"] == 2
 
     # Tier 2 details: full latest plan + verified source URLs + compact plan history for one condition.
     details = db.get_condition_details(shoulder["id"])
     assert details is not None
-    assert details["latest_plan"]["understanding_md"] == "LONG_SHOULDER_V2_UNDERSTANDING"
-    assert details["latest_plan"]["cited_sources"] == ["PMID:32456789"]
-    assert len(details["latest_plan"]["verified_sources"]) == 1
-    assert details["latest_plan"]["verified_sources"][0]["url"] == (
+    details_plan = details["latest_plan"]
+    assert details_plan is not None
+    assert details_plan["understanding_md"] == "LONG_SHOULDER_V2_UNDERSTANDING"
+    assert details_plan["cited_sources"] == ["PMID:32456789"]
+    assert len(details_plan["verified_sources"]) == 1
+    assert details_plan["verified_sources"][0]["url"] == (
         "https://pubmed.ncbi.nlm.nih.gov/32456789/"
     )
     assert [p["version"] for p in details["plan_history"]] == [2, 1]

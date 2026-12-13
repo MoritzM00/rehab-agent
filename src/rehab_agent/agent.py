@@ -25,7 +25,7 @@ def create_rehab_agent(
     session_id: str,
     console: Console | None = None,
     show_traces_in_cli: bool = True,
-    callback_handler: Callable[..., Any] | None = None,
+    callback_handler: Callable[..., object] | None = None,
 ) -> tuple[Agent, SimpleTraceHook]:
     """Create a configured Strands Agent backed by Gemini and local storage."""
     if not settings.gemini_api_key:
@@ -57,7 +57,7 @@ def create_rehab_agent(
 
     kb = TopicKnowledgeBase(db, settings.kb_dir)
 
-    tools = [
+    tools: list[Any] = [
         *create_memory_tools(db),
         *create_kb_tools(kb),
         *create_literature_tools(db, ncbi_email=settings.ncbi_email),
