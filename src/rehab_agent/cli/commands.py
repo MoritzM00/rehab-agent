@@ -7,18 +7,16 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
-from rich.markdown import Markdown
-from rich.panel import Panel
 
 from rehab_agent.cli.render import (
     print_context,
     print_kb,
+    print_kb_entry,
     print_sessions,
     print_traces,
     print_usage,
 )
-from rehab_agent.cli.repl import start_chat
-from rehab_agent.cli.terminal import resolve_trace_file
+from rehab_agent.cli.sessions import resolve_trace_file
 from rehab_agent.config import Settings, load_settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
@@ -72,6 +70,17 @@ def _resolve_trace_or_exit(
     return resolved
 
 
+def start_chat(*, session: str | None, no_trace_output: bool) -> None:
+    """Lazy-load and start the interactive REPL so offline commands stay fast."""
+    from rehab_agent.cli.repl import start_chat as run_chat
+
+    try:
+        run_chat(session=session, no_trace_output=no_trace_output)
+    except ValueError as exc:
+        Console().print(f"[bold red]Configuration error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+
 @app.callback(invoke_without_command=True)
 def _root(
     ctx: typer.Context,
@@ -119,9 +128,7 @@ def kb(
         console.print(f"[yellow]Topic Knowledge Base '{slug}' not found.[/yellow]")
         raise typer.Exit(code=1)
 
-    if entry.get("freshness_warning"):
-        console.print(Panel(str(entry["freshness_warning"]), border_style="yellow"))
-    console.print(Markdown(str(entry["content_md"])))
+    print_kb_entry(console, entry)
 
 
 @app.command()

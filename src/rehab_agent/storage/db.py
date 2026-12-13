@@ -154,10 +154,18 @@ class RehabDatabase:
         *,
         include_resolved: bool = False,
     ) -> list[dict[str, Any]]:
-        where_clause = "" if include_resolved else "WHERE status != 'resolved'"
-        rows = conn.execute(
-            f"SELECT * FROM conditions {where_clause} ORDER BY updated_at DESC, id DESC"
-        ).fetchall()
+        if include_resolved:
+            rows = conn.execute(
+                "SELECT * FROM conditions ORDER BY updated_at DESC, id DESC"
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT * FROM conditions
+                WHERE status != 'resolved'
+                ORDER BY updated_at DESC, id DESC
+                """
+            ).fetchall()
         return [dict(r) for r in rows]
 
     def list_conditions(self, *, include_resolved: bool = False) -> list[dict[str, Any]]:

@@ -6,7 +6,6 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-import typer
 from prompt_toolkit.formatted_text import FormattedText
 from rich.console import Console
 from rich.markdown import Markdown
@@ -21,13 +20,15 @@ from rehab_agent.cli.render import (
     print_traces,
     print_usage,
 )
+from rehab_agent.cli.sessions import (
+    default_session_id,
+    list_saved_sessions,
+    sanitize_session_id,
+)
 from rehab_agent.cli.terminal import (
     RichMarkdownStreamHandler,
     SessionState,
     create_prompt_session,
-    default_session_id,
-    list_saved_sessions,
-    sanitize_session_id,
 )
 from rehab_agent.config import Settings, load_settings
 from rehab_agent.storage.db import RehabDatabase
@@ -206,11 +207,7 @@ def start_chat(*, session: str | None, no_trace_output: bool) -> None:
             callback_handler=stream_handler,
         )
 
-    try:
-        agent, trace_hook = _make_agent(session_id)
-    except ValueError as exc:
-        console.print(f"[bold red]Configuration error:[/bold red] {exc}")
-        raise typer.Exit(code=1) from exc
+    agent, trace_hook = _make_agent(session_id)
 
     session_tokens, context_size = _session_token_stats(trace_hook)
     state = SessionState(

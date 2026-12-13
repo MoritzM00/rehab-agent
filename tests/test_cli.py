@@ -16,6 +16,7 @@ from typer.testing import CliRunner
 from rehab_agent.agent import create_rehab_agent
 from rehab_agent.cli import app, commands
 from rehab_agent.cli.repl import run_repl
+from rehab_agent.cli.sessions import sanitize_session_id
 from rehab_agent.cli.terminal import (
     PrivateFileHistory,
     RichMarkdownStreamHandler,
@@ -23,7 +24,6 @@ from rehab_agent.cli.terminal import (
     SlashCommandCompleter,
     build_key_bindings,
     create_prompt_session,
-    sanitize_session_id,
 )
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
@@ -390,6 +390,19 @@ def test_typer_root_and_chat_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
     assert runner.invoke(app, ["--session", "shoulder-rehab", "--no-trace-output"]).exit_code == 0
     assert runner.invoke(app, ["chat", "-s", "knee-rehab"]).exit_code == 0
     assert calls == [("shoulder-rehab", True), ("knee-rehab", False)]
+
+
+def test_typer_chat_exits_nonzero_on_missing_api_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("REHAB_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr("rehab_agent.config.load_dotenv", lambda *args, **kwargs: False)
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["chat"])
+    assert result.exit_code == 1
+    assert "Configuration error" in result.output
 
 
 def test_rich_markdown_stream_handler_streams_and_flushes_preamble() -> None:

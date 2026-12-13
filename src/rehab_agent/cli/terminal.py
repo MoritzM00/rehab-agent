@@ -1,12 +1,10 @@
-"""Terminal widgets, Rich Markdown streaming, prompt_toolkit setup, and session helpers."""
+"""Interactive terminal widgets, Rich Markdown streaming, and prompt_toolkit setup."""
 
 from __future__ import annotations
 
-import re
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,23 +20,11 @@ from rich.live import Live
 from rich.markdown import Markdown
 from rich.spinner import Spinner
 
+from rehab_agent.cli.render import SLASH_COMMANDS
+from rehab_agent.cli.sessions import list_saved_sessions
 from rehab_agent.config import Settings
 from rehab_agent.tracing import SimpleTraceHook
 from rehab_agent.utils.fs import ensure_private_file, touch_private_file
-
-_SESSION_SAFE_RE = re.compile(r"[^a-zA-Z0-9_-]+")
-
-SLASH_COMMANDS: tuple[tuple[str, str, str], ...] = (
-    ("/context", "", "Show saved diagnoses, latest plans, and recent check-ins in SQLite"),
-    ("/kb", "", "List saved Topic Knowledge Base Markdown files and freshness status"),
-    ("/usage", "", "Show per-turn and cumulative token usage for the current session"),
-    ("/traces", "", "Show recent tool-call traces for the current session"),
-    ("/sessions", "", "List saved local conversation sessions"),
-    ("/resume", "<name>", "Resume an existing saved conversation session"),
-    ("/new", "[name]", "Start a fresh session (optionally with a custom name)"),
-    ("/help", "", "Show this help table"),
-    ("/quit", "", "Exit rehab-agent"),
-)
 
 PROMPT_STYLE = Style.from_dict(
     {
@@ -133,12 +119,9 @@ class PrivateFileHistory(FileHistory):
         super().__init__(str(path))
 
     def store_string(self, string: str) -> None:
-        is_new = not self._path.exists()
-        if is_new:
+        if not self._path.exists():
             touch_private_file(self._path)
         super().store_string(string)
-        if is_new:
-            ensure_private_file(self._path)
 
 
 class SlashCommandCompleter(Completer):
@@ -187,47 +170,6 @@ def build_key_bindings() -> KeyBindings:
         event.current_buffer.insert_text("\n")
 
     return kb
-
-
-def default_session_id() -> str:
-    """Generate a timestamped default session ID."""
-    return f"session-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
-
-
-def sanitize_session_id(raw: str) -> str:
-    """Normalize a user-supplied session name into a filesystem-safe identifier."""
-    cleaned = _SESSION_SAFE_RE.sub("-", raw.strip()).strip("-")
-    return cleaned or default_session_id()
-
-
-def list_saved_sessions(sessions_dir: Path) -> list[str]:
-    """List saved local conversation session IDs sorted alphabetically."""
-    if not sessions_dir.exists():
-        return []
-    session_ids: list[str] = []
-    for entry in sorted(sessions_dir.iterdir()):
-        if entry.is_dir() and entry.name.startswith("session_"):
-            session_ids.append(entry.name.removeprefix("session_"))
-        elif entry.is_dir():
-            session_ids.append(entry.name)
-    return session_ids
-
-
-def resolve_trace_file(traces_dir: Path, session: str | None) -> tuple[str, Path] | None:
-    """Resolve a session's trace JSONL file, defaulting to the most recently updated trace."""
-    if not traces_dir.exists():
-        return None
-    if session is not None:
-        sid = sanitize_session_id(session)
-        candidate = traces_dir / f"trace_{sid}.jsonl"
-        return (sid, candidate) if candidate.is_file() else None
-
-    candidates = [p for p in traces_dir.glob("trace_*.jsonl") if p.is_file()]
-    if not candidates:
-        return None
-    latest = max(candidates, key=lambda p: p.stat().st_mtime)
-    sid = latest.stem.removeprefix("trace_")
-    return sid, latest
 
 
 def create_prompt_session(

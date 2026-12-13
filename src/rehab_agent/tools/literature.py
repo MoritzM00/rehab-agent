@@ -75,6 +75,8 @@ def create_literature_tools(
             return tool_error(str(exc))
         except httpx.HTTPError as exc:
             return tool_error(f"Literature lookup HTTP error: {exc}")
+        except ET.ParseError as exc:
+            return tool_error(f"Failed to parse PubMed XML: {exc}")
 
         if fetched is None:
             return tool_json("not_found", identifier=identifier)

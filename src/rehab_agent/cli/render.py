@@ -3,16 +3,30 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from rich.console import Console
+from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.table import Table
 
-from rehab_agent.cli.terminal import SLASH_COMMANDS, list_saved_sessions
+from rehab_agent.cli.sessions import list_saved_sessions
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
 from rehab_agent.tracing import read_trace_events, summarize_session_usage
+
+SLASH_COMMANDS: tuple[tuple[str, str, str], ...] = (
+    ("/context", "", "Show saved diagnoses, latest plans, and recent check-ins in SQLite"),
+    ("/kb", "", "List saved Topic Knowledge Base Markdown files and freshness status"),
+    ("/usage", "", "Show per-turn and cumulative token usage for the current session"),
+    ("/traces", "", "Show recent tool-call traces for the current session"),
+    ("/sessions", "", "List saved local conversation sessions"),
+    ("/resume", "<name>", "Resume an existing saved conversation session"),
+    ("/new", "[name]", "Start a fresh session (optionally with a custom name)"),
+    ("/help", "", "Show this help table"),
+    ("/quit", "", "Exit rehab-agent"),
+)
 
 
 def _styled_table(title: str) -> Table:
@@ -129,6 +143,12 @@ def print_kb(console: Console, kb: TopicKnowledgeBase) -> None:
         )
 
     console.print(table)
+
+
+def print_kb_entry(console: Console, entry: dict[str, Any]) -> None:
+    if entry.get("freshness_warning"):
+        console.print(Panel(str(entry["freshness_warning"]), border_style="yellow"))
+    console.print(Markdown(str(entry["content_md"])))
 
 
 def print_traces(console: Console, trace_file: Path) -> None:
