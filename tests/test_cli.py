@@ -52,7 +52,13 @@ def test_slash_command_completer(tmp_path: Path) -> None:
     (sessions_dir / "session_shoulder-rehab").mkdir(parents=True)
     (sessions_dir / "session_knee-rehab").mkdir(parents=True)
 
-    completer = SlashCommandCompleter(sessions_dir)
+    kb_dir = tmp_path / "kb"
+    kb_dir.mkdir(parents=True)
+    (kb_dir / "rotator-cuff-tendinopathy.md").write_text("# Shoulder\n", encoding="utf-8")
+    (kb_dir / "knee-osteoarthritis.md").write_text("# Knee\n", encoding="utf-8")
+    (kb_dir / ".kb-hidden.md").write_text("hidden\n", encoding="utf-8")
+
+    completer = SlashCommandCompleter(sessions_dir, kb_dir)
     event = CompleteEvent()
 
     # Non-slash text yields no completions.
@@ -78,6 +84,14 @@ def test_slash_command_completer(tmp_path: Path) -> None:
     # "/resume sh" filters saved sessions.
     filtered = [c.text for c in completer.get_completions(Document("/resume sh"), event)]
     assert filtered == ["shoulder-rehab"]
+
+    # "/kb " suggests saved KB slugs (ignoring hidden temp files).
+    kb_all = [c.text for c in completer.get_completions(Document("/kb "), event)]
+    assert kb_all == ["knee-osteoarthritis", "rotator-cuff-tendinopathy"]
+
+    # "/kb RO" filters KB slugs case-insensitively.
+    kb_filtered = [c.text for c in completer.get_completions(Document("/kb RO"), event)]
+    assert kb_filtered == ["rotator-cuff-tendinopathy"]
 
 
 def test_key_bindings_register_multiline_shortcuts() -> None:
@@ -248,6 +262,63 @@ def test_run_repl_handles_eof_cleanly(tmp_path: Path) -> None:
     )
 
     assert "Goodbye!" in console.export_text()
+
+
+def test_run_repl_kb_list_view_and_missing(tmp_path: Path) -> None:
+    settings = Settings(
+        gemini_api_key="test-key",
+        gemini_model_id="gemini-test",
+        data_dir=tmp_path,
+    )
+    settings.ensure_dirs()
+    console = Console(record=True, force_terminal=False)
+    db = RehabDatabase(settings.db_path)
+    db.cache_paper(
+        {
+            "pmid": "32456789",
+            "doi": "10.2519/jospt.2020.9123",
+            "title": "Subacromial Pain Syndrome Clinical Practice Guideline",
+            "authors": "Diercks R et al.",
+            "journal": "JOSPT",
+            "pub_year": "2020",
+            "pub_types": "Practice Guideline",
+            "abstract": "Progressive exercise therapy is first-line treatment.",
+            "url": "https://pubmed.ncbi.nlm.nih.gov/32456789/",
+        }
+    )
+    kb = TopicKnowledgeBase(db, settings.kb_dir)
+    kb.save_topic(
+        topic="Rotator Cuff Tendinopathy",
+        body_md="## Load Principles\n\nGradual isometric and isotonic loading.",
+        cited_sources=["PMID:32456789"],
+    )
+
+    hook = SimpleTraceHook(session_id="s-kb", traces_dir=settings.traces_dir, console=console)
+    state = SessionState(session_id="s-kb", agent=lambda _: "", trace_hook=hook)
+    inputs = iter(
+        [
+            "/kb",
+            "/kb rotator-cuff-tendinopathy",
+            "/kb does-not-exist",
+            "/quit",
+        ]
+    )
+
+    run_repl(
+        console=console,
+        settings=settings,
+        db=db,
+        kb=kb,
+        state=state,
+        create_agent_for_session=lambda sid: (lambda _: "", hook),
+        read_input=lambda: next(inputs),
+    )
+
+    output = console.export_text()
+    assert "Topic Knowledge Bases" in output
+    assert "Load Principles" in output
+    assert "Gradual isometric and isotonic loading." in output
+    assert "Topic Knowledge Base 'does-not-exist' not found" in output
 
 
 def test_typer_help_lists_subcommands() -> None:

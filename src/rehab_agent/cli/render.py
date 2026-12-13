@@ -18,7 +18,7 @@ from rehab_agent.tracing import read_trace_events, summarize_session_usage
 
 SLASH_COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("/context", "", "Show saved diagnoses, latest plans, and recent check-ins in SQLite"),
-    ("/kb", "", "List saved Topic Knowledge Base Markdown files and freshness status"),
+    ("/kb", "[slug]", "List saved Topic Knowledge Bases, or view one by slug"),
     ("/channels", "[add|remove]", "List or manage trusted YouTube channels"),
     ("/usage", "", "Show per-turn and cumulative token usage for the current session"),
     ("/traces", "", "Show recent tool-call traces for the current session"),
