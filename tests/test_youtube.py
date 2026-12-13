@@ -280,6 +280,12 @@ def test_get_youtube_video_fetches_transcript_caches_and_verifies_citations(tmp_
     # Both the PMID URL and matching DOI resolve and deduplicate to one verified paper.
     assert len(video["verified_citations"]) == 1
     assert video["verified_citations"][0]["citation"] == "PMID:32456789"
+    assert (
+        "Progressive exercise therapy is first-line care."
+        in video["verified_citations"][0]["abstract_snippet"]
+    )
+    assert video["skipped_citations"] == []
+    assert "citations_note" not in first
     assert db.get_cached_paper(pmid="32456789") is not None
     assert api_calls == {"videos": 1, "pubmed": 1, "transcript": 1}
 
@@ -336,4 +342,83 @@ def test_youtube_missing_key_oembed_fallback_and_unavailable_transcript(tmp_path
     assert channels_res["status"] == "ok"
     names = {c["name"] for c in channels_res["channels"]}
     assert "E3 Rehab" in names
+    http_client.close()
+
+
+def test_get_youtube_video_reports_skipped_citations_and_truncates_abstracts(
+    tmp_path: Path,
+) -> None:
+    db = RehabDatabase(tmp_path / "rehab.db")
+    pmids = [f"1000000{i}" for i in range(1, 8)]
+    description = "References:\n" + "\n".join(f"- PMID:{pmid}" for pmid in pmids)
+    long_abstract = "Progressive tendon loading improves strength and function. " * 15
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "/youtube/v3/videos" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "id": "manyRefs001",
+                            "snippet": {
+                                "title": "Deep Dive With 7 Citations",
+                                "channelId": "UC_E3REHAB_CHANNEL_ID_01",
+                                "channelTitle": "E3 Rehab",
+                                "publishedAt": "2025-03-01T10:00:00Z",
+                                "description": description,
+                            },
+                            "contentDetails": {"duration": "PT22M00S"},
+                        }
+                    ]
+                },
+            )
+        if "efetch.fcgi" in url:
+            req_id = request.url.params.get("id", "")
+            abstract_text = long_abstract if req_id == "10000001" else f"Summary for {req_id}."
+            xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+            <PubmedArticleSet>
+              <PubmedArticle>
+                <MedlineCitation>
+                  <PMID>{req_id}</PMID>
+                  <Article>
+                    <Journal><Title>BJSM</Title><JournalIssue><PubDate><Year>2024</Year></PubDate></JournalIssue></Journal>
+                    <ArticleTitle>Study {req_id}</ArticleTitle>
+                    <Abstract><AbstractText>{abstract_text}</AbstractText></Abstract>
+                    <PublicationTypeList><PublicationType>Systematic Review</PublicationType></PublicationTypeList>
+                  </Article>
+                </MedlineCitation>
+              </PubmedArticle>
+            </PubmedArticleSet>
+            """
+            return httpx.Response(200, text=xml)
+        return httpx.Response(404)
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    lit_client = LiteratureClient(db, http_client=http_client)
+    tools = {
+        t.tool_name: t
+        for t in create_youtube_tools(
+            db,
+            api_key="fake-yt-key",
+            literature_client=lit_client,
+            http_client=http_client,
+            transcript_fetcher=lambda _vid, _langs: ("[0:00] Transcript.", "en"),
+        )
+    }
+
+    res = json.loads(tools["get_youtube_video"](video_url_or_id="YT:manyRefs001"))
+    assert res["status"] == "ok"
+    video = res["video"]
+    assert len(video["extracted_citations"]) == 7
+    assert len(video["verified_citations"]) == 5
+    assert video["skipped_citations"] == ["PMID:10000006", "PMID:10000007"]
+    assert "first 5 of 7" in res["citations_note"]
+    assert "2 additional citation(s)" in res["citations_note"]
+
+    first_snippet = video["verified_citations"][0]["abstract_snippet"]
+    assert first_snippet.endswith("...")
+    assert len(first_snippet) <= 403
+    assert video["verified_citations"][1]["abstract_snippet"] == "Summary for 10000002."
     http_client.close()

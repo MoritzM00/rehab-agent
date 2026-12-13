@@ -155,6 +155,15 @@ class RehabDatabase:
                 )
             conn.execute("PRAGMA user_version = 3;")
             current_version = 3
+        if current_version < 4:
+            columns = {
+                str(row["name"])
+                for row in conn.execute("PRAGMA table_info(kb_sources);").fetchall()
+            }
+            if "key_takeaway" in columns:
+                conn.execute("ALTER TABLE kb_sources DROP COLUMN key_takeaway;")
+            conn.execute("PRAGMA user_version = 4;")
+            current_version = 4
         if current_version > SCHEMA_VERSION:
             raise RuntimeError(
                 f"Database schema version {current_version} is newer than supported "

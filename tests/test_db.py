@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from rehab_agent.storage.db import RehabDatabase
-from rehab_agent.storage.schema import SCHEMA_SQL, SCHEMA_V2_SQL, SCHEMA_VERSION
+from rehab_agent.storage.schema import SCHEMA_SQL, SCHEMA_V2_SQL, SCHEMA_V3_SQL, SCHEMA_VERSION
 
 
 def test_condition_plan_and_checkin_lifecycle(tmp_path: Path) -> None:
@@ -428,3 +428,68 @@ def test_trusted_channels_video_cache_and_plan_video_links(tmp_path: Path) -> No
     after_remove = db.get_cached_video("abc12345678")
     assert after_remove is not None
     assert after_remove["is_trusted_channel"] is False
+
+
+def test_schema_v3_to_v4_migration_drops_unused_key_takeaway(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy_v3.db"
+
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(SCHEMA_SQL)
+        conn.executescript(SCHEMA_V2_SQL)
+        conn.executescript(SCHEMA_V3_SQL)
+        conn.execute(
+            """
+            INSERT INTO paper_cache (
+                cache_key, pmid, doi, title, authors, journal,
+                pub_year, pub_types, abstract, url, fetched_at
+            ) VALUES (
+                'pmid:32456789', '32456789', '10.2519/jospt.2020.9123',
+                'Shoulder CPG', 'Diercks R', 'JOSPT', '2020', 'Practice Guideline',
+                'Progressive loading.', 'https://pubmed.ncbi.nlm.nih.gov/32456789/',
+                '2026-01-01T00:00:00+00:00'
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO kb_topics (
+                slug, topic, file_path, evidence_tier, review_after_days,
+                revision, last_verified_at, created_at, updated_at
+            ) VALUES (
+                'shoulder-impingement', 'Shoulder Impingement', '/tmp/shoulder-impingement.md',
+                'clinical_practice_guideline', 180, 1, '2026-01-01',
+                '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO kb_sources (kb_slug, paper_cache_key, key_takeaway, created_at)
+            VALUES ('shoulder-impingement', 'pmid:32456789', 'legacy unused note', '2026-01-01T00:00:00+00:00')
+            """
+        )
+        conn.execute("PRAGMA user_version = 3;")
+        conn.commit()
+
+    db = RehabDatabase(db_path)
+    assert db.get_schema_version() == SCHEMA_VERSION
+
+    with sqlite3.connect(db_path) as conn:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(kb_sources);").fetchall()}
+    assert "key_takeaway" not in cols
+    assert {"kb_slug", "paper_cache_key", "created_at"} == cols
+
+    topic = db.get_kb_topic("shoulder-impingement")
+    assert topic is not None
+    assert topic["source_count"] == 1
+    assert topic["sources"][0]["pmid"] == "32456789"
+
+    # Re-running the v4 migration step is idempotent even if user_version is reset to 3.
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA user_version = 3;")
+        conn.commit()
+    reopened = RehabDatabase(db_path)
+    assert reopened.get_schema_version() == SCHEMA_VERSION
+    reopened_topic = reopened.get_kb_topic("shoulder-impingement")
+    assert reopened_topic is not None
+    assert reopened_topic["source_count"] == 1
