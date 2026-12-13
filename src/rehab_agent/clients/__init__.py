@@ -1,1 +1,1 @@
-"""External API clients (PubMed / Crossref literature lookup, and future sources)."""
+"""External API clients (PubMed / Crossref literature lookup and YouTube Data API v3)."""

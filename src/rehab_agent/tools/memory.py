@@ -110,20 +110,20 @@ def create_memory_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., st
     ) -> str:
         """Save a versioned, personalized 2-pillar rehab plan for a stored condition.
 
-        Every PMID or DOI passed in `cited_sources` is strictly verified against the local
-        `paper_cache` (unverified or invented IDs are rejected). An empty list is allowed for
-        minor plan tweaks (e.g., adjusting sets/reps), but triggers an evidence warning if the
-        plan has no attached sources.
+        Every PMID, DOI, or YouTube ID/URL passed in `cited_sources` is strictly verified
+        against local `paper_cache` and `video_cache` (unverified or invented IDs are rejected).
+        An empty list is allowed for minor plan tweaks (e.g., adjusting sets/reps), but triggers
+        an evidence warning if the plan has no attached sources.
 
         Args:
             condition_id: The integer ID of the condition from `save_condition` or `get_patient_overview`.
             title: Concise plan title (e.g., "Supraspinatus Tendinopathy - Phase 1 & 2").
             understanding_md: Personalized Pillar 1 Markdown (why, irritability, cross-condition interactions, stop rules).
-            action_plan_md: Personalized Pillar 2 Markdown (phased exercises, why each exercise helps, sets/reps/RPE, progression).
-            cited_sources: Optional list of verified PMIDs or DOIs already fetched via literature tools (e.g., ["PMID:32456789"]).
+            action_plan_md: Personalized Pillar 2 Markdown (phased exercises, why each exercise helps, sets/reps/RPE, exercise demo links, progression).
+            cited_sources: Optional list of verified PMIDs, DOIs, and/or YouTube IDs/URLs already fetched via tools (e.g., ["PMID:32456789", "YT:abc12345678"]).
 
         Returns:
-            JSON representation of the saved versioned plan including verified source links.
+            JSON representation of the saved versioned plan including verified paper and video links.
         """
         prior_plan = db.get_latest_plan(condition_id)
         try:
@@ -139,8 +139,12 @@ def create_memory_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., st
             return tool_error(str(exc))
 
         extra: dict[str, str] = {}
-        if not plan.get("verified_sources"):
-            if prior_plan and prior_plan.get("verified_sources"):
+        has_any_sources = bool(plan.get("verified_sources") or plan.get("verified_videos"))
+        prior_has_sources = bool(
+            prior_plan and (prior_plan.get("verified_sources") or prior_plan.get("verified_videos"))
+        )
+        if not has_any_sources:
+            if prior_has_sources:
                 extra["evidence_warning"] = (
                     "Plan saved without cited_sources on this revision. "
                     "Previous plan version had verified sources; pass them explicitly if still applicable."
@@ -148,7 +152,7 @@ def create_memory_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., st
             else:
                 extra["evidence_warning"] = (
                     "Plan saved with no verified cited_sources. For a new clinical rehab plan, "
-                    "search PubMed and attach verified PMIDs/DOIs."
+                    "search PubMed (and optionally trusted YouTube channels) and attach verified IDs."
                 )
         return tool_json("saved", plan=plan, **extra)
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS conditions (
@@ -95,4 +95,55 @@ CREATE TABLE IF NOT EXISTS plan_sources (
 
 CREATE INDEX IF NOT EXISTS idx_kb_sources_paper_key ON kb_sources(paper_cache_key);
 CREATE INDEX IF NOT EXISTS idx_plan_sources_paper_key ON plan_sources(paper_cache_key);
+"""
+
+SCHEMA_V3_SQL = """
+CREATE TABLE IF NOT EXISTS trusted_channels (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    handle TEXT NOT NULL DEFAULT '',
+    channel_id TEXT NOT NULL DEFAULT '',
+    focus TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS video_cache (
+    video_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    channel_id TEXT NOT NULL DEFAULT '',
+    channel_title TEXT NOT NULL DEFAULT '',
+    published_at TEXT NOT NULL DEFAULT '',
+    duration_seconds INTEGER,
+    description TEXT NOT NULL DEFAULT '',
+    chapters_json TEXT NOT NULL DEFAULT '[]',
+    transcript TEXT NOT NULL DEFAULT '',
+    transcript_language TEXT NOT NULL DEFAULT '',
+    extracted_citations_json TEXT NOT NULL DEFAULT '[]',
+    url TEXT NOT NULL,
+    is_trusted_channel INTEGER NOT NULL DEFAULT 0,
+    fetched_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS kb_videos (
+    kb_slug TEXT NOT NULL,
+    video_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (kb_slug, video_id),
+    FOREIGN KEY (kb_slug) REFERENCES kb_topics(slug) ON DELETE CASCADE,
+    FOREIGN KEY (video_id) REFERENCES video_cache(video_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS plan_videos (
+    plan_id INTEGER NOT NULL,
+    video_id TEXT NOT NULL,
+    PRIMARY KEY (plan_id, video_id),
+    FOREIGN KEY (plan_id) REFERENCES plans(id) ON DELETE CASCADE,
+    FOREIGN KEY (video_id) REFERENCES video_cache(video_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_trusted_channels_channel_id ON trusted_channels(channel_id);
+CREATE INDEX IF NOT EXISTS idx_video_cache_channel_id ON video_cache(channel_id);
+CREATE INDEX IF NOT EXISTS idx_kb_videos_video_id ON kb_videos(video_id);
+CREATE INDEX IF NOT EXISTS idx_plan_videos_video_id ON plan_videos(video_id);
 """

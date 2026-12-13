@@ -18,9 +18,10 @@ def create_literature_tools(
     *,
     ncbi_email: str | None = None,
     http_client: httpx.Client | None = None,
+    client: LiteratureClient | None = None,
 ) -> list[DecoratedFunctionTool[..., str]]:
     """Build Strands @tool functions for PubMed search and DOI/PMID verification."""
-    client = LiteratureClient(db, ncbi_email=ncbi_email, http_client=http_client)
+    lit_client = client or LiteratureClient(db, ncbi_email=ncbi_email, http_client=http_client)
 
     @tool
     def search_pubmed(
@@ -43,7 +44,7 @@ def create_literature_tools(
             JSON string with retrieved papers (PMID, DOI, title, journal, year, publication type, abstract, URL).
         """
         try:
-            result = client.search_pubmed(
+            result = lit_client.search_pubmed(
                 query,
                 max_results=max_results,
                 prioritize_reviews=prioritize_reviews,
@@ -70,7 +71,7 @@ def create_literature_tools(
             JSON string with verified paper details and abstract, or an error if not found.
         """
         try:
-            fetched = client.fetch_paper(identifier)
+            fetched = lit_client.fetch_paper(identifier)
         except ValueError as exc:
             return tool_error(str(exc))
         except httpx.HTTPError as exc:

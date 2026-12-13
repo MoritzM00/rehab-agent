@@ -254,3 +254,103 @@ def test_kb_tools_roundtrip(tmp_path: Path) -> None:
 
     not_found = json.loads(tools["read_topic_kb"](slug="nonexistent-topic"))
     assert not_found["status"] == "not_found"
+
+
+def test_kb_with_trusted_video_only_untrusted_rejection_and_mixed_sources(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "rehab.db")
+    _seed_papers(db)
+    db.cache_video(
+        {
+            "video_id": "e3Vid000001",
+            "title": "Shoulder Impingement Complete Guide",
+            "channel_id": "UC_E3",
+            "channel_title": "E3 Rehab",
+            "published_at": "2025-02-14",
+            "duration_seconds": 980,
+            "description": "Comprehensive rehab overview.",
+            "chapters": [],
+            "transcript": "Graded loading matters.",
+            "transcript_language": "en",
+            "extracted_citations": [],
+            "url": "https://www.youtube.com/watch?v=e3Vid000001",
+            "is_trusted_channel": True,
+        }
+    )
+    db.cache_video(
+        {
+            "video_id": "randVid0002",
+            "title": "Random Shoulder Stretch",
+            "channel_id": "UC_RAND",
+            "channel_title": "Random Fitness",
+            "published_at": "2024-01-01",
+            "duration_seconds": 120,
+            "description": "Quick stretch.",
+            "chapters": [],
+            "transcript": "",
+            "transcript_language": "",
+            "extracted_citations": [],
+            "url": "https://www.youtube.com/watch?v=randVid0002",
+            "is_trusted_channel": False,
+        }
+    )
+    kb = TopicKnowledgeBase(db, tmp_path / "kb")
+
+    # Untrusted YouTube video alone is strictly rejected.
+    with pytest.raises(ValueError, match="untrusted YouTube videos"):
+        kb.save_topic(
+            topic="Shoulder Mobility",
+            body_md="Some stretch [YT:randVid0002].",
+            cited_sources=["YT:randVid0002"],
+        )
+
+    # Uncached YouTube video is strictly rejected.
+    with pytest.raises(ValueError, match="Unverified cited_sources"):
+        kb.save_topic(
+            topic="Shoulder Impingement",
+            body_md="Overview [YT:missing0001].",
+            cited_sources=["YT:missing0001"],
+        )
+
+    # Trusted-channel video alone is allowed and sets trusted_channel_video evidence tier.
+    fixed_now = datetime(2026, 6, 1, tzinfo=UTC)
+    vid_only = kb.save_topic(
+        topic="Shoulder Impingement Video Brief",
+        slug="shoulder-impingement-video",
+        body_md="## Core Principles\n- Progressive cuff loading [YT:e3Vid000001].",
+        cited_sources=["https://www.youtube.com/watch?v=e3Vid000001"],
+        now=fixed_now,
+    )
+    assert vid_only["evidence_tier"] == "trusted_channel_video"
+    assert vid_only["source_count"] == 1
+    assert len(vid_only["verified_videos"]) == 1
+    assert vid_only["freshness_warning"] is not None
+    assert "trusted_channel_video" in vid_only["freshness_warning"]
+    vid_md = Path(vid_only["file_path"]).read_text(encoding="utf-8")
+    assert "### Video References" in vid_md
+    assert "E3 Rehab · Trusted Channel" in vid_md
+    assert "https://www.youtube.com/watch?v=e3Vid000001" in vid_md
+
+    # Mixed PubMed guideline + trusted YouTube video renders both sections cleanly.
+    mixed = kb.save_topic(
+        topic="Subacromial Pain Syndrome",
+        slug="shoulder-impingement",
+        body_md="## Principles\n- Load management [PMID:32456789] [YT:e3Vid000001].",
+        cited_sources=["PMID:32456789", "YT:e3Vid000001"],
+        now=fixed_now,
+    )
+    assert mixed["evidence_tier"] == "clinical_practice_guideline"
+    assert mixed["source_count"] == 2
+    assert len(mixed["verified_sources"]) == 1
+    assert len(mixed["verified_videos"]) == 1
+    assert mixed["freshness_warning"] is None
+
+    mixed_md = Path(mixed["file_path"]).read_text(encoding="utf-8")
+    assert "### Peer-Reviewed Literature" in mixed_md
+    assert "### Video References" in mixed_md
+    assert "https://pubmed.ncbi.nlm.nih.gov/32456789/" in mixed_md
+    assert "https://www.youtube.com/watch?v=e3Vid000001" in mixed_md
+
+    read_back = kb.read_topic("shoulder-impingement", now=fixed_now)
+    assert read_back is not None
+    assert len(read_back["verified_videos"]) == 1
+    assert read_back["source_count"] == 2

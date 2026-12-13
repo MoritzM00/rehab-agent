@@ -85,6 +85,11 @@ class RichMarkdownStreamHandler:
             try:
                 yield
             finally:
+                # Clear the bounded live preview before Live.stop() forces
+                # vertical_overflow="visible" and refreshes; otherwise responses
+                # taller than the terminal overflow into scrollback before
+                # restore_cursor() can erase them, duplicating the final print.
+                live.update("", refresh=True)
                 self._live = None
                 self._buffer = []
 

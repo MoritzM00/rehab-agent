@@ -1,0 +1,339 @@
+"""Offline unit tests for YouTube search, video details, transcripts, and citation checks."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import httpx
+
+from rehab_agent.clients.literature import LiteratureClient
+from rehab_agent.clients.youtube import (
+    format_duration,
+    parse_chapters_from_description,
+    parse_iso8601_duration,
+)
+from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.tools.youtube import create_youtube_tools
+from rehab_agent.utils.identifiers import (
+    canonical_youtube_url,
+    extract_citations_from_text,
+    parse_source_identifier,
+    parse_youtube_video_id,
+)
+
+SAMPLE_VIDEO_DESCRIPTION = """
+Complete guide to shoulder impingement (subacromial pain syndrome).
+
+0:00 Intro
+1:30 Anatomy & Mechanism
+05:45 Phase 1 Isometrics
+12:10 Phase 2 Progressive Loading
+
+References:
+- Diercks et al. https://pubmed.ncbi.nlm.nih.gov/32456789/
+- Littlewood et al. DOI: https://doi.org/10.2519/jospt.2020.9123.
+- Duplicate ref PMID: 32456789
+"""
+
+SAMPLE_PUBMED_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<PubmedArticleSet>
+  <PubmedArticle>
+    <MedlineCitation>
+      <PMID>32456789</PMID>
+      <Article>
+        <Journal>
+          <Title>JOSPT</Title>
+          <JournalIssue><PubDate><Year>2020</Year></PubDate></JournalIssue>
+        </Journal>
+        <ArticleTitle>Subacromial Pain Syndrome Clinical Practice Guideline</ArticleTitle>
+        <Abstract><AbstractText>Progressive exercise therapy is first-line care.</AbstractText></Abstract>
+        <AuthorList><Author><LastName>Diercks</LastName><Initials>R</Initials></Author></AuthorList>
+        <PublicationTypeList><PublicationType>Practice Guideline</PublicationType></PublicationTypeList>
+      </Article>
+    </MedlineCitation>
+    <PubmedData>
+      <ArticleIdList>
+        <ArticleId IdType="pubmed">32456789</ArticleId>
+        <ArticleId IdType="doi">10.2519/jospt.2020.9123</ArticleId>
+      </ArticleIdList>
+    </PubmedData>
+  </PubmedArticle>
+</PubmedArticleSet>
+"""
+
+
+def test_youtube_identifiers_durations_chapters_and_citations() -> None:
+    vid = "dQw4w9WgXcQ"
+    assert parse_youtube_video_id(f"YT:{vid}") == vid
+    assert parse_youtube_video_id(f"youtube:{vid}") == vid
+    assert parse_youtube_video_id(f"https://www.youtube.com/watch?v={vid}&t=90s") == vid
+    assert parse_youtube_video_id(f"https://youtu.be/{vid}?si=abc") == vid
+    assert parse_youtube_video_id(f"https://www.youtube.com/shorts/{vid}") == vid
+    assert parse_youtube_video_id(f"https://www.youtube.com/embed/{vid}") == vid
+    assert parse_youtube_video_id(vid, allow_bare_id=False) is None
+    assert parse_youtube_video_id(vid, allow_bare_id=True) == vid
+    assert parse_youtube_video_id("https://example.com/watch?v=dQw4w9WgXcQ") is None
+
+    assert parse_source_identifier(f"YT:{vid}") == ("youtube", vid)
+    assert parse_source_identifier(f"https://youtu.be/{vid}") == ("youtube", vid)
+    assert parse_source_identifier("PMID:32456789") == ("pmid", "32456789")
+    assert parse_source_identifier("10.2519/jospt.2020.9123") == ("doi", "10.2519/jospt.2020.9123")
+    assert parse_source_identifier("not-an-id") is None
+
+    assert canonical_youtube_url(vid) == f"https://www.youtube.com/watch?v={vid}"
+    assert (
+        canonical_youtube_url(vid, start_seconds=90)
+        == f"https://www.youtube.com/watch?v={vid}&t=90s"
+    )
+
+    assert parse_iso8601_duration("PT15M33S") == 933
+    assert parse_iso8601_duration("PT1H2M5S") == 3725
+    assert parse_iso8601_duration("PT45S") == 45
+    assert parse_iso8601_duration("invalid") is None
+    assert format_duration(933) == "15:33"
+    assert format_duration(3725) == "1:02:05"
+    assert format_duration(None) == ""
+
+    chapters = parse_chapters_from_description(SAMPLE_VIDEO_DESCRIPTION, vid)
+    assert len(chapters) == 4
+    assert chapters[0]["seconds"] == 0
+    assert chapters[0]["title"] == "Intro"
+    assert chapters[1]["seconds"] == 90
+    assert chapters[1]["url"] == f"https://www.youtube.com/watch?v={vid}&t=90s"
+    assert chapters[3]["seconds"] == 730
+
+    citations = extract_citations_from_text(SAMPLE_VIDEO_DESCRIPTION)
+    assert citations == ["PMID:32456789", "DOI:10.2519/jospt.2020.9123"]
+
+
+def test_search_youtube_resolves_trusted_channels_caches_and_falls_back(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "rehab.db")
+    # Keep a single trusted channel so test assertions on call counts are crystal clear.
+    for ch in db.list_trusted_channels():
+        if ch["name"] != "E3 Rehab":
+            db.remove_trusted_channel(ch["name"])
+
+    calls = {"channels": 0, "search_channel": 0, "search_broad": 0, "videos": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "/youtube/v3/channels" in url:
+            calls["channels"] += 1
+            assert request.url.params.get("forHandle") == "E3Rehab"
+            return httpx.Response(200, json={"items": [{"id": "UC_E3REHAB_CHANNEL_ID_01"}]})
+        if "/youtube/v3/search" in url:
+            if request.url.params.get("channelId"):
+                calls["search_channel"] += 1
+                return httpx.Response(
+                    200,
+                    json={"items": [{"id": {"videoId": "e3Vid000001"}}]},
+                )
+            calls["search_broad"] += 1
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {"id": {"videoId": "e3Vid000001"}},
+                        {"id": {"videoId": "broadVid002"}},
+                    ]
+                },
+            )
+        if "/youtube/v3/videos" in url:
+            calls["videos"] += 1
+            requested_ids = (request.url.params.get("id") or "").split(",")
+            items = []
+            for vid in requested_ids:
+                if vid == "e3Vid000001":
+                    items.append(
+                        {
+                            "id": "e3Vid000001",
+                            "snippet": {
+                                "title": "Shoulder Impingement Rehab Guide",
+                                "channelId": "UC_E3REHAB_CHANNEL_ID_01",
+                                "channelTitle": "E3 Rehab",
+                                "publishedAt": "2025-02-14T15:00:00Z",
+                                "description": SAMPLE_VIDEO_DESCRIPTION,
+                            },
+                            "contentDetails": {"duration": "PT16M20S"},
+                        }
+                    )
+                elif vid == "broadVid002":
+                    items.append(
+                        {
+                            "id": "broadVid002",
+                            "snippet": {
+                                "title": "Side Lying External Rotation Demo",
+                                "channelId": "UC_OTHER_CHANNEL_0000000",
+                                "channelTitle": "General Fitness",
+                                "publishedAt": "2024-09-01T10:00:00Z",
+                                "description": "Short form demonstration.",
+                            },
+                            "contentDetails": {"duration": "PT1M15S"},
+                        }
+                    )
+            return httpx.Response(200, json={"items": items})
+        return httpx.Response(404)
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    tools = {
+        t.tool_name: t
+        for t in create_youtube_tools(db, api_key="fake-yt-key", http_client=http_client)
+    }
+
+    # 1. Default search prioritizes E3 Rehab, caches its channel ID, and broadens to fill limit=2.
+    res = json.loads(tools["search_youtube"](query="shoulder impingement", max_results=2))
+    assert res["status"] == "ok"
+    assert res["search_mode"] == "trusted_plus_broad"
+    assert res["trusted_channels_searched"] == ["E3 Rehab"]
+    assert res["count"] == 2
+    assert res["videos"][0]["citation"] == "YT:e3Vid000001"
+    assert res["videos"][0]["is_trusted_channel"] is True
+    assert res["videos"][0]["duration_display"] == "16:20"
+    assert res["videos"][0]["chapters_count"] == 4
+    assert res["videos"][1]["citation"] == "YT:broadVid002"
+    assert res["videos"][1]["is_trusted_channel"] is False
+    assert calls["channels"] == 1
+    assert calls["search_broad"] == 1
+
+    # Channel ID was persisted back into SQLite so a second search skips channels.list.
+    e3_row = next(c for c in db.list_trusted_channels() if c["name"] == "E3 Rehab")
+    assert e3_row["channel_id"] == "UC_E3REHAB_CHANNEL_ID_01"
+
+    # 2. trusted_only=True skips broad fallback and skips channels.list lookup.
+    res_trusted = json.loads(
+        tools["search_youtube"](query="shoulder impingement", trusted_only=True, max_results=3)
+    )
+    assert res_trusted["status"] == "ok"
+    assert res_trusted["search_mode"] == "trusted_channels"
+    assert res_trusted["count"] == 1
+    assert calls["channels"] == 1
+    assert calls["search_broad"] == 1
+
+    # Both videos are now cached locally in video_cache.
+    assert db.get_cached_video("e3Vid000001") is not None
+    assert db.get_cached_video("broadVid002") is not None
+    http_client.close()
+
+
+def test_get_youtube_video_fetches_transcript_caches_and_verifies_citations(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "rehab.db")
+    api_calls = {"videos": 0, "pubmed": 0, "transcript": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "/youtube/v3/videos" in url:
+            api_calls["videos"] += 1
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "id": "e3Vid000001",
+                            "snippet": {
+                                "title": "Shoulder Impingement Rehab Guide",
+                                "channelId": "UC_E3REHAB_CHANNEL_ID_01",
+                                "channelTitle": "E3 Rehab",
+                                "publishedAt": "2025-02-14T15:00:00Z",
+                                "description": SAMPLE_VIDEO_DESCRIPTION,
+                            },
+                            "contentDetails": {"duration": "PT16M20S"},
+                        }
+                    ]
+                },
+            )
+        if "efetch.fcgi" in url:
+            api_calls["pubmed"] += 1
+            return httpx.Response(200, text=SAMPLE_PUBMED_XML)
+        if "esearch.fcgi" in url:
+            return httpx.Response(200, json={"esearchresult": {"idlist": ["32456789"]}})
+        return httpx.Response(404)
+
+    def fake_transcript(video_id: str, languages: tuple[str, ...]) -> tuple[str, str]:
+        api_calls["transcript"] += 1
+        return "[0:00] Today we cover shoulder impingement progressive loading.", "en"
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    lit_client = LiteratureClient(db, http_client=http_client)
+    tools = {
+        t.tool_name: t
+        for t in create_youtube_tools(
+            db,
+            api_key="fake-yt-key",
+            literature_client=lit_client,
+            http_client=http_client,
+            transcript_fetcher=fake_transcript,
+        )
+    }
+
+    first = json.loads(
+        tools["get_youtube_video"](video_url_or_id="https://www.youtube.com/watch?v=e3Vid000001")
+    )
+    assert first["status"] == "ok"
+    assert first["source"] == "youtube_api"
+    video = first["video"]
+    assert video["citation"] == "YT:e3Vid000001"
+    assert video["is_trusted_channel"] is True
+    assert video["transcript_status"] == "ok"
+    assert "progressive loading" in video["transcript"]
+    assert len(video["chapters"]) == 4
+    # Both the PMID URL and matching DOI resolve and deduplicate to one verified paper.
+    assert len(video["verified_citations"]) == 1
+    assert video["verified_citations"][0]["citation"] == "PMID:32456789"
+    assert db.get_cached_paper(pmid="32456789") is not None
+    assert api_calls == {"videos": 1, "pubmed": 1, "transcript": 1}
+
+    # Second call reuses SQLite cache for video metadata, transcript, AND verified papers!
+    second = json.loads(tools["get_youtube_video"](video_url_or_id="YT:e3Vid000001"))
+    assert second["status"] == "ok"
+    assert second["source"] == "local_cache"
+    assert second["video"]["transcript_status"] == "cached"
+    assert api_calls == {"videos": 1, "pubmed": 1, "transcript": 1}
+    http_client.close()
+
+
+def test_youtube_missing_key_oembed_fallback_and_unavailable_transcript(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "rehab.db")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "youtube.com/oembed" in str(request.url):
+            return httpx.Response(
+                200,
+                json={"title": "E3 Rehab Scapular Exercises", "author_name": "E3 Rehab"},
+            )
+        return httpx.Response(404)
+
+    def broken_transcript(video_id: str, languages: tuple[str, ...]) -> tuple[str, str]:
+        raise RuntimeError("captions disabled")
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    tools = {
+        t.tool_name: t
+        for t in create_youtube_tools(
+            db,
+            api_key=None,
+            http_client=http_client,
+            transcript_fetcher=broken_transcript,
+        )
+    }
+
+    # Search cleanly reports missing YOUTUBE_API_KEY
+    err = json.loads(tools["search_youtube"](query="scapular slides"))
+    assert err["status"] == "error"
+    assert "YOUTUBE_API_KEY" in err["error"]
+
+    # Direct video fetch falls back to keyless oEmbed and tolerates missing transcript
+    res = json.loads(tools["get_youtube_video"](video_url_or_id="https://youtu.be/abc12345678"))
+    assert res["status"] == "ok"
+    assert res["source"] == "oembed"
+    assert res["video"]["title"] == "E3 Rehab Scapular Exercises"
+    assert res["video"]["is_trusted_channel"] is True
+    assert res["video"]["transcript_status"] == "unavailable"
+    assert "oEmbed" in res["metadata_note"]
+
+    # Trusted channels tool lists defaults
+    channels_res = json.loads(tools["list_trusted_youtube_channels"]())
+    assert channels_res["status"] == "ok"
+    names = {c["name"] for c in channels_res["channels"]}
+    assert "E3 Rehab" in names
+    http_client.close()

@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from rehab_agent.clients.youtube import format_duration
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.models import (
     EvidenceTier,
@@ -19,9 +20,16 @@ from rehab_agent.storage.models import (
     LinkedPaperRecord,
     PaperBase,
     VerifiedSourceSummary,
+    VerifiedVideoSummary,
+    VideoBase,
 )
 from rehab_agent.utils.fs import ensure_private_dir, write_private_file_atomic
-from rehab_agent.utils.identifiers import canonical_paper_url, format_canonical_citation
+from rehab_agent.utils.identifiers import (
+    canonical_paper_url,
+    canonical_youtube_url,
+    format_canonical_citation,
+    format_youtube_citation,
+)
 
 DEFAULT_REVIEW_AFTER_DAYS = 180
 MAX_RECOMMENDED_BODY_CHARS = 5000
@@ -50,8 +58,16 @@ def slugify_topic(raw: str) -> str:
     return cleaned
 
 
-def classify_evidence_tier(papers: Sequence[Mapping[str, object]]) -> EvidenceTier:
-    """Compute the highest evidence tier represented by a list of cached papers."""
+def classify_evidence_tier(
+    papers: Sequence[Mapping[str, object]],
+    videos: Sequence[Mapping[str, object]] | None = None,
+) -> EvidenceTier:
+    """Compute the highest evidence tier represented by linked papers and videos."""
+    if not papers:
+        if videos and any(bool(v.get("is_trusted_channel")) for v in videos):
+            return "trusted_channel_video"
+        return "general_literature"
+
     all_types = " ".join(str(p.get("pub_types") or "").lower() for p in papers)
     if "practice guideline" in all_types or "guideline" in all_types:
         return "clinical_practice_guideline"
@@ -126,10 +142,17 @@ def evaluate_freshness(
                 "Run search_pubmed to check for newer clinical guidelines before relying on this KB."
             )
     if is_low_evidence:
-        warnings.append(
-            f"LOWER EVIDENCE TIER ({evidence_tier}): no clinical practice guideline, "
-            "systematic review, or meta-analysis is linked yet. Consider checking PubMed for higher-tier reviews."
-        )
+        if evidence_tier == "trusted_channel_video":
+            warnings.append(
+                "LOWER EVIDENCE TIER (trusted_channel_video): grounded in trusted-channel "
+                "YouTube video(s) without linked PubMed guidelines/reviews yet. "
+                "Consider checking PubMed for peer-reviewed clinical guidelines."
+            )
+        else:
+            warnings.append(
+                f"LOWER EVIDENCE TIER ({evidence_tier}): no clinical practice guideline, "
+                "systematic review, or meta-analysis is linked yet. Consider checking PubMed for higher-tier reviews."
+            )
 
     return {
         "age_days": age_days,
@@ -171,6 +194,84 @@ def _format_verified_sources(sources: Sequence[LinkedPaperRecord]) -> list[Verif
     ]
 
 
+def _format_verified_videos(videos: Sequence[VideoBase]) -> list[VerifiedVideoSummary]:
+    """Serialize linked YouTube video records into compact citation summaries."""
+    return [
+        {
+            "citation": format_youtube_citation(v["video_id"]),
+            "video_id": v["video_id"],
+            "title": v["title"],
+            "channel_title": v["channel_title"],
+            "published_at": v["published_at"],
+            "duration_seconds": v["duration_seconds"],
+            "is_trusted_channel": v["is_trusted_channel"],
+            "url": v["url"] or canonical_youtube_url(v["video_id"]),
+        }
+        for v in videos
+    ]
+
+
+def _format_paper_bullet(src: PaperBase) -> str:
+    title = (src.get("title") or "Untitled Article").strip()
+    url = (src.get("url") or "").strip() or canonical_paper_url(
+        pmid=src.get("pmid"), doi=src.get("doi")
+    )
+
+    id_tags: list[str] = []
+    if src.get("pmid"):
+        id_tags.append(f"`PMID:{src['pmid']}`")
+    if src.get("doi"):
+        id_tags.append(f"`DOI:{src['doi']}`")
+    ids_display = " / ".join(id_tags)
+
+    meta_parts: list[str] = []
+    if src.get("authors"):
+        meta_parts.append(str(src["authors"]).strip())
+    if src.get("journal"):
+        meta_parts.append(f"*{str(src['journal']).strip()}*")
+    if src.get("pub_year"):
+        meta_parts.append(str(src["pub_year"]).strip())
+    meta_str = ", ".join(meta_parts)
+
+    pub_types = str(src.get("pub_types") or "").strip()
+    title_link = f"**[{title}]({url})**" if url else f"**{title}**"
+
+    bullet = f"- {title_link}"
+    if meta_str:
+        bullet += f" ({meta_str})"
+    if ids_display:
+        bullet += f" — {ids_display}"
+    if pub_types:
+        bullet += f" · *{pub_types}*"
+    return bullet
+
+
+def _format_video_bullet(vid: VideoBase) -> str:
+    title = (vid.get("title") or "Untitled Video").strip()
+    url = (vid.get("url") or "").strip() or canonical_youtube_url(vid["video_id"])
+    channel = (vid.get("channel_title") or "").strip()
+    meta_parts: list[str] = []
+    if channel:
+        meta_parts.append(
+            f"{channel} · Trusted Channel" if vid.get("is_trusted_channel") else channel
+        )
+    elif vid.get("is_trusted_channel"):
+        meta_parts.append("Trusted Channel")
+    if vid.get("published_at"):
+        meta_parts.append(str(vid["published_at"]).strip())
+    duration_str = format_duration(vid.get("duration_seconds"))
+    if duration_str:
+        meta_parts.append(duration_str)
+    meta_str = ", ".join(meta_parts)
+
+    title_link = f"**[{title}]({url})**" if url else f"**{title}**"
+    bullet = f"- {title_link}"
+    if meta_str:
+        bullet += f" ({meta_str})"
+    bullet += f" — `{format_youtube_citation(vid['video_id'])}`"
+    return bullet
+
+
 def render_kb_markdown(
     *,
     slug: str,
@@ -181,8 +282,11 @@ def render_kb_markdown(
     review_after_days: int,
     revision: int,
     last_verified_at: str,
+    videos: Sequence[VideoBase] | None = None,
 ) -> str:
     """Render a deterministic Topic KB Markdown document with frontmatter and verified links."""
+    video_list = list(videos or [])
+    total_sources = len(sources) + len(video_list)
     clean_body = _strip_existing_verified_sources_section(body_md)
     if not clean_body.startswith("# "):
         clean_body = f"# {topic.strip()}\n\n{clean_body}"
@@ -195,46 +299,27 @@ def render_kb_markdown(
             f"last_verified_at: {last_verified_at}",
             f"review_after_days: {int(review_after_days)}",
             f"evidence_tier: {evidence_tier}",
-            f"source_count: {len(sources)}",
+            f"source_count: {total_sources}",
             f"revision: {int(revision)}",
             "---",
         ]
     )
 
     source_lines = ["## Verified Sources", ""]
-    for src in sources:
-        title = (src.get("title") or "Untitled Article").strip()
-        url = (src.get("url") or "").strip() or canonical_paper_url(
-            pmid=src.get("pmid"), doi=src.get("doi")
-        )
-
-        id_tags: list[str] = []
-        if src.get("pmid"):
-            id_tags.append(f"`PMID:{src['pmid']}`")
-        if src.get("doi"):
-            id_tags.append(f"`DOI:{src['doi']}`")
-        ids_display = " / ".join(id_tags)
-
-        meta_parts: list[str] = []
-        if src.get("authors"):
-            meta_parts.append(str(src["authors"]).strip())
-        if src.get("journal"):
-            meta_parts.append(f"*{str(src['journal']).strip()}*")
-        if src.get("pub_year"):
-            meta_parts.append(str(src["pub_year"]).strip())
-        meta_str = ", ".join(meta_parts)
-
-        pub_types = str(src.get("pub_types") or "").strip()
-        title_link = f"**[{title}]({url})**" if url else f"**{title}**"
-
-        bullet = f"- {title_link}"
-        if meta_str:
-            bullet += f" ({meta_str})"
-        if ids_display:
-            bullet += f" — {ids_display}"
-        if pub_types:
-            bullet += f" · *{pub_types}*"
-        source_lines.append(bullet)
+    if sources and video_list:
+        source_lines.append("### Peer-Reviewed Literature")
+        source_lines.append("")
+        source_lines.extend(_format_paper_bullet(src) for src in sources)
+        source_lines.append("")
+        source_lines.append("### Video References")
+        source_lines.append("")
+        source_lines.extend(_format_video_bullet(vid) for vid in video_list)
+    elif sources:
+        source_lines.extend(_format_paper_bullet(src) for src in sources)
+    elif video_list:
+        source_lines.append("### Video References")
+        source_lines.append("")
+        source_lines.extend(_format_video_bullet(vid) for vid in video_list)
 
     return f"{frontmatter}\n\n{clean_body}\n\n" + "\n".join(source_lines) + "\n"
 
@@ -278,16 +363,25 @@ class TopicKnowledgeBase:
         raw_sources = [s.strip() for s in cited_sources if s and s.strip()]
         if not raw_sources:
             raise ValueError(
-                "A Topic Knowledge Base entry requires at least one verified PMID or DOI in cited_sources. "
-                "Call search_pubmed or fetch_paper_details first."
+                "A Topic Knowledge Base entry requires at least one verified PMID or DOI "
+                "(or a cached video from a configured trusted YouTube channel) in cited_sources. "
+                "Call search_pubmed, fetch_paper_details, search_youtube, or get_youtube_video first."
             )
 
-        verified_papers, unverified = self.db.resolve_verified_papers(raw_sources)
+        verified_papers, verified_videos, unverified = self.db.resolve_verified_sources(raw_sources)
         if unverified:
             joined = ", ".join(unverified)
             raise ValueError(
-                f"Unverified cited_sources (not found in local paper_cache): {joined}. "
-                "Retrieve and verify each source with search_pubmed or fetch_paper_details first."
+                f"Unverified cited_sources (not found in local paper_cache or video_cache): "
+                f"{joined}. Retrieve and verify each source with search_pubmed, "
+                "fetch_paper_details, search_youtube, or get_youtube_video first."
+            )
+
+        if not verified_papers and not any(v["is_trusted_channel"] for v in verified_videos):
+            raise ValueError(
+                "A Topic Knowledge Base entry cannot be grounded solely in untrusted YouTube videos. "
+                "Include at least one verified PubMed/DOI paper or a video from a configured "
+                "trusted YouTube channel."
             )
 
         clean_slug = slugify_topic(slug if slug and slug.strip() else clean_topic)
@@ -296,14 +390,16 @@ class TopicKnowledgeBase:
         existing = self.db.get_kb_topic(clean_slug)
         next_revision = int(existing["revision"]) + 1 if existing is not None else 1
         verified_date_str = (now or datetime.now(UTC)).date().isoformat()
-        evidence_tier = classify_evidence_tier(verified_papers)
+        evidence_tier = classify_evidence_tier(verified_papers, verified_videos)
         source_keys = [str(paper.get("cache_key", "")) for paper in verified_papers]
+        video_ids = [v["video_id"] for v in verified_videos]
 
         markdown_content = render_kb_markdown(
             slug=clean_slug,
             topic=clean_topic,
             body_md=clean_body,
             sources=verified_papers,
+            videos=verified_videos,
             evidence_tier=evidence_tier,
             review_after_days=review_after_days,
             revision=next_revision,
@@ -319,6 +415,7 @@ class TopicKnowledgeBase:
             review_after_days=review_after_days,
             last_verified_at=verified_date_str,
             source_keys=source_keys,
+            video_ids=video_ids,
         )
         freshness = evaluate_freshness(
             last_verified_at=saved_meta["last_verified_at"],
@@ -344,6 +441,7 @@ class TopicKnowledgeBase:
             "review_after_days": saved_meta["review_after_days"],
             "source_count": saved_meta["source_count"],
             "verified_sources": _format_verified_sources(saved_meta["sources"]),
+            "verified_videos": _format_verified_videos(saved_meta["videos"]),
             "freshness_warning": freshness["freshness_warning"],
             "size_warning": size_warning,
         }
@@ -427,5 +525,6 @@ class TopicKnowledgeBase:
         return {
             **summary,
             "verified_sources": _format_verified_sources(meta["sources"]),
+            "verified_videos": _format_verified_videos(meta["videos"]),
             "content_md": content_md,
         }

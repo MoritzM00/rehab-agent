@@ -9,9 +9,75 @@ EvidenceTier = Literal[
     "systematic_review_or_meta_analysis",
     "clinical_study_or_review",
     "general_literature",
+    "trusted_channel_video",
 ]
 
 PaperSource = Literal["local_cache", "pubmed", "crossref"]
+VideoSource = Literal["local_cache", "youtube_api", "oembed"]
+
+
+class VideoChapter(TypedDict):
+    time: str
+    seconds: int
+    title: str
+    url: str
+
+
+class TrustedChannelRecord(TypedDict):
+    id: int
+    name: str
+    handle: str
+    channel_id: str
+    focus: str
+    created_at: str
+    updated_at: str
+
+
+class VideoBase(TypedDict):
+    video_id: str
+    title: str
+    channel_id: str
+    channel_title: str
+    published_at: str
+    duration_seconds: int | None
+    url: str
+    is_trusted_channel: bool
+
+
+class VideoRecord(VideoBase):
+    description: str
+    chapters: list[VideoChapter]
+    transcript: str
+    transcript_language: str
+    extracted_citations: list[str]
+    fetched_at: NotRequired[str]
+
+
+class VideoSearchItem(VideoBase):
+    citation: str
+    duration_display: str
+    chapters_count: int
+    extracted_citations: list[str]
+    description_snippet: str
+
+
+class YouTubeSearchResult(TypedDict):
+    query: str
+    search_mode: str
+    trusted_channels_searched: list[str]
+    count: int
+    videos: list[VideoSearchItem]
+
+
+class VerifiedVideoSummary(TypedDict):
+    citation: str
+    video_id: str
+    title: str
+    channel_title: str
+    published_at: str
+    duration_seconds: int | None
+    is_trusted_channel: bool
+    url: str
 
 
 class PaperBase(TypedDict):
@@ -64,6 +130,7 @@ class PlanRecord(TypedDict):
     action_plan_md: str
     cited_sources: list[str]
     verified_sources: list[LinkedPaperRecord]
+    verified_videos: list[VideoBase]
     created_at: str
 
 
@@ -142,6 +209,7 @@ class KBTopicRow(TypedDict):
 
 class KBTopicRecord(KBTopicRow):
     sources: list[LinkedPaperRecord]
+    videos: list[VideoBase]
 
 
 class VerifiedSourceSummary(TypedDict):
@@ -180,6 +248,7 @@ class KBTopicListItem(KBTopicSummary):
 
 class KBTopicDetail(KBTopicSummary):
     verified_sources: list[VerifiedSourceSummary]
+    verified_videos: list[VerifiedVideoSummary]
     content_md: str
 
 
@@ -193,5 +262,6 @@ class KBSaveResult(TypedDict):
     review_after_days: int
     source_count: int
     verified_sources: list[VerifiedSourceSummary]
+    verified_videos: list[VerifiedVideoSummary]
     freshness_warning: str | None
     size_warning: str | None
