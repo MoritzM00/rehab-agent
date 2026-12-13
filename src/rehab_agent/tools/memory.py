@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import json
-from typing import Any
-
 from strands import tool
+from strands.tools.decorator import DecoratedFunctionTool
 
-from rehab_agent.db import RehabDatabase
+from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.tools.responses import tool_error, tool_json
 
 
-def create_memory_tools(db: RehabDatabase) -> list[Any]:
+def create_memory_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., str]]:
     """Build Strands @tool functions bound to the given local RehabDatabase."""
 
     @tool
@@ -30,15 +29,12 @@ def create_memory_tools(db: RehabDatabase) -> list[Any]:
         """
         overview = db.get_patient_overview(include_resolved=include_resolved)
         if not overview:
-            return json.dumps(
-                {
-                    "status": "empty",
-                    "message": "No conditions or history saved yet in local memory.",
-                    "conditions": [],
-                },
-                indent=2,
+            return tool_json(
+                "empty",
+                message="No conditions or history saved yet in local memory.",
+                conditions=[],
             )
-        return json.dumps({"status": "ok", "conditions": overview}, indent=2)
+        return tool_json("ok", conditions=overview)
 
     @tool
     def get_condition_details(condition_id: int, recent_checkins: int = 5) -> str:
@@ -58,11 +54,8 @@ def create_memory_tools(db: RehabDatabase) -> list[Any]:
         limit = max(1, min(int(recent_checkins), 20))
         details = db.get_condition_details(condition_id, recent_checkins=limit)
         if details is None:
-            return json.dumps(
-                {"status": "not_found", "error": f"Condition ID {condition_id} not found."},
-                indent=2,
-            )
-        return json.dumps({"status": "ok", **details}, indent=2)
+            return tool_json("not_found", error=f"Condition ID {condition_id} not found.")
+        return tool_json("ok", **details)
 
     @tool
     def save_condition(
@@ -103,9 +96,9 @@ def create_memory_tools(db: RehabDatabase) -> list[Any]:
                 status=status,
                 condition_id=condition_id,
             )
-            return json.dumps({"status": "saved", "condition": saved}, indent=2)
+            return tool_json("saved", condition=saved)
         except ValueError as exc:
-            return json.dumps({"status": "error", "error": str(exc)}, indent=2)
+            return tool_error(str(exc))
 
     @tool
     def save_rehab_plan(
@@ -143,21 +136,21 @@ def create_memory_tools(db: RehabDatabase) -> list[Any]:
                 require_verified_sources=True,
             )
         except ValueError as exc:
-            return json.dumps({"status": "error", "error": str(exc)}, indent=2)
+            return tool_error(str(exc))
 
-        payload: dict[str, Any] = {"status": "saved", "plan": plan}
+        extra: dict[str, str] = {}
         if not plan.get("verified_sources"):
             if prior_plan and prior_plan.get("verified_sources"):
-                payload["evidence_warning"] = (
+                extra["evidence_warning"] = (
                     "Plan saved without cited_sources on this revision. "
                     "Previous plan version had verified sources; pass them explicitly if still applicable."
                 )
             else:
-                payload["evidence_warning"] = (
+                extra["evidence_warning"] = (
                     "Plan saved with no verified cited_sources. For a new clinical rehab plan, "
                     "search PubMed and attach verified PMIDs/DOIs."
                 )
-        return json.dumps(payload, indent=2)
+        return tool_json("saved", plan=plan, **extra)
 
     @tool
     def log_checkin(
@@ -190,9 +183,9 @@ def create_memory_tools(db: RehabDatabase) -> list[Any]:
                 aggravating_factors=aggravating_factors,
                 notes=notes,
             )
-            return json.dumps({"status": "logged", "checkin": checkin}, indent=2)
+            return tool_json("logged", checkin=checkin)
         except ValueError as exc:
-            return json.dumps({"status": "error", "error": str(exc)}, indent=2)
+            return tool_error(str(exc))
 
     return [
         get_patient_overview,

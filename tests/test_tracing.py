@@ -10,7 +10,7 @@ from rich.console import Console
 
 from rehab_agent.agent import create_rehab_agent
 from rehab_agent.config import Settings
-from rehab_agent.db import RehabDatabase
+from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.tracing import SimpleTraceHook, read_trace_events, summarize_session_usage
 
 

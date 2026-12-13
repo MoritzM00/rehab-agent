@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from rehab_agent.db import RehabDatabase
-from rehab_agent.kb import TopicKnowledgeBase, classify_evidence_tier, slugify_topic
+from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.storage.kb import TopicKnowledgeBase, classify_evidence_tier, slugify_topic
 from rehab_agent.tools.kb import create_kb_tools
 
 

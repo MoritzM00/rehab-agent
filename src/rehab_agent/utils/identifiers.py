@@ -40,3 +40,14 @@ def format_canonical_citation(pmid: str | None = None, doi: str | None = None) -
     if clean_doi:
         return f"DOI:{clean_doi}"
     return ""
+
+
+def canonical_paper_url(pmid: str | None = None, doi: str | None = None) -> str:
+    """Build a canonical PubMed or DOI URL for a scientific paper."""
+    clean_pmid = (pmid or "").strip()
+    if clean_pmid:
+        return f"https://pubmed.ncbi.nlm.nih.gov/{clean_pmid}/"
+    clean_doi = (doi or "").strip().lower()
+    if clean_doi:
+        return f"https://doi.org/{clean_doi}"
+    return ""

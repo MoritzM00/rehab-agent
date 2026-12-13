@@ -2,15 +2,26 @@
 
 from __future__ import annotations
 
-import os
 import re
-import tempfile
+from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any
 
-from rehab_agent.db import RehabDatabase
-from rehab_agent.identifiers import format_canonical_citation
+from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.storage.models import (
+    EvidenceTier,
+    FreshnessResult,
+    KBSaveResult,
+    KBTopicDetail,
+    KBTopicListItem,
+    KBTopicRow,
+    KBTopicSummary,
+    LinkedPaperRecord,
+    PaperBase,
+    VerifiedSourceSummary,
+)
+from rehab_agent.utils.fs import ensure_private_dir, write_private_file_atomic
+from rehab_agent.utils.identifiers import canonical_paper_url, format_canonical_citation
 
 DEFAULT_REVIEW_AFTER_DAYS = 180
 MAX_RECOMMENDED_BODY_CHARS = 5000
@@ -39,9 +50,9 @@ def slugify_topic(raw: str) -> str:
     return cleaned
 
 
-def classify_evidence_tier(papers: list[dict[str, Any]]) -> str:
+def classify_evidence_tier(papers: Sequence[Mapping[str, object]]) -> EvidenceTier:
     """Compute the highest evidence tier represented by a list of cached papers."""
-    all_types = " ".join((p.get("pub_types") or "").lower() for p in papers)
+    all_types = " ".join(str(p.get("pub_types") or "").lower() for p in papers)
     if "practice guideline" in all_types or "guideline" in all_types:
         return "clinical_practice_guideline"
     if "meta-analysis" in all_types or "systematic review" in all_types:
@@ -90,7 +101,7 @@ def evaluate_freshness(
     review_after_days: int,
     evidence_tier: str,
     now: datetime | None = None,
-) -> dict[str, Any]:
+) -> FreshnessResult:
     """Compute age, staleness, and evidence-quality warnings for a topic KB."""
     today = (now or datetime.now(UTC)).date()
     verified_date = _parse_iso_date(last_verified_at)
@@ -146,12 +157,26 @@ def _yaml_escape(value: str) -> str:
     return clean
 
 
+def _format_verified_sources(sources: Sequence[LinkedPaperRecord]) -> list[VerifiedSourceSummary]:
+    """Serialize linked paper records into compact citation summaries."""
+    return [
+        {
+            "citation": format_canonical_citation(s.get("pmid"), s.get("doi")),
+            "title": str(s.get("title", "")),
+            "pub_year": str(s.get("pub_year", "")),
+            "pub_types": str(s.get("pub_types", "")),
+            "url": str(s.get("url", "")),
+        }
+        for s in sources
+    ]
+
+
 def render_kb_markdown(
     *,
     slug: str,
     topic: str,
     body_md: str,
-    sources: list[dict[str, Any]],
+    sources: Sequence[PaperBase],
     evidence_tier: str,
     review_after_days: int,
     revision: int,
@@ -179,12 +204,9 @@ def render_kb_markdown(
     source_lines = ["## Verified Sources", ""]
     for src in sources:
         title = (src.get("title") or "Untitled Article").strip()
-        url = (src.get("url") or "").strip()
-        if not url:
-            if src.get("pmid"):
-                url = f"https://pubmed.ncbi.nlm.nih.gov/{src['pmid']}/"
-            elif src.get("doi"):
-                url = f"https://doi.org/{src['doi']}"
+        url = (src.get("url") or "").strip() or canonical_paper_url(
+            pmid=src.get("pmid"), doi=src.get("doi")
+        )
 
         id_tags: list[str] = []
         if src.get("pmid"):
@@ -224,33 +246,12 @@ class TopicKnowledgeBase:
         self.db = db
         self.kb_dir = Path(kb_dir)
 
-    def _ensure_kb_dir(self) -> Path:
-        self.kb_dir.mkdir(parents=True, exist_ok=True)
-        self.kb_dir.chmod(0o700)
-        return self.kb_dir.resolve()
-
     def _safe_kb_path(self, slug: str) -> Path:
-        base = self._ensure_kb_dir()
+        base = ensure_private_dir(self.kb_dir).resolve()
         target = (base / f"{slug}.md").resolve()
         if not target.is_relative_to(base):
             raise ValueError(f"Invalid KB slug '{slug}': path escapes KB directory.")
         return target
-
-    def _write_file_atomic(self, target: Path, content: str) -> None:
-        """Write Markdown atomically with owner-only permissions (0600)."""
-        self._ensure_kb_dir()
-        fd, tmp_name = tempfile.mkstemp(prefix=".kb-", suffix=".tmp", dir=str(target.parent))
-        tmp_path = Path(tmp_name)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(content)
-            tmp_path.chmod(0o600)
-            tmp_path.replace(target)
-            target.chmod(0o600)
-        except Exception:
-            if tmp_path.exists():
-                tmp_path.unlink(missing_ok=True)
-            raise
 
     def save_topic(
         self,
@@ -261,7 +262,7 @@ class TopicKnowledgeBase:
         slug: str | None = None,
         review_after_days: int = DEFAULT_REVIEW_AFTER_DAYS,
         now: datetime | None = None,
-    ) -> dict[str, Any]:
+    ) -> KBSaveResult:
         """Create or update a Topic KB Markdown file after strictly verifying every cited source."""
         clean_topic = topic.strip()
         if not clean_topic:
@@ -296,7 +297,7 @@ class TopicKnowledgeBase:
         next_revision = int(existing["revision"]) + 1 if existing is not None else 1
         verified_date_str = (now or datetime.now(UTC)).date().isoformat()
         evidence_tier = classify_evidence_tier(verified_papers)
-        source_keys = [str(paper["cache_key"]) for paper in verified_papers]
+        source_keys = [str(paper.get("cache_key", "")) for paper in verified_papers]
 
         markdown_content = render_kb_markdown(
             slug=clean_slug,
@@ -308,7 +309,7 @@ class TopicKnowledgeBase:
             revision=next_revision,
             last_verified_at=verified_date_str,
         )
-        self._write_file_atomic(target_path, markdown_content)
+        write_private_file_atomic(target_path, markdown_content, prefix=".kb-")
 
         saved_meta = self.db.upsert_kb_topic(
             slug=clean_slug,
@@ -342,23 +343,12 @@ class TopicKnowledgeBase:
             "last_verified_at": saved_meta["last_verified_at"],
             "review_after_days": saved_meta["review_after_days"],
             "source_count": saved_meta["source_count"],
-            "verified_sources": [
-                {
-                    "citation": format_canonical_citation(s.get("pmid"), s.get("doi")),
-                    "title": s.get("title", ""),
-                    "pub_year": s.get("pub_year", ""),
-                    "pub_types": s.get("pub_types", ""),
-                    "url": s.get("url", ""),
-                }
-                for s in saved_meta["sources"]
-            ],
+            "verified_sources": _format_verified_sources(saved_meta["sources"]),
             "freshness_warning": freshness["freshness_warning"],
             "size_warning": size_warning,
         }
 
-    def _effective_metadata(
-        self, meta: dict[str, Any], file_content: str | None
-    ) -> tuple[str, int]:
+    def _effective_metadata(self, meta: KBTopicRow, file_content: str | None) -> tuple[str, int]:
         """Honor manual frontmatter edits to last_verified_at / review_after_days on disk."""
         last_verified = str(meta["last_verified_at"])
         review_days = int(meta["review_after_days"])
@@ -375,43 +365,49 @@ class TopicKnowledgeBase:
                     pass
         return last_verified, review_days
 
-    def list_topics(self, *, now: datetime | None = None) -> list[dict[str, Any]]:
+    def _build_topic_summary(
+        self,
+        meta: KBTopicRow,
+        file_content: str | None,
+        *,
+        now: datetime | None = None,
+    ) -> KBTopicSummary:
+        last_verified, review_days = self._effective_metadata(meta, file_content)
+        freshness = evaluate_freshness(
+            last_verified_at=last_verified,
+            review_after_days=review_days,
+            evidence_tier=meta["evidence_tier"],
+            now=now,
+        )
+        return {
+            "slug": meta["slug"],
+            "topic": meta["topic"],
+            "file_path": meta["file_path"],
+            "revision": int(meta["revision"]),
+            "evidence_tier": meta["evidence_tier"],
+            "source_count": int(meta["source_count"]),
+            "last_verified_at": last_verified,
+            "review_after_days": review_days,
+            "age_days": freshness["age_days"],
+            "is_stale": freshness["is_stale"],
+            "is_low_evidence": freshness["is_low_evidence"],
+            "freshness_warning": freshness["freshness_warning"],
+        }
+
+    def list_topics(self, *, now: datetime | None = None) -> list[KBTopicListItem]:
         """List all stored Topic KBs with live freshness status and evidence tier."""
-        topics = self.db.list_kb_topics()
-        results: list[dict[str, Any]] = []
-        for meta in topics:
+        results: list[KBTopicListItem] = []
+        for meta in self.db.list_kb_topics():
             file_path = Path(meta["file_path"])
             file_exists = file_path.is_file()
             file_content = file_path.read_text(encoding="utf-8") if file_exists else None
-            last_verified, review_days = self._effective_metadata(meta, file_content)
-            freshness = evaluate_freshness(
-                last_verified_at=last_verified,
-                review_after_days=review_days,
-                evidence_tier=meta["evidence_tier"],
-                now=now,
-            )
-            results.append(
-                {
-                    "slug": meta["slug"],
-                    "topic": meta["topic"],
-                    "file_path": meta["file_path"],
-                    "file_exists": file_exists,
-                    "revision": int(meta["revision"]),
-                    "evidence_tier": meta["evidence_tier"],
-                    "source_count": int(meta["source_count"]),
-                    "last_verified_at": last_verified,
-                    "review_after_days": review_days,
-                    "age_days": freshness["age_days"],
-                    "is_stale": freshness["is_stale"],
-                    "is_low_evidence": freshness["is_low_evidence"],
-                    "freshness_warning": freshness["freshness_warning"],
-                }
-            )
+            summary = self._build_topic_summary(meta, file_content, now=now)
+            results.append({**summary, "file_exists": file_exists})
         return results
 
     def read_topic(
         self, slug_or_topic: str, *, now: datetime | None = None
-    ) -> dict[str, Any] | None:
+    ) -> KBTopicDetail | None:
         """Read a Topic KB Markdown document along with freshness & evidence-quality signals."""
         try:
             clean_slug = slugify_topic(slug_or_topic)
@@ -427,36 +423,9 @@ class TopicKnowledgeBase:
             return None
 
         content_md = file_path.read_text(encoding="utf-8")
-        last_verified, review_days = self._effective_metadata(meta, content_md)
-        freshness = evaluate_freshness(
-            last_verified_at=last_verified,
-            review_after_days=review_days,
-            evidence_tier=meta["evidence_tier"],
-            now=now,
-        )
-
+        summary = self._build_topic_summary(meta, content_md, now=now)
         return {
-            "slug": meta["slug"],
-            "topic": meta["topic"],
-            "file_path": meta["file_path"],
-            "revision": int(meta["revision"]),
-            "evidence_tier": meta["evidence_tier"],
-            "last_verified_at": last_verified,
-            "review_after_days": review_days,
-            "age_days": freshness["age_days"],
-            "is_stale": freshness["is_stale"],
-            "is_low_evidence": freshness["is_low_evidence"],
-            "freshness_warning": freshness["freshness_warning"],
-            "source_count": meta["source_count"],
-            "verified_sources": [
-                {
-                    "citation": format_canonical_citation(s.get("pmid"), s.get("doi")),
-                    "title": s.get("title", ""),
-                    "pub_year": s.get("pub_year", ""),
-                    "pub_types": s.get("pub_types", ""),
-                    "url": s.get("url", ""),
-                }
-                for s in meta["sources"]
-            ],
+            **summary,
+            "verified_sources": _format_verified_sources(meta["sources"]),
             "content_md": content_md,
         }

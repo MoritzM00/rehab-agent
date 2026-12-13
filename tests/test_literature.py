@@ -7,12 +7,10 @@ from pathlib import Path
 
 import httpx
 
-from rehab_agent.db import RehabDatabase
-from rehab_agent.tools.literature import (
-    create_literature_tools,
-    parse_identifier,
-    parse_pubmed_xml,
-)
+from rehab_agent.clients.literature import parse_pubmed_xml
+from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.tools.literature import create_literature_tools
+from rehab_agent.utils.identifiers import parse_identifier
 
 SAMPLE_PUBMED_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <PubmedArticleSet>
@@ -152,4 +150,19 @@ def test_fetch_doi_falls_back_to_crossref(tmp_path: Path) -> None:
     assert res["paper"]["title"] == "Hip Flexor Strengthening Protocol"
     assert res["paper"]["abstract"] == "Progressive loading improves hip strength."
     assert db.get_cached_paper(doi="10.1000/test-hip") is not None
+    client.close()
+
+
+def test_fetch_paper_details_handles_malformed_xml(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "rehab.db")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<PubmedArticleSet><broken")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    tools = {t.tool_name: t for t in create_literature_tools(db, http_client=client)}
+
+    res = json.loads(tools["fetch_paper_details"](identifier="PMID:99999999"))
+    assert res["status"] == "error"
+    assert "Failed to parse PubMed XML" in res["error"]
     client.close()

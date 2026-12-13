@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from rich.console import Console
 from strands.hooks.events import (
@@ -16,12 +15,37 @@ from strands.hooks.events import (
 )
 from strands.hooks.registry import HookProvider, HookRegistry
 
+from rehab_agent.utils.fs import append_private_line, ensure_private_dir
+from rehab_agent.utils.time import utc_now
 
-def _utc_now() -> str:
-    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+class TurnUsage(TypedDict):
+    turn: int
+    timestamp: str
+    cycles: int | None
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    cache_read_tokens: int
+    context_size: int | None
 
 
-def _preview_text(value: Any, max_chars: int = 240) -> str:
+class UsageTotals(TypedDict):
+    turn_count: int
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    latest_context_size: int | None
+
+
+class SessionUsageSummary(TypedDict):
+    totals: UsageTotals
+    turns: list[TurnUsage]
+
+
+def _preview_text(value: object, max_chars: int = 240) -> str:
     if isinstance(value, str):
         text = value
     else:
@@ -35,7 +59,7 @@ def _preview_text(value: Any, max_chars: int = 240) -> str:
     return text[:max_chars].rstrip() + "..."
 
 
-def _extract_tool_result_text(result: Any) -> str:
+def _extract_tool_result_text(result: object) -> str:
     if not isinstance(result, dict):
         return _preview_text(result)
     content = result.get("content")
@@ -62,8 +86,7 @@ class SimpleTraceHook(HookProvider):
         show_in_cli: bool = True,
     ) -> None:
         self.session_id = session_id
-        self.traces_dir = Path(traces_dir)
-        self.traces_dir.mkdir(parents=True, exist_ok=True)
+        self.traces_dir = ensure_private_dir(Path(traces_dir))
         self.trace_file = self.traces_dir / f"trace_{session_id}.jsonl"
         self.console = console or Console()
         self.show_in_cli = show_in_cli
@@ -77,15 +100,14 @@ class SimpleTraceHook(HookProvider):
 
     def _write_event(self, record: dict[str, Any]) -> None:
         payload = {
-            "timestamp": _utc_now(),
+            "timestamp": utc_now(timespec="milliseconds"),
             "session_id": self.session_id,
             **record,
         }
-        is_new = not self.trace_file.exists()
-        with self.trace_file.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
-        if is_new:
-            self.trace_file.chmod(0o600)
+        append_private_line(
+            self.trace_file,
+            json.dumps(payload, ensure_ascii=False, default=str),
+        )
 
     def on_before_invocation(self, event: BeforeInvocationEvent) -> None:
         self._write_event({"event": "invocation_start"})
@@ -211,11 +233,11 @@ def read_trace_events(trace_file: Path, *, limit: int | None = 20) -> list[dict[
     return events[-limit:]
 
 
-def summarize_session_usage(trace_file: Path) -> dict[str, Any]:
+def summarize_session_usage(trace_file: Path) -> SessionUsageSummary:
     """Aggregate per-turn and cumulative token usage across an entire session trace file."""
     events = read_trace_events(trace_file, limit=None)
-    turns: list[dict[str, Any]] = []
-    totals = {
+    turns: list[TurnUsage] = []
+    totals: UsageTotals = {
         "turn_count": 0,
         "input_tokens": 0,
         "output_tokens": 0,

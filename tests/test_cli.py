@@ -13,28 +13,28 @@ from prompt_toolkit.formatted_text import to_formatted_text
 from rich.console import Console
 from typer.testing import CliRunner
 
-from rehab_agent import cli
 from rehab_agent.agent import create_rehab_agent
-from rehab_agent.cli import (
-    _build_key_bindings,
-    _create_prompt_session,
-    _PrivateFileHistory,
-    _RichMarkdownStreamHandler,
-    _run_repl,
-    _sanitize_session_id,
-    _SessionState,
-    _SlashCommandCompleter,
-    app,
+from rehab_agent.cli import app, commands
+from rehab_agent.cli.repl import run_repl
+from rehab_agent.cli.sessions import sanitize_session_id
+from rehab_agent.cli.terminal import (
+    AgentCallable,
+    PrivateFileHistory,
+    RichMarkdownStreamHandler,
+    SessionState,
+    SlashCommandCompleter,
+    build_key_bindings,
+    create_prompt_session,
 )
 from rehab_agent.config import Settings
-from rehab_agent.db import RehabDatabase
-from rehab_agent.kb import TopicKnowledgeBase
+from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.storage.kb import TopicKnowledgeBase
 from rehab_agent.tracing import SimpleTraceHook
 
 
 def test_private_file_history_enforces_0600_permissions(tmp_path: Path) -> None:
     history_path = tmp_path / ".cli_history"
-    history = _PrivateFileHistory(history_path)
+    history = PrivateFileHistory(history_path)
     history.append_string("shoulder rehab check-in")
 
     assert history_path.exists()
@@ -42,7 +42,7 @@ def test_private_file_history_enforces_0600_permissions(tmp_path: Path) -> None:
 
     # Reloading should preserve entries and tighten loose permissions.
     history_path.chmod(0o644)
-    reloaded = _PrivateFileHistory(history_path)
+    reloaded = PrivateFileHistory(history_path)
     assert (history_path.stat().st_mode & 0o777) == 0o600
     assert list(reloaded.load_history_strings()) == ["shoulder rehab check-in"]
 
@@ -52,7 +52,7 @@ def test_slash_command_completer(tmp_path: Path) -> None:
     (sessions_dir / "session_shoulder-rehab").mkdir(parents=True)
     (sessions_dir / "session_knee-rehab").mkdir(parents=True)
 
-    completer = _SlashCommandCompleter(sessions_dir)
+    completer = SlashCommandCompleter(sessions_dir)
     event = CompleteEvent()
 
     # Non-slash text yields no completions.
@@ -80,7 +80,7 @@ def test_slash_command_completer(tmp_path: Path) -> None:
 
 
 def test_key_bindings_register_multiline_shortcuts() -> None:
-    bindings = _build_key_bindings()
+    bindings = build_key_bindings()
     bound_keys = [binding.keys for binding in bindings.bindings]
     assert any(
         str(k[0]) == "Keys.Escape" and str(k[1]) == "Keys.ControlM"
@@ -91,8 +91,8 @@ def test_key_bindings_register_multiline_shortcuts() -> None:
 
 
 def test_sanitize_session_id() -> None:
-    assert _sanitize_session_id("  left shoulder! ") == "left-shoulder"
-    assert _sanitize_session_id("///").startswith("session-")
+    assert sanitize_session_id("  left shoulder! ") == "left-shoulder"
+    assert sanitize_session_id("///").startswith("session-")
 
 
 def test_run_repl_commands_agent_turn_and_resume(tmp_path: Path) -> None:
@@ -110,7 +110,7 @@ def test_run_repl_commands_agent_turn_and_resume(tmp_path: Path) -> None:
 
     created_sessions: list[str] = []
 
-    def make_fake_agent(session_id: str) -> tuple[Any, SimpleTraceHook]:
+    def make_fake_agent(session_id: str) -> tuple[AgentCallable, SimpleTraceHook]:
         created_sessions.append(session_id)
         hook = SimpleTraceHook(
             session_id=session_id,
@@ -147,7 +147,7 @@ def test_run_repl_commands_agent_turn_and_resume(tmp_path: Path) -> None:
         return _fake_agent, hook
 
     initial_agent, initial_hook = make_fake_agent("init-session")
-    state = _SessionState(
+    state = SessionState(
         session_id="init-session",
         agent=initial_agent,
         trace_hook=initial_hook,
@@ -168,7 +168,7 @@ def test_run_repl_commands_agent_turn_and_resume(tmp_path: Path) -> None:
         ]
     )
 
-    _run_repl(
+    run_repl(
         console=console,
         settings=settings,
         db=db,
@@ -200,14 +200,14 @@ def test_bottom_toolbar_displays_context_size_and_total_tokens(tmp_path: Path) -
     settings = Settings(gemini_api_key="test-key", gemini_model_id="gemini-test", data_dir=tmp_path)
     settings.ensure_dirs()
     hook = SimpleTraceHook(session_id="shoulder", traces_dir=settings.traces_dir, console=Console())
-    state = _SessionState(
+    state = SessionState(
         session_id="shoulder",
-        agent=None,
+        agent=lambda _: "",
         trace_hook=hook,
         session_tokens=1500,
         context_size=820,
     )
-    prompt_session = _create_prompt_session(settings, state)
+    prompt_session = create_prompt_session(settings, state)
     rendered = "".join(item[1] for item in to_formatted_text(prompt_session.bottom_toolbar))
     assert "shoulder" in rendered
     assert "ctx: 820 tok" in rendered
@@ -225,12 +225,12 @@ def test_run_repl_handles_eof_cleanly(tmp_path: Path) -> None:
     db = RehabDatabase(settings.db_path)
     kb = TopicKnowledgeBase(db, settings.kb_dir)
     hook = SimpleTraceHook(session_id="s1", traces_dir=settings.traces_dir, console=console)
-    state = _SessionState(session_id="s1", agent=lambda _: "", trace_hook=hook)
+    state = SessionState(session_id="s1", agent=lambda _: "", trace_hook=hook)
 
     def _raise_eof() -> str:
         raise EOFError
 
-    _run_repl(
+    run_repl(
         console=console,
         settings=settings,
         db=db,
@@ -385,7 +385,7 @@ def test_typer_root_and_chat_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
     def _fake_start_chat(*, session: str | None, no_trace_output: bool) -> None:
         calls.append((session, no_trace_output))
 
-    monkeypatch.setattr(cli, "_start_chat", _fake_start_chat)
+    monkeypatch.setattr(commands, "start_chat", _fake_start_chat)
     runner = CliRunner()
 
     assert runner.invoke(app, ["--session", "shoulder-rehab", "--no-trace-output"]).exit_code == 0
@@ -393,9 +393,22 @@ def test_typer_root_and_chat_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
     assert calls == [("shoulder-rehab", True), ("knee-rehab", False)]
 
 
+def test_typer_chat_exits_nonzero_on_missing_api_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("REHAB_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr("rehab_agent.config.load_dotenv", lambda *args, **kwargs: False)
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["chat"])
+    assert result.exit_code == 1
+    assert "Configuration error" in result.output
+
+
 def test_rich_markdown_stream_handler_streams_and_flushes_preamble() -> None:
     console = Console(record=True, force_terminal=False)
-    handler = _RichMarkdownStreamHandler(console)
+    handler = RichMarkdownStreamHandler(console)
 
     # Calling outside a turn is a safe no-op.
     handler(data="ignored")
@@ -423,7 +436,7 @@ def test_create_rehab_agent_accepts_custom_callback_handler(tmp_path: Path) -> N
     settings.ensure_dirs()
     db = RehabDatabase(settings.db_path)
     console = Console(record=True)
-    handler = _RichMarkdownStreamHandler(console)
+    handler = RichMarkdownStreamHandler(console)
 
     agent, _ = create_rehab_agent(
         settings=settings,
