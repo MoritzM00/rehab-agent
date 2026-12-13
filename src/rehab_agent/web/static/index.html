@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <title>Rehab Agent — Local Chat</title>
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
@@ -13,7 +14,11 @@
       <aside id="sidebar" class="sidebar" aria-label="Conversation sessions">
         <div class="sidebar-header">
           <div class="brand">
-            <span class="brand-mark" aria-hidden="true">RA</span>
+            <span class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 12h4l2.5-6 5 12 2.5-6h4" />
+              </svg>
+            </span>
             <div>
               <h1 class="brand-title">Rehab Agent</h1>
               <p class="brand-subtitle">Local-first physio companion</p>
@@ -25,7 +30,9 @@
             type="button"
             aria-label="Close sessions sidebar"
           >
-            ✕
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
           </button>
         </div>
 
@@ -34,26 +41,33 @@
             <input
               id="new-session-input"
               type="text"
-              placeholder="Optional session name..."
+              placeholder="Name a new session…"
               maxlength="120"
               aria-label="Optional name for new session"
               autocomplete="off"
             />
-            <button id="new-session-btn" class="primary-btn" type="submit">
-              + New
+            <button id="new-session-btn" class="primary-btn new-btn" type="submit" aria-label="Create new session">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              <span>New</span>
             </button>
           </form>
         </div>
 
         <div class="sidebar-section-header">
-          <span>Saved Sessions</span>
+          <span>Sessions</span>
           <button
             id="refresh-sessions-btn"
-            class="ghost-btn"
+            class="icon-btn small"
             type="button"
             title="Refresh sessions from disk (syncs CLI sessions)"
+            aria-label="Refresh sessions"
           >
-            Refresh
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <path d="M21 3v6h-6" />
+            </svg>
           </button>
         </div>
 
@@ -61,7 +75,11 @@
 
         <div class="sidebar-footer">
           <p class="privacy-note">
-            Stored locally in <code>./data</code> · Shared live with CLI
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="4" y="11" width="16" height="10" rx="2" />
+              <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+            </svg>
+            <span>Local in <code>./data</code> · synced with CLI</span>
           </p>
         </div>
       </aside>
@@ -75,10 +93,12 @@
               type="button"
               aria-label="Open sessions sidebar"
             >
-              ☰
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M4 7h16M4 12h16M4 17h16" />
+              </svg>
             </button>
             <div class="session-meta">
-              <span id="active-session-label" class="session-pill">Loading...</span>
+              <span id="active-session-label" class="session-pill">Loading…</span>
               <span id="model-badge" class="meta-badge" title="Configured Gemini model"></span>
             </div>
           </div>
@@ -87,12 +107,11 @@
             <span id="usage-pill" class="usage-pill" hidden></span>
             <button
               id="theme-toggle-btn"
-              class="ghost-btn"
+              class="icon-btn"
               type="button"
               aria-label="Toggle color theme"
-            >
-              Dark mode
-            </button>
+              title="Toggle color theme"
+            ></button>
           </div>
         </header>
 
@@ -107,21 +126,25 @@
             <textarea
               id="message-input"
               rows="1"
-              placeholder="Ask about a doctor-diagnosed rehab condition, log a check-in, or request evidence-backed progressions..."
+              placeholder="Ask about your rehab, log a check-in, or request a progression…"
               aria-label="Chat message"
             ></textarea>
-            <div class="composer-controls">
-              <span class="composer-hint">Enter to send · Shift+Enter for newline</span>
-              <div class="composer-buttons">
-                <button id="stop-btn" class="danger-btn" type="button" hidden>
-                  Stop
-                </button>
-                <button id="send-btn" class="primary-btn" type="submit">
-                  Send
-                </button>
-              </div>
+            <div class="composer-buttons">
+              <button id="stop-btn" class="round-btn stop" type="button" aria-label="Stop generating" title="Stop" hidden>
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <rect x="7" y="7" width="10" height="10" rx="2" />
+                </svg>
+              </button>
+              <button id="send-btn" class="round-btn send" type="submit" aria-label="Send message" title="Send">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 19V5M5 12l7-7 7 7" />
+                </svg>
+              </button>
             </div>
           </form>
+          <p class="composer-hint">
+            <kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for newline · Educational support only — follow your clinician’s advice
+          </p>
         </footer>
       </main>
     </div>

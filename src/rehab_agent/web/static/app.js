@@ -1,9 +1,48 @@
 import { renderMarkdown } from "/static/markdown.js";
 
+const ICONS = {
+  pulse: '<path d="M3 12h4l2.5-6 5 12 2.5-6h4" />',
+  clipboard:
+    '<rect x="8" y="3" width="8" height="4" rx="1" /><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2" /><path d="M9 12h6M9 16h4" />',
+  checkin: '<circle cx="12" cy="12" r="9" /><path d="M8 12.5l2.5 2.5L16 9.5" />',
+  plan: '<path d="M4 19V9M10 19V5M16 19v-7M22 19H2" />',
+  shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z" />',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" />',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5" />',
+  sun: '<circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />',
+};
+
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = ICONS[name] || "";
+  return svg;
+}
+
 const STARTER_PROMPTS = [
-  "Review my saved rehab context, precautions, and current plan.",
-  "I want to log a workout check-in with my pain levels today.",
-  "Help me build an evidence-based 2-pillar rehab plan for my doctor-diagnosed condition.",
+  {
+    icon: "clipboard",
+    title: "Review my context",
+    prompt: "Review my saved rehab context, precautions, and current plan.",
+  },
+  {
+    icon: "checkin",
+    title: "Log a check-in",
+    prompt: "I want to log a workout check-in with my pain levels today.",
+  },
+  {
+    icon: "plan",
+    title: "Build a plan",
+    prompt: "Help me build an evidence-based 2-pillar rehab plan for my doctor-diagnosed condition.",
+  },
 ];
 
 const state = {
@@ -73,7 +112,8 @@ function setTheme(theme) {
   } catch {
     // Ignore storage quota / privacy mode errors.
   }
-  els.themeToggleBtn.textContent = theme === "dark" ? "Light mode" : "Dark mode";
+  els.themeToggleBtn.replaceChildren(icon(theme === "dark" ? "sun" : "moon"));
+  els.themeToggleBtn.title = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
 }
 
 function initTheme() {
@@ -221,7 +261,7 @@ function createToolCardElement(tc) {
   dur.className = "tool-duration";
   dur.textContent =
     tc.status === "running"
-      ? "running..."
+      ? "running…"
       : tc.duration_ms != null
         ? `${Math.round(tc.duration_ms)}ms`
         : tc.status || "";
@@ -297,6 +337,11 @@ function createAssistantMessageElement(msg) {
   const row = document.createElement("div");
   row.className = "message-row assistant";
 
+  const avatar = document.createElement("span");
+  avatar.className = "assistant-avatar";
+  avatar.appendChild(icon("pulse"));
+  row.appendChild(avatar);
+
   const card = document.createElement("article");
   card.className = "assistant-card";
 
@@ -309,17 +354,22 @@ function createAssistantMessageElement(msg) {
 
   const copyBtn = document.createElement("button");
   copyBtn.type = "button";
-  copyBtn.className = "ghost-btn";
-  copyBtn.textContent = "Copy";
+  copyBtn.className = "copy-btn";
+  copyBtn.setAttribute("aria-label", "Copy response");
+  const setCopyLabel = (copied) => {
+    const label = document.createElement("span");
+    label.textContent = copied ? "Copied" : "Copy";
+    copyBtn.replaceChildren(icon(copied ? "check" : "copy"), label);
+    copyBtn.classList.toggle("copied", copied);
+  };
+  setCopyLabel(false);
   copyBtn.addEventListener("click", async () => {
     const raw = card.dataset.rawMarkdown || "";
     if (!raw || !navigator.clipboard) return;
     try {
       await navigator.clipboard.writeText(raw);
-      copyBtn.textContent = "Copied";
-      setTimeout(() => {
-        copyBtn.textContent = "Copy";
-      }, 1400);
+      setCopyLabel(true);
+      setTimeout(() => setCopyLabel(false), 1400);
     } catch {
       // Ignore clipboard permission denials.
     }
@@ -356,26 +406,41 @@ function renderWelcomeState() {
   const card = document.createElement("div");
   card.className = "welcome-card";
 
+  const mark = document.createElement("div");
+  mark.className = "welcome-mark";
+  mark.appendChild(icon("pulse"));
+
   const h2 = document.createElement("h2");
-  h2.textContent = "Personal Rehab Companion";
+  h2.textContent = "How’s your recovery going?";
 
   const p = document.createElement("p");
   p.textContent =
-    "Track doctor-diagnosed conditions, review evidence-backed 2-pillar rehab plans, and log check-ins. Everything stays local and shares sessions live with the CLI.";
+    "Track doctor-diagnosed conditions, review evidence-backed rehab plans, and log check-ins. Everything stays on this machine and syncs live with the CLI.";
 
   const disclaimer = document.createElement("div");
   disclaimer.className = "disclaimer-pill";
-  disclaimer.textContent =
+  const disclaimerText = document.createElement("span");
+  disclaimerText.textContent =
     "Non-diagnostic educational support · Always follow your clinician's precautions";
+  disclaimer.append(icon("shield"), disclaimerText);
 
   const grid = document.createElement("div");
   grid.className = "starter-grid";
 
-  for (const prompt of STARTER_PROMPTS) {
+  for (const starter of STARTER_PROMPTS) {
+    const { prompt } = starter;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "starter-btn";
-    btn.textContent = prompt;
+    const iconWrap = document.createElement("span");
+    iconWrap.className = "starter-icon";
+    iconWrap.appendChild(icon(starter.icon));
+    const title = document.createElement("span");
+    title.className = "starter-title";
+    title.textContent = starter.title;
+    const desc = document.createElement("span");
+    desc.textContent = prompt;
+    btn.append(iconWrap, title, desc);
     btn.addEventListener("click", () => {
       if (state.streaming) return;
       els.messageInput.value = prompt;
@@ -385,7 +450,7 @@ function renderWelcomeState() {
     grid.appendChild(btn);
   }
 
-  card.append(h2, p, disclaimer, grid);
+  card.append(mark, h2, p, disclaimer, grid);
   els.messagesInner.appendChild(card);
 }
 
@@ -501,7 +566,8 @@ async function sendMessage(text) {
 
   const thinkingEl = document.createElement("div");
   thinkingEl.className = "thinking-row";
-  thinkingEl.innerHTML = '<span class="tool-dot running"></span><span>Thinking...</span>';
+  thinkingEl.innerHTML =
+    '<span class="thinking-dots"><span></span><span></span><span></span></span><span class="thinking-label">Thinking…</span>';
   card.insertBefore(thinkingEl, prose);
 
   els.messagesInner.appendChild(row);
@@ -665,6 +731,9 @@ function bindEvents() {
   els.sidebarBackdrop.addEventListener("click", () => toggleSidebar(false));
 
   els.refreshSessionsBtn.addEventListener("click", () => {
+    els.refreshSessionsBtn.classList.remove("spinning");
+    void els.refreshSessionsBtn.offsetWidth;
+    els.refreshSessionsBtn.classList.add("spinning");
     fetchSessions();
     if (state.sessionId && !state.streaming) {
       selectSession(state.sessionId);
