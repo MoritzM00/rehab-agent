@@ -22,6 +22,7 @@ from rich.spinner import Spinner
 from rehab_agent.cli.render import SLASH_COMMANDS
 from rehab_agent.cli.sessions import list_saved_sessions
 from rehab_agent.config import Settings
+from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.tracing import SimpleTraceHook
 from rehab_agent.utils.fs import ensure_private_file, touch_private_file
 
@@ -142,11 +143,17 @@ def _list_kb_slugs(kb_dir: Path | None) -> list[str]:
 
 
 class SlashCommandCompleter(Completer):
-    """Tab-completes slash commands, saved session names for /resume, and KB slugs for /kb."""
+    """Tab-completes slash commands, session names (/resume), KB slugs (/kb), and exercises (/exercises)."""
 
-    def __init__(self, sessions_dir: Path, kb_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        sessions_dir: Path,
+        kb_dir: Path | None = None,
+        db: RehabDatabase | None = None,
+    ) -> None:
         self._sessions_dir = sessions_dir
         self._kb_dir = kb_dir
+        self._db = db
 
     def get_completions(
         self, document: Document, complete_event: CompleteEvent
@@ -188,6 +195,15 @@ class SlashCommandCompleter(Completer):
                         start_position=-len(prefix),
                         display_meta="topic KB",
                     )
+        elif cmd_lower == "/exercises" and self._db is not None:
+            lowered_prefix = prefix.lower()
+            for card in self._db.list_exercise_cards():
+                if card["slug"].startswith(lowered_prefix):
+                    yield Completion(
+                        card["slug"],
+                        start_position=-len(prefix),
+                        display_meta=card["body_area"] or "exercise card",
+                    )
 
 
 def build_key_bindings() -> KeyBindings:
@@ -205,6 +221,8 @@ def build_key_bindings() -> KeyBindings:
 def create_prompt_session(
     settings: Settings,
     state: SessionState,
+    *,
+    db: RehabDatabase | None = None,
 ) -> PromptSession[str]:
     """Create a prompt_toolkit session with private history, completion, and status bar."""
 
@@ -227,7 +245,7 @@ def create_prompt_session(
 
     return PromptSession(
         history=PrivateFileHistory(settings.history_path),
-        completer=SlashCommandCompleter(settings.sessions_dir, settings.kb_dir),
+        completer=SlashCommandCompleter(settings.sessions_dir, settings.kb_dir, db=db),
         complete_while_typing=True,
         key_bindings=build_key_bindings(),
         bottom_toolbar=_bottom_toolbar,

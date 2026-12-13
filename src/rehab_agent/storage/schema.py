@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS conditions (
@@ -146,4 +146,56 @@ CREATE INDEX IF NOT EXISTS idx_trusted_channels_channel_id ON trusted_channels(c
 CREATE INDEX IF NOT EXISTS idx_video_cache_channel_id ON video_cache(channel_id);
 CREATE INDEX IF NOT EXISTS idx_kb_videos_video_id ON kb_videos(video_id);
 CREATE INDEX IF NOT EXISTS idx_plan_videos_video_id ON plan_videos(video_id);
+"""
+
+SCHEMA_V5_SQL = """
+CREATE TABLE IF NOT EXISTS exercise_cards (
+    slug TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    aliases_json TEXT NOT NULL DEFAULT '[]',
+    body_area TEXT NOT NULL DEFAULT '',
+    target_tissues TEXT NOT NULL DEFAULT '',
+    movement_pattern TEXT NOT NULL DEFAULT '',
+    equipment TEXT NOT NULL DEFAULT '',
+    why_it_helps TEXT NOT NULL DEFAULT '',
+    cues_json TEXT NOT NULL DEFAULT '[]',
+    regressions_json TEXT NOT NULL DEFAULT '[]',
+    progressions_json TEXT NOT NULL DEFAULT '[]',
+    precautions TEXT NOT NULL DEFAULT '',
+    revision INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS exercise_videos (
+    exercise_slug TEXT NOT NULL,
+    video_id TEXT NOT NULL,
+    start_seconds INTEGER NOT NULL DEFAULT 0,
+    chapter_title TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (exercise_slug, video_id, start_seconds),
+    FOREIGN KEY (exercise_slug) REFERENCES exercise_cards(slug) ON DELETE CASCADE,
+    FOREIGN KEY (video_id) REFERENCES video_cache(video_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS exercise_papers (
+    exercise_slug TEXT NOT NULL,
+    paper_cache_key TEXT NOT NULL,
+    PRIMARY KEY (exercise_slug, paper_cache_key),
+    FOREIGN KEY (exercise_slug) REFERENCES exercise_cards(slug) ON DELETE CASCADE,
+    FOREIGN KEY (paper_cache_key) REFERENCES paper_cache(cache_key) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_exercise_cards_body_area ON exercise_cards(body_area);
+CREATE INDEX IF NOT EXISTS idx_exercise_videos_video_id ON exercise_videos(video_id);
+CREATE INDEX IF NOT EXISTS idx_exercise_papers_paper_key ON exercise_papers(paper_cache_key);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
+    entity_type UNINDEXED,
+    entity_id UNINDEXED,
+    title,
+    aliases,
+    body,
+    tokenize='porter unicode61'
+);
 """

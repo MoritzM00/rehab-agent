@@ -16,9 +16,12 @@ from rehab_agent.cli.render import (
     print_banner,
     print_channels,
     print_context,
+    print_exercise_card,
+    print_exercises,
     print_help,
     print_kb,
     print_kb_entry,
+    print_search_results,
     print_sessions,
     print_traces,
     print_usage,
@@ -147,6 +150,30 @@ def _handle_slash_command(
             )
             return True
         print_kb_entry(console, entry)
+        return True
+    if cmd == "/exercises":
+        if not arg:
+            print_exercises(console, db)
+            return True
+        card = db.get_exercise_card(arg)
+        if card is None:
+            console.print(
+                f"[yellow]Exercise Card '{arg}' not found. "
+                "Use /exercises to list saved cards.[/yellow]"
+            )
+            return True
+        print_exercise_card(console, card)
+        return True
+    if cmd == "/search":
+        if not arg:
+            console.print("[yellow]Usage: /search <query>[/yellow]")
+            return True
+        try:
+            hits = kb.search(arg)
+        except ValueError as exc:
+            console.print(f"[yellow]{exc}[/yellow]")
+            return True
+        print_search_results(console, arg, hits)
         return True
     if cmd == "/channels":
         _handle_channels_slash(arg, console=console, db=db)
@@ -288,7 +315,7 @@ def start_chat(*, session: str | None, no_trace_output: bool) -> None:
     print_banner(console, settings, session_id)
 
     if sys.stdin.isatty() and sys.stdout.isatty():
-        prompt_session = create_prompt_session(settings, state)
+        prompt_session = create_prompt_session(settings, state, db=db)
 
         def _read_input() -> str:
             console.print()

@@ -13,6 +13,40 @@ def create_kb_tools(kb: TopicKnowledgeBase) -> list[DecoratedFunctionTool[..., s
     """Build Strands @tool functions bound to the given local TopicKnowledgeBase."""
 
     @tool
+    def search_local_knowledge(
+        query: str,
+        scope: str = "all",
+        limit: int = 8,
+    ) -> str:
+        """Search all local rehab knowledge (Topic KBs, Exercise Cards, cached videos & chapters, cached papers).
+
+        Call this BEFORE querying external APIs (`search_pubmed` or `search_youtube`) to reuse
+        existing evidence syntheses, vetted exercise cards, chapter timestamps, and cached abstracts.
+
+        Args:
+            query: Clinical keywords, condition name, or exercise name (e.g., "side lying external rotation", "subacromial tendon load").
+            scope: Restrict results to "all", "topics", "exercises", "videos", or "papers" (default "all").
+            limit: Maximum number of ranked hits to return (clamped between 1 and 25, default 8).
+
+        Returns:
+            JSON list of BM25-ranked local hits with entity type, ID/slug, snippet, and key metadata.
+        """
+        try:
+            hits = kb.search(query, scope=scope, limit=limit)
+        except ValueError as exc:
+            return tool_error(str(exc))
+
+        if not hits:
+            return tool_json(
+                "empty",
+                query=query,
+                scope=scope,
+                message="No matching local knowledge found.",
+                hits=[],
+            )
+        return tool_json("ok", query=query, scope=scope, count=len(hits), hits=hits)
+
+    @tool
     def list_topic_kbs() -> str:
         """List saved injury/diagnosis Topic Knowledge Bases with freshness status and evidence tier.
 
@@ -88,4 +122,4 @@ def create_kb_tools(kb: TopicKnowledgeBase) -> list[DecoratedFunctionTool[..., s
         except ValueError as exc:
             return tool_error(str(exc))
 
-    return [list_topic_kbs, read_topic_kb, save_topic_kb]
+    return [search_local_knowledge, list_topic_kbs, read_topic_kb, save_topic_kb]

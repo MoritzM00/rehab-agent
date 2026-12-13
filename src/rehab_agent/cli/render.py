@@ -13,12 +13,14 @@ from rehab_agent.cli.sessions import list_saved_sessions
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
-from rehab_agent.storage.models import KBTopicDetail
+from rehab_agent.storage.models import ExerciseCardRecord, KBTopicDetail, KnowledgeSearchHit
 from rehab_agent.tracing import read_trace_events, summarize_session_usage
 
 SLASH_COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("/context", "", "Show saved diagnoses, latest plans, and recent check-ins in SQLite"),
     ("/kb", "[slug]", "List saved Topic Knowledge Bases, or view one by slug"),
+    ("/exercises", "[slug]", "List saved Exercise Cards, or view one by slug"),
+    ("/search", "<query>", "Search local KBs, Exercise Cards, cached videos, and papers"),
     ("/channels", "[add|remove]", "List or manage trusted YouTube channels"),
     ("/usage", "", "Show per-turn and cumulative token usage for the current session"),
     ("/traces", "", "Show recent tool-call traces for the current session"),
@@ -150,6 +152,146 @@ def print_kb_entry(console: Console, entry: KBTopicDetail) -> None:
     if entry.get("freshness_warning"):
         console.print(Panel(str(entry["freshness_warning"]), border_style="yellow"))
     console.print(Markdown(str(entry["content_md"])))
+
+
+def print_exercises(
+    console: Console,
+    db: RehabDatabase,
+    *,
+    body_area: str | None = None,
+) -> None:
+    cards = db.list_exercise_cards(body_area=body_area)
+    if not cards:
+        suffix = f" for '{body_area}'" if body_area else ""
+        console.print(f"[dim]No Exercise Cards saved yet{suffix}.[/dim]")
+        return
+
+    title = f"Exercise Cards ({body_area})" if body_area else "Exercise Cards"
+    table = _styled_table(title)
+    table.add_column("Slug", style="bold", no_wrap=True)
+    table.add_column("Exercise")
+    table.add_column("Area")
+    table.add_column("Equipment")
+    table.add_column("Videos", justify="right")
+    table.add_column("Papers", justify="right")
+    table.add_column("Rev", justify="right", style="dim")
+
+    for item in cards:
+        table.add_row(
+            item["slug"],
+            item["name"],
+            item["body_area"],
+            item["equipment"] or "-",
+            str(item["demo_video_count"]),
+            str(item["paper_count"]),
+            f"r{item['revision']}",
+        )
+
+    console.print(table)
+
+
+def print_exercise_card(console: Console, card: ExerciseCardRecord) -> None:
+    lines = [
+        f"[bold cyan]{card['name']}[/bold cyan] [dim]({card['slug']} · r{card['revision']})[/dim]",
+        f"[bold]Body Area:[/bold] {card['body_area']}"
+        + (
+            f"  |  [bold]Pattern:[/bold] {card['movement_pattern']}"
+            if card["movement_pattern"]
+            else ""
+        ),
+    ]
+    if card["aliases"]:
+        lines.append(f"[bold]Aliases:[/bold] {', '.join(card['aliases'])}")
+    if card["target_tissues"]:
+        lines.append(f"[bold]Target Tissues:[/bold] {card['target_tissues']}")
+    if card["equipment"]:
+        lines.append(f"[bold]Equipment:[/bold] {card['equipment']}")
+    lines.append("")
+    lines.append(f"[bold]Why it helps:[/bold] {card['why_it_helps']}")
+
+    if card["cues"]:
+        lines.append("\n[bold]Execution Cues:[/bold]")
+        lines.extend(f"  • {cue}" for cue in card["cues"])
+    if card["regressions"]:
+        lines.append("\n[bold]Regressions:[/bold]")
+        lines.extend(f"  • {item}" for item in card["regressions"])
+    if card["progressions"]:
+        lines.append("\n[bold]Progressions:[/bold]")
+        lines.extend(f"  • {item}" for item in card["progressions"])
+    if card["precautions"]:
+        lines.append(f"\n[bold yellow]Precautions:[/bold yellow] {card['precautions']}")
+
+    if card["demo_videos"]:
+        lines.append("\n[bold]Verified Video Demos:[/bold]")
+        for vid in card["demo_videos"]:
+            trusted = " · Trusted" if vid["is_trusted_channel"] else ""
+            chapter = f" — {vid['chapter_title']}" if vid["chapter_title"] else ""
+            lines.append(
+                f"  • {vid['title']}{chapter} ({vid['channel_title']}{trusted})\n    {vid['url']}"
+            )
+
+    if card["verified_sources"]:
+        lines.append("\n[bold]Verified Papers:[/bold]")
+        for src in card["verified_sources"]:
+            year = f" ({src['pub_year']})" if src["pub_year"] else ""
+            lines.append(f"  • {src['title']}{year} — {src['url']}")
+
+    console.print(Panel("\n".join(lines), border_style="cyan"))
+
+
+def print_search_results(
+    console: Console,
+    query: str,
+    hits: list[KnowledgeSearchHit],
+    *,
+    scope: str = "all",
+) -> None:
+    if not hits:
+        console.print(f"[dim]No local knowledge matches for '{query}' (scope={scope}).[/dim]")
+        return
+
+    table = _styled_table(f"Local Knowledge Search: '{query}' (scope={scope})")
+    table.add_column("Type", style="bold cyan", no_wrap=True)
+    table.add_column("ID / Slug", style="bold")
+    table.add_column("Title")
+    table.add_column("Details")
+
+    for hit in hits:
+        meta = hit["metadata"]
+        details = hit["snippet"]
+        if hit["entity_type"] == "topic":
+            status = "stale" if meta.get("is_stale") else "fresh"
+            tier = str(meta.get("evidence_tier") or "")
+            prefix = f"[{status} · {tier}] " if tier else f"[{status}] "
+            details = prefix + details
+        elif hit["entity_type"] == "exercise":
+            area = str(meta.get("body_area") or "")
+            videos = meta.get("demo_videos")
+            vid_count = len(videos) if isinstance(videos, list) else 0
+            details = f"[{area} · {vid_count} video(s)] {details}".strip()
+        elif hit["entity_type"] == "video":
+            ch = str(meta.get("channel_title") or "")
+            trusted = " · Trusted" if meta.get("is_trusted_channel") else ""
+            chapters = meta.get("matching_chapters")
+            ch_hint = ""
+            if isinstance(chapters, list) and chapters:
+                first_ch = chapters[0]
+                if isinstance(first_ch, dict):
+                    ch_hint = f" | ch {first_ch.get('time', '')} {first_ch.get('title', '')}"
+            details = f"[{ch}{trusted}{ch_hint}] {details}".strip()
+        elif hit["entity_type"] == "paper":
+            cit = str(meta.get("citation") or hit["entity_id"])
+            year = str(meta.get("pub_year") or "")
+            details = f"[{cit} {year}] {details}".strip()
+
+        table.add_row(
+            hit["entity_type"],
+            str(meta.get("citation") or meta.get("slug") or hit["entity_id"]),
+            hit["title"],
+            details[:140],
+        )
+
+    console.print(table)
 
 
 def print_channels(console: Console, db: RehabDatabase) -> None:
