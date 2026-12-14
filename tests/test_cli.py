@@ -186,8 +186,8 @@ def test_run_repl_commands_agent_turn_and_resume(tmp_path: Path) -> None:
         [
             "/help",
             "/channels",
-            "/channels add Squat University @SquatUniversity",
-            "/channels remove @SquatUniversity",
+            "/channels add Barbell Medicine @BarbellMedicine",
+            "/channels remove @BarbellMedicine",
             "/sessions",
             "/resume",
             "/resume does-not-exist",
@@ -213,8 +213,8 @@ def test_run_repl_commands_agent_turn_and_resume(tmp_path: Path) -> None:
     output = console.export_text()
     assert "CLI Commands" in output
     assert "Trusted YouTube Channels" in output
-    assert "Saved trusted channel: Squat University (@SquatUniversity)" in output
-    assert "Removed trusted channel: @SquatUniversity" in output
+    assert "Saved trusted channel: Barbell Medicine (@BarbellMedicine)" in output
+    assert "Removed trusted channel: @BarbellMedicine" in output
     assert "saved-shoulder" in output
     assert "Session 'does-not-exist' not found" in output
     assert "Resumed session: saved-shoulder" in output
@@ -530,23 +530,25 @@ def test_typer_offline_inspection_subcommands(
     ch_list = runner.invoke(app, ["channels"])
     assert ch_list.exit_code == 0
     assert "E3 Rehab" in ch_list.output
+    assert "Squat University" in ch_list.output
+    assert "The Kneesovertoesguy" in ch_list.output
 
     ch_add = runner.invoke(
         app,
         [
             "channels",
             "add",
-            "Squat University",
+            "Barbell Medicine",
             "--handle",
-            "@SquatUniversity",
+            "@BarbellMedicine",
             "--focus",
-            "Mobility",
+            "Pain science",
         ],
     )
     assert ch_add.exit_code == 0
-    assert "Squat University" in ch_add.output
+    assert "Barbell Medicine" in ch_add.output
 
-    ch_rm = runner.invoke(app, ["channels", "remove", "Squat University"])
+    ch_rm = runner.invoke(app, ["channels", "remove", "Barbell Medicine"])
     assert ch_rm.exit_code == 0
 
     ch_rm_missing = runner.invoke(app, ["channels", "remove", "NoSuchChannel"])

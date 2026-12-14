@@ -11,6 +11,7 @@ const ICONS = {
   check: '<path d="M5 12.5l4.5 4.5L19 7.5" />',
   sun: '<circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />',
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />',
+  terminal: '<polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" />',
 };
 
 function icon(name) {
@@ -53,6 +54,10 @@ const state = {
   streaming: false,
   abortController: null,
   apiKeyConfigured: true,
+  commands: [],
+  kbSlugs: [],
+  slashMatches: [],
+  slashSelectedIndex: 0,
 };
 
 const els = {
@@ -70,6 +75,8 @@ const els = {
   statusBanner: document.getElementById("status-banner"),
   messagesContainer: document.getElementById("messages-container"),
   messagesInner: document.getElementById("messages-inner"),
+  composerWrap: document.getElementById("composer-wrap"),
+  slashMenu: document.getElementById("slash-menu"),
   composerForm: document.getElementById("composer-form"),
   messageInput: document.getElementById("message-input"),
   sendBtn: document.getElementById("send-btn"),
@@ -402,6 +409,70 @@ function createAssistantMessageElement(msg) {
   return { row, card, toolList, prose };
 }
 
+function createCommandResultElement(data) {
+  const row = document.createElement("div");
+  row.className = "message-row assistant command-row";
+
+  const avatar = document.createElement("span");
+  avatar.className = "assistant-avatar command-avatar";
+  avatar.appendChild(icon("terminal"));
+  row.appendChild(avatar);
+
+  const card = document.createElement("article");
+  card.className = `assistant-card command-card${data.status === "error" ? " error" : ""}`;
+  card.dataset.rawMarkdown = data.markdown || "";
+
+  const header = document.createElement("div");
+  header.className = "assistant-header";
+
+  const titleWrap = document.createElement("div");
+  titleWrap.className = "command-title-wrap";
+
+  const roleSpan = document.createElement("span");
+  roleSpan.className = "assistant-role";
+  roleSpan.textContent = data.title || "Command";
+
+  const badge = document.createElement("span");
+  badge.className = "command-badge";
+  badge.textContent = "Local · 0 tokens";
+
+  titleWrap.append(roleSpan, badge);
+
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.className = "copy-btn";
+  copyBtn.setAttribute("aria-label", "Copy command output");
+  const setCopyLabel = (copied) => {
+    const label = document.createElement("span");
+    label.textContent = copied ? "Copied" : "Copy";
+    copyBtn.replaceChildren(icon(copied ? "check" : "copy"), label);
+    copyBtn.classList.toggle("copied", copied);
+  };
+  setCopyLabel(false);
+  copyBtn.addEventListener("click", async () => {
+    const raw = card.dataset.rawMarkdown || "";
+    if (!raw || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(raw);
+      setCopyLabel(true);
+      setTimeout(() => setCopyLabel(false), 1400);
+    } catch {
+      // Ignore clipboard permission denials.
+    }
+  });
+
+  header.append(titleWrap, copyBtn);
+  card.appendChild(header);
+
+  const prose = document.createElement("div");
+  prose.className = "markdown-body";
+  prose.innerHTML = renderMarkdown(data.markdown || "");
+  card.appendChild(prose);
+
+  row.appendChild(card);
+  return row;
+}
+
 function renderWelcomeState() {
   const card = document.createElement("div");
   card.className = "welcome-card";
@@ -492,6 +563,229 @@ async function fetchSessions() {
   renderSessionList();
 }
 
+async function fetchCommands() {
+  const res = await fetch("/api/commands");
+  if (!res.ok) return;
+  const data = await res.json();
+  state.commands = Array.isArray(data.commands) ? data.commands : [];
+  state.kbSlugs = Array.isArray(data.kb_slugs) ? data.kb_slugs : [];
+}
+
+function hideSlashMenu() {
+  state.slashMatches = [];
+  state.slashSelectedIndex = 0;
+  els.slashMenu.hidden = true;
+  els.slashMenu.innerHTML = "";
+}
+
+function computeSlashMatches(rawValue) {
+  if (!rawValue.startsWith("/") || rawValue.includes("\n")) return [];
+
+  const spaceIdx = rawValue.indexOf(" ");
+  if (spaceIdx === -1) {
+    const query = rawValue.toLowerCase();
+    return state.commands
+      .filter((c) => c.name.startsWith(query))
+      .map((c) => ({
+        label: c.name,
+        argHint: c.arg_hint || "",
+        description: c.description || "",
+        insertText: c.arg_hint ? `${c.name} ` : c.name,
+        autoSubmit: !c.arg_hint,
+      }));
+  }
+
+  const cmd = rawValue.slice(0, spaceIdx).toLowerCase();
+  const argRaw = rawValue.slice(spaceIdx + 1);
+  const argQuery = argRaw.trim().toLowerCase();
+
+  if (cmd === "/kb") {
+    return state.kbSlugs
+      .filter((slug) => slug.toLowerCase().includes(argQuery))
+      .slice(0, 8)
+      .map((slug) => ({
+        label: `/kb ${slug}`,
+        argHint: "",
+        description: "Open Topic Knowledge Base",
+        insertText: `/kb ${slug}`,
+        autoSubmit: true,
+      }));
+  }
+
+  if (cmd === "/resume") {
+    return state.sessions
+      .filter((s) => s.session_id.toLowerCase().includes(argQuery))
+      .slice(0, 8)
+      .map((s) => ({
+        label: `/resume ${s.session_id}`,
+        argHint: "",
+        description: s.preview || `${s.message_count || 0} messages`,
+        insertText: `/resume ${s.session_id}`,
+        autoSubmit: true,
+      }));
+  }
+
+  if (cmd === "/channels" && !argRaw.trimStart().includes(" ")) {
+    const subs = [
+      { sub: "list", hint: "", desc: "List trusted YouTube channels", auto: true },
+      { sub: "add", hint: "<name> [@handle]", desc: "Add or update a trusted channel", auto: false },
+      { sub: "remove", hint: "<name|@handle>", desc: "Remove a trusted channel", auto: false },
+    ];
+    return subs
+      .filter((item) => item.sub.startsWith(argQuery))
+      .map((item) => ({
+        label: `/channels ${item.sub}`,
+        argHint: item.hint,
+        description: item.desc,
+        insertText: item.auto ? `/channels ${item.sub}` : `/channels ${item.sub} `,
+        autoSubmit: item.auto,
+      }));
+  }
+
+  return [];
+}
+
+function renderSlashMenu() {
+  if (state.slashMatches.length === 0) {
+    hideSlashMenu();
+    return;
+  }
+
+  els.slashMenu.innerHTML = "";
+  state.slashMatches.forEach((item, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `slash-item${idx === state.slashSelectedIndex ? " active" : ""}`;
+    btn.setAttribute("role", "option");
+    btn.setAttribute("aria-selected", String(idx === state.slashSelectedIndex));
+
+    const left = document.createElement("span");
+    left.className = "slash-item-left";
+
+    const cmdSpan = document.createElement("span");
+    cmdSpan.className = "slash-cmd";
+    cmdSpan.textContent = item.label;
+    left.appendChild(cmdSpan);
+
+    if (item.argHint) {
+      const argSpan = document.createElement("span");
+      argSpan.className = "slash-args";
+      argSpan.textContent = item.argHint;
+      left.appendChild(argSpan);
+    }
+
+    const descSpan = document.createElement("span");
+    descSpan.className = "slash-desc";
+    descSpan.textContent = item.description;
+
+    btn.append(left, descSpan);
+    btn.addEventListener("mousedown", (e) => {
+      // Prevent textarea blur before selection executes.
+      e.preventDefault();
+    });
+    btn.addEventListener("click", async () => {
+      await applySlashItem(item, { submitIfReady: true });
+    });
+    els.slashMenu.appendChild(btn);
+  });
+
+  els.slashMenu.hidden = false;
+}
+
+function updateSlashMenu() {
+  if (state.streaming) {
+    hideSlashMenu();
+    return;
+  }
+  const matches = computeSlashMatches(els.messageInput.value);
+  state.slashMatches = matches;
+  state.slashSelectedIndex = 0;
+  renderSlashMenu();
+}
+
+async function applySlashItem(item, { submitIfReady = false } = {}) {
+  hideSlashMenu();
+  if (submitIfReady && item.autoSubmit) {
+    els.messageInput.value = "";
+    autoResizeTextarea();
+    await runSlashCommand(item.insertText);
+    return;
+  }
+  els.messageInput.value = item.insertText;
+  autoResizeTextarea();
+  els.messageInput.focus();
+  updateSlashMenu();
+}
+
+async function runSlashCommand(rawCommand) {
+  if (!rawCommand || state.streaming || !state.sessionId) return;
+
+  hideSlashMenu();
+  const welcomeCard = els.messagesInner.querySelector(".welcome-card");
+  if (welcomeCard) {
+    welcomeCard.remove();
+  }
+
+  try {
+    const res = await fetch(
+      `/api/sessions/${encodeURIComponent(state.sessionId)}/command`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ command: rawCommand }),
+      }
+    );
+
+    if (!res.ok) {
+      let detail = `Command failed (${res.status})`;
+      try {
+        const errJson = await res.json();
+        if (errJson && errJson.detail) detail = errJson.detail;
+      } catch {
+        // Ignore JSON parse failures.
+      }
+      throw new Error(detail);
+    }
+
+    const data = await res.json();
+
+    if (
+      (data.action === "switch_session" || data.action === "new_session") &&
+      data.target_session_id
+    ) {
+      await selectSession(data.target_session_id);
+      if (data.refresh_sessions) {
+        await fetchSessions();
+      }
+      els.messageInput.focus();
+      return;
+    }
+
+    els.messagesInner.appendChild(createUserMessageElement(rawCommand));
+    els.messagesInner.appendChild(createCommandResultElement(data));
+    scrollToBottom(true);
+
+    if (data.refresh_sessions) {
+      await fetchSessions();
+    }
+    if (rawCommand.toLowerCase().startsWith("/kb")) {
+      await fetchCommands();
+    }
+  } catch (err) {
+    els.messagesInner.appendChild(createUserMessageElement(rawCommand));
+    els.messagesInner.appendChild(
+      createCommandResultElement({
+        title: "Command Error",
+        markdown: err && err.message ? err.message : "Failed to execute slash command.",
+        status: "error",
+      })
+    );
+    scrollToBottom(true);
+  } finally {
+    els.messageInput.focus();
+  }
+}
+
 async function selectSession(sessionId) {
   state.sessionId = sessionId;
   els.activeSessionLabel.textContent = sessionId;
@@ -552,9 +846,10 @@ async function sendMessage(text) {
       : "GEMINI_API_KEY is missing in .env. Add your key and restart `rehab-agent web` to chat."
   );
 
-  // Clear welcome screen on first message.
-  if (state.messages.length === 0) {
-    els.messagesInner.innerHTML = "";
+  // Clear welcome screen on first message without wiping any local slash-command cards.
+  const welcomeCard = els.messagesInner.querySelector(".welcome-card");
+  if (welcomeCard) {
+    welcomeCard.remove();
   }
 
   state.messages.push({ role: "user", text, tool_calls: [] });
@@ -709,7 +1004,7 @@ async function sendMessage(text) {
     }
     state.abortController = null;
     setStreamingUI(false);
-    await fetchSessions();
+    await Promise.all([fetchSessions(), fetchCommands()]);
     els.messageInput.focus();
   }
 }
@@ -734,6 +1029,9 @@ function bindEvents() {
   document.addEventListener("click", (e) => {
     if (!els.sessionPopover.hidden && !els.sessionMenu.contains(e.target)) {
       toggleSessionPopover(false);
+    }
+    if (!els.slashMenu.hidden && !els.composerWrap.contains(e.target)) {
+      hideSlashMenu();
     }
   });
 
@@ -763,9 +1061,52 @@ function bindEvents() {
     toggleSessionPopover(false);
   });
 
-  els.messageInput.addEventListener("input", autoResizeTextarea);
+  els.messageInput.addEventListener("input", () => {
+    autoResizeTextarea();
+    updateSlashMenu();
+  });
 
-  els.messageInput.addEventListener("keydown", (e) => {
+  els.messageInput.addEventListener("keydown", async (e) => {
+    if (!els.slashMenu.hidden && state.slashMatches.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        state.slashSelectedIndex = (state.slashSelectedIndex + 1) % state.slashMatches.length;
+        renderSlashMenu();
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        state.slashSelectedIndex =
+          (state.slashSelectedIndex - 1 + state.slashMatches.length) % state.slashMatches.length;
+        renderSlashMenu();
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        hideSlashMenu();
+        return;
+      }
+      if (e.key === "Tab") {
+        e.preventDefault();
+        await applySlashItem(state.slashMatches[state.slashSelectedIndex], {
+          submitIfReady: false,
+        });
+        return;
+      }
+      if (e.key === "Enter" && !e.shiftKey) {
+        const selected = state.slashMatches[state.slashSelectedIndex];
+        const current = els.messageInput.value.trim();
+        const isExactCommand =
+          current.toLowerCase() === selected.label.toLowerCase() ||
+          current.toLowerCase() === selected.insertText.trim().toLowerCase();
+        if (!isExactCommand) {
+          e.preventDefault();
+          await applySlashItem(selected, { submitIfReady: true });
+          return;
+        }
+      }
+    }
+
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       els.composerForm.requestSubmit();
@@ -776,8 +1117,13 @@ function bindEvents() {
     e.preventDefault();
     const text = els.messageInput.value.trim();
     if (!text || state.streaming) return;
+    hideSlashMenu();
     els.messageInput.value = "";
     autoResizeTextarea();
+    if (text.startsWith("/")) {
+      await runSlashCommand(text);
+      return;
+    }
     await sendMessage(text);
   });
 
@@ -791,7 +1137,7 @@ function bindEvents() {
 async function bootstrap() {
   initTheme();
   bindEvents();
-  await Promise.all([fetchHealth(), fetchSessions()]);
+  await Promise.all([fetchHealth(), fetchSessions(), fetchCommands()]);
 
   const urlSession = new URLSearchParams(window.location.search).get("session");
   if (urlSession) {
