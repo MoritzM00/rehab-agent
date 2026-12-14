@@ -89,6 +89,128 @@ function isTableSeparator(line) {
   return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c));
 }
 
+const LIST_ITEM_RE = /^([ \t]*)(?:([-*+])|(\d+)[.)])\s+(.*)$/;
+
+function getLineIndent(line) {
+  const m = line.match(/^([ \t]*)/);
+  return m ? m[1].replace(/\t/g, "  ").length : 0;
+}
+
+function matchListItem(line) {
+  const m = line.match(LIST_ITEM_RE);
+  if (!m) return null;
+  const indent = m[1].replace(/\t/g, "  ").length;
+  if (m[3] !== undefined) {
+    return { indent, type: "ol", start: Number(m[3]), content: m[4] };
+  }
+  return { indent, type: "ul", start: null, content: m[4] };
+}
+
+function dedentLines(rawLines) {
+  let minIndent = Infinity;
+  for (const l of rawLines) {
+    if (!l.trim()) continue;
+    const ind = getLineIndent(l);
+    if (ind < minIndent) minIndent = ind;
+  }
+  if (!Number.isFinite(minIndent) || minIndent === 0) {
+    return rawLines;
+  }
+  return rawLines.map((l) => {
+    if (!l.trim()) return "";
+    let removed = 0;
+    let idx = 0;
+    while (idx < l.length && removed < minIndent) {
+      if (l[idx] === "\t") {
+        removed += 2;
+      } else if (l[idx] === " ") {
+        removed += 1;
+      } else {
+        break;
+      }
+      idx += 1;
+    }
+    return l.slice(idx);
+  });
+}
+
+function parseList(lines, startIndex) {
+  const first = matchListItem(lines[startIndex]);
+  const tag = first.type;
+  const baseIndent = first.indent;
+  const startNum = first.start;
+  const items = [];
+  let i = startIndex;
+
+  while (i < lines.length) {
+    const m = matchListItem(lines[i]);
+    if (!m || m.type !== tag || m.indent !== baseIndent) {
+      break;
+    }
+
+    const leadLines = [m.content];
+    const nestedLines = [];
+    let collectingNested = false;
+    i += 1;
+
+    while (i < lines.length) {
+      const cur = lines[i];
+
+      if (!cur.trim()) {
+        let look = i;
+        while (look < lines.length && !lines[look].trim()) {
+          look += 1;
+        }
+        if (look >= lines.length) {
+          i = look;
+          break;
+        }
+        const nextLine = lines[look];
+        const nextIndent = getLineIndent(nextLine);
+        if (nextIndent > baseIndent) {
+          collectingNested = true;
+          nestedLines.push("");
+          i = look;
+          continue;
+        }
+        const nextItem = matchListItem(nextLine);
+        if (nextItem && nextItem.type === tag && nextItem.indent === baseIndent) {
+          i = look;
+          break;
+        }
+        break;
+      }
+
+      const curIndent = getLineIndent(cur);
+      if (curIndent > baseIndent) {
+        const curItem = matchListItem(cur);
+        if (collectingNested || curItem || isBlockStart(cur, lines[i + 1])) {
+          collectingNested = true;
+          nestedLines.push(cur);
+        } else {
+          leadLines.push(cur.trim());
+        }
+        i += 1;
+        continue;
+      }
+
+      break;
+    }
+
+    const leadHtml = renderInline(leadLines.join(" "));
+    if (nestedLines.length > 0) {
+      const nestedHtml = renderMarkdown(dedentLines(nestedLines).join("\n"));
+      items.push(`<li>${leadHtml}${nestedHtml}</li>`);
+    } else {
+      items.push(`<li>${leadHtml}</li>`);
+    }
+  }
+
+  const startAttr =
+    tag === "ol" && startNum != null && startNum !== 1 ? ` start="${startNum}"` : "";
+  return { html: `<${tag}${startAttr}>${items.join("")}</${tag}>`, nextIndex: i };
+}
+
 function isBlockStart(line, nextLine) {
   const trimmed = line.trim();
   if (!trimmed) return true;
@@ -184,31 +306,11 @@ export function renderMarkdown(source) {
       continue;
     }
 
-    // Unordered or ordered lists
-    const ulMatch = line.match(/^(\s*)[-*+]\s+(.*)$/);
-    const olMatch = line.match(/^(\s*)\d+[.)]\s+(.*)$/);
-    if (ulMatch || olMatch) {
-      const tag = ulMatch ? "ul" : "ol";
-      const pattern = ulMatch ? /^(\s*)[-*+]\s+(.*)$/ : /^(\s*)\d+[.)]\s+(.*)$/;
-      const items = [];
-      while (i < lines.length) {
-        const m = lines[i].match(pattern);
-        if (!m) break;
-        const itemLines = [m[2]];
-        i += 1;
-        while (
-          i < lines.length &&
-          lines[i].trim() &&
-          /^\s{2,}/.test(lines[i]) &&
-          !lines[i].match(/^(\s*)[-*+]\s+/) &&
-          !lines[i].match(/^(\s*)\d+[.)]\s+/)
-        ) {
-          itemLines.push(lines[i].trim());
-          i += 1;
-        }
-        items.push(`<li>${renderInline(itemLines.join(" "))}</li>`);
-      }
-      out.push(`<${tag}>${items.join("")}</${tag}>`);
+    // Unordered or ordered lists (including nested and loose lists)
+    if (matchListItem(line)) {
+      const { html, nextIndex } = parseList(lines, i);
+      out.push(html);
+      i = nextIndex;
       continue;
     }
 

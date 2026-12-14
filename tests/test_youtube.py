@@ -422,3 +422,60 @@ def test_get_youtube_video_reports_skipped_citations_and_truncates_abstracts(
     assert len(first_snippet) <= 403
     assert video["verified_citations"][1]["abstract_snippet"] == "Summary for 10000002."
     http_client.close()
+
+
+def test_parse_trailing_timestamp_chapters_and_upgrade_cached_video(tmp_path: Path) -> None:
+    vid = "e7oGNVUQi2I"
+    e3_description = (
+        "Check out https://e3rehab.com/programs/knee/\n\n"
+        "Intro (0:00)\n"
+        "Understanding & Monitoring Pain (4:22)\n"
+        "Stage 1: Heavy Slow Resistance (11:36)\n"
+        "Stage 2: Energy Storage & Release - 13:21\n"
+        "Invalid time (12:99)\n"
+        "https://example.com/link (1:00)\n"
+    )
+    chapters = parse_chapters_from_description(e3_description, vid)
+    assert [c["title"] for c in chapters] == [
+        "Intro",
+        "Understanding & Monitoring Pain",
+        "Stage 1: Heavy Slow Resistance",
+        "Stage 2: Energy Storage & Release",
+    ]
+    assert [c["seconds"] for c in chapters] == [0, 262, 696, 801]
+    assert chapters[2]["url"] == f"https://www.youtube.com/watch?v={vid}&t=696s"
+
+    # Cached video with empty chapters upgrades automatically from cached description.
+    db = RehabDatabase(tmp_path / "rehab.db")
+    db.cache_video(
+        {
+            "video_id": vid,
+            "title": "Patellar Tendinopathy Rehab",
+            "channel_id": "UCkb9jgRxR2D5bc1fSDofwtA",
+            "channel_title": "E3 Rehab",
+            "published_at": "2021-12-12",
+            "duration_seconds": 1159,
+            "description": e3_description,
+            "chapters": [],
+            "transcript": "",
+            "transcript_language": "",
+            "extracted_citations": [],
+            "url": f"https://www.youtube.com/watch?v={vid}",
+            "is_trusted_channel": True,
+        }
+    )
+    tools = {t.tool_name: t for t in create_youtube_tools(db, api_key="fake-key")}
+    res = json.loads(
+        tools["get_youtube_video"](
+            video_url_or_id=vid,
+            include_transcript=False,
+            verify_citations=False,
+        )
+    )
+    assert res["status"] == "ok"
+    assert res["source"] == "local_cache"
+    assert len(res["video"]["chapters"]) == 4
+    assert res["video"]["chapters"][1]["url"] == f"https://www.youtube.com/watch?v={vid}&t=262s"
+    refreshed = db.get_cached_video(vid)
+    assert refreshed is not None
+    assert len(refreshed["chapters"]) == 4

@@ -252,3 +252,56 @@ def test_create_rehab_agent_wires_tools_and_hooks(tmp_path: Path) -> None:
         "search_youtube",
         "research_topic",
     }
+
+
+def test_trace_hook_marks_json_error_tool_payload_as_error(tmp_path: Path) -> None:
+    console = Console(record=True)
+    received: list[dict[str, Any]] = []
+    hook = SimpleTraceHook(
+        session_id="json-error-trace",
+        traces_dir=tmp_path / "traces",
+        console=console,
+        show_in_cli=True,
+        event_listener=received.append,
+    )
+
+    hook.on_before_tool(
+        cast(
+            Any,
+            SimpleNamespace(
+                tool_use={
+                    "toolUseId": "tu-429",
+                    "name": "search_pubmed",
+                    "input": {"query": "patellar tendinopathy"},
+                }
+            ),
+        )
+    )
+    hook.on_after_tool(
+        cast(
+            Any,
+            SimpleNamespace(
+                tool_use={"toolUseId": "tu-429", "name": "search_pubmed"},
+                result={
+                    "status": "success",
+                    "content": [
+                        {
+                            "text": (
+                                '{"status": "error", '
+                                '"error": "PubMed HTTP error: 429 Too Many Requests"}'
+                            )
+                        }
+                    ],
+                },
+                exception=None,
+                duration=0.42,
+            ),
+        )
+    )
+
+    events = read_trace_events(hook.trace_file)
+    assert events[-1]["event"] == "tool_end"
+    assert events[-1]["status"] == "error"
+    assert events[-1]["error"] == "PubMed HTTP error: 429 Too Many Requests"
+    assert received[-1]["status"] == "error"
+    assert "failed" in console.export_text()

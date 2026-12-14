@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
+import threading
+import time
 import xml.etree.ElementTree as ET
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import Any
 
@@ -17,6 +19,15 @@ from rehab_agent.utils.identifiers import canonical_paper_url, parse_identifier
 PUBMED_ESEARCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
 PUBMED_EFETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
 CROSSREF_WORKS_URL = "https://api.crossref.org/works/"
+
+# NCBI E-utilities enforces 3 requests/sec without an API key; space requests slightly above 1/3 s.
+DEFAULT_NCBI_MIN_INTERVAL_SECONDS = 0.35
+DEFAULT_NCBI_MAX_RETRIES = 2
+DEFAULT_NCBI_BACKOFF_SECONDS = 0.5
+MAX_RETRY_AFTER_SECONDS = 5.0
+
+_GLOBAL_NCBI_LOCK = threading.Lock()
+_GLOBAL_LAST_NCBI_REQUEST: float = 0.0
 
 HIGH_EVIDENCE_FILTER = (
     '("Practice Guideline"[pt] OR "Guideline"[pt] OR '
@@ -337,6 +348,19 @@ def _parse_crossref_work(payload: dict[str, Any], doi: str) -> PaperRecord:
     }
 
 
+def _parse_retry_after(response: httpx.Response) -> float | None:
+    raw = response.headers.get("Retry-After")
+    if not raw:
+        return None
+    try:
+        seconds = float(raw.strip())
+    except ValueError:
+        return None
+    if seconds < 0:
+        return None
+    return min(seconds, MAX_RETRY_AFTER_SECONDS)
+
+
 class LiteratureClient:
     """PubMed & Crossref client backed by local SQLite paper_cache."""
 
@@ -346,15 +370,83 @@ class LiteratureClient:
         *,
         ncbi_email: str | None = None,
         http_client: httpx.Client | None = None,
+        min_request_interval: float | None = None,
+        max_retries: int = DEFAULT_NCBI_MAX_RETRIES,
+        retry_backoff_seconds: float | None = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self.db = db
         self.ncbi_email = ncbi_email
         self._http_client = http_client
+        self._min_request_interval = (
+            max(0.0, float(min_request_interval))
+            if min_request_interval is not None
+            else (0.0 if http_client is not None else DEFAULT_NCBI_MIN_INTERVAL_SECONDS)
+        )
+        self._max_retries = max(0, int(max_retries))
+        self._retry_backoff_seconds = (
+            max(0.0, float(retry_backoff_seconds))
+            if retry_backoff_seconds is not None
+            else (0.0 if http_client is not None else DEFAULT_NCBI_BACKOFF_SECONDS)
+        )
+        self._sleep = sleep_fn
+        self._instance_lock = threading.Lock()
+        self._instance_last_request = 0.0
+        self._use_global_throttle = http_client is None and min_request_interval is None
         self._headers = {
             "User-Agent": (
                 f"rehab-agent/0.1.0 (mailto:{ncbi_email})" if ncbi_email else "rehab-agent/0.1.0"
             )
         }
+
+    def _wait_for_ncbi_slot(self) -> None:
+        if self._min_request_interval <= 0:
+            return
+        global _GLOBAL_LAST_NCBI_REQUEST
+        if self._use_global_throttle:
+            with _GLOBAL_NCBI_LOCK:
+                now = time.monotonic()
+                wait = (_GLOBAL_LAST_NCBI_REQUEST + self._min_request_interval) - now
+                if wait > 0:
+                    self._sleep(wait)
+                    now = time.monotonic()
+                _GLOBAL_LAST_NCBI_REQUEST = now
+            return
+        with self._instance_lock:
+            now = time.monotonic()
+            wait = (self._instance_last_request + self._min_request_interval) - now
+            if wait > 0:
+                self._sleep(wait)
+                now = time.monotonic()
+            self._instance_last_request = now
+
+    def _ncbi_get(
+        self,
+        client: httpx.Client,
+        url: str,
+        *,
+        params: dict[str, str | int],
+    ) -> httpx.Response:
+        last_resp: httpx.Response | None = None
+        for attempt in range(self._max_retries + 1):
+            self._wait_for_ncbi_slot()
+            resp = client.get(url, params=params)
+            last_resp = resp
+            if resp.status_code in (429, 503) and attempt < self._max_retries:
+                retry_after = _parse_retry_after(resp)
+                delay = (
+                    retry_after
+                    if retry_after is not None
+                    else min(self._retry_backoff_seconds * (2**attempt), MAX_RETRY_AFTER_SECONDS)
+                )
+                if delay > 0:
+                    self._sleep(delay)
+                continue
+            resp.raise_for_status()
+            return resp
+        assert last_resp is not None
+        last_resp.raise_for_status()
+        return last_resp
 
     @contextmanager
     def _client(self) -> Generator[httpx.Client]:
@@ -371,7 +463,8 @@ class LiteratureClient:
         return params
 
     def _esearch_pmids(self, client: httpx.Client, term: str, retmax: int) -> list[str]:
-        resp = client.get(
+        resp = self._ncbi_get(
+            client,
             PUBMED_ESEARCH_URL,
             params=self._ncbi_params(
                 {
@@ -383,7 +476,6 @@ class LiteratureClient:
                 }
             ),
         )
-        resp.raise_for_status()
         data = resp.json()
         return list(data.get("esearchresult", {}).get("idlist", []))
 
@@ -407,7 +499,8 @@ class LiteratureClient:
                 missing.append(pmid)
 
         if missing:
-            resp = client.get(
+            resp = self._ncbi_get(
+                client,
                 PUBMED_EFETCH_URL,
                 params=self._ncbi_params(
                     {
@@ -417,7 +510,6 @@ class LiteratureClient:
                     }
                 ),
             )
-            resp.raise_for_status()
             fetched = parse_pubmed_xml(resp.text)
             for paper in fetched:
                 self.db.cache_paper(paper)
@@ -578,7 +670,8 @@ class LiteratureClient:
                     "paper": _strip_full_text(paper) if paper is not None else None,
                 }
 
-            resp = client.get(
+            resp = self._ncbi_get(
+                client,
                 PUBMED_EFETCH_URL,
                 params=self._ncbi_params(
                     {
@@ -588,7 +681,6 @@ class LiteratureClient:
                     }
                 ),
             )
-            resp.raise_for_status()
             full_text = parse_pmc_full_text_xml(resp.text)
 
             if paper is None:

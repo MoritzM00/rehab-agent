@@ -11,6 +11,10 @@ _PUBMED_URL_RE = re.compile(r"pubmed\.ncbi\.nlm\.nih\.gov/(\d{5,9})", re.IGNOREC
 _DOI_RE = re.compile(r"(10\.\d{4,9}/[^\s\"'<>]+)", re.IGNORECASE)
 
 _PMID_IN_TEXT_RE = re.compile(r"\bpmid\s*[:#]\s*(\d{5,9})\b", re.IGNORECASE)
+_YT_IN_TEXT_RE = re.compile(
+    r"\b(?:yt|youtube)\s*[:#]\s*([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])",
+    re.IGNORECASE,
+)
 _YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _YT_PREFIX_RE = re.compile(r"^(?:yt|youtube)\s*[:#]?\s*([A-Za-z0-9_-]{11})$", re.IGNORECASE)
 
@@ -145,8 +149,8 @@ def canonical_youtube_url(video_id: str, *, start_seconds: int | None = None) ->
     return base
 
 
-def extract_citations_from_text(text: str) -> list[str]:
-    """Extract deduplicated canonical PMID and DOI citations from free text (e.g. video descriptions)."""
+def extract_citations_from_text(text: str, *, include_youtube: bool = False) -> list[str]:
+    """Extract deduplicated canonical PMID, DOI, and optionally YT: citations from free text."""
     if not text:
         return []
 
@@ -159,6 +163,9 @@ def extract_citations_from_text(text: str) -> list[str]:
         doi = match.group(1).rstrip(".,;)]}\"'")
         if doi:
             found.append((match.start(), f"DOI:{doi.lower()}"))
+    if include_youtube:
+        for match in _YT_IN_TEXT_RE.finditer(text):
+            found.append((match.start(), f"YT:{match.group(1)}"))
 
     found.sort(key=lambda item: item[0])
     seen: set[str] = set()

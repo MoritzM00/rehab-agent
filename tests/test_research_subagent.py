@@ -227,6 +227,18 @@ def test_research_guard_budget_and_cancellation(tmp_path: Path) -> None:
     assert isinstance(ev3.cancel_tool, str)
     assert "budget reached" in ev3.cancel_tool
 
+    # One grace call for save_topic_kb is allowed right after the budget if no KB was saved yet.
+    grace_guard = ResearchGuardHook(max_tool_calls=1)
+    g1 = cast(Any, SimpleNamespace(tool_use={"name": "search_pubmed"}, cancel_tool=False))
+    grace_guard.on_before_tool(g1)
+    assert g1.cancel_tool is False
+    g2 = cast(Any, SimpleNamespace(tool_use={"name": "save_topic_kb"}, cancel_tool=False))
+    grace_guard.on_before_tool(g2)
+    assert g2.cancel_tool is False
+    g3 = cast(Any, SimpleNamespace(tool_use={"name": "save_topic_kb"}, cancel_tool=False))
+    grace_guard.on_before_tool(g3)
+    assert isinstance(g3.cancel_tool, str)
+
     # Active cancel_signal raises ResearchCancelledError immediately.
     cancel_signal.set()
     ev4 = cast(Any, SimpleNamespace(tool_use={"name": "search_pubmed"}, cancel_tool=False))

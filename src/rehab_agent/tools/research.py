@@ -24,7 +24,7 @@ from rehab_agent.tools.responses import tool_error, tool_json
 from rehab_agent.tools.youtube import create_youtube_tools
 from rehab_agent.tracing import SimpleTraceHook
 
-MAX_RESEARCH_TOOL_CALLS = 14
+MAX_RESEARCH_TOOL_CALLS = 16
 
 
 class ResearchCancelledError(RuntimeError):
@@ -76,7 +76,15 @@ class ResearchGuardHook(HookProvider):
             raise ResearchCancelledError("Research cancelled by user.")
 
         self.tool_call_count += 1
+        tool_name = (event.tool_use or {}).get("name")
         if self.tool_call_count > self.max_tool_calls:
+            # Allow one final grace call to persist the synthesized Topic KB if not yet saved.
+            if (
+                tool_name == "save_topic_kb"
+                and not self.saved_slugs
+                and self.tool_call_count == self.max_tool_calls + 1
+            ):
+                return
             event.cancel_tool = (
                 f"Research tool-call budget reached ({self.max_tool_calls} calls). "
                 "Stop calling tools and synthesize your final concise research brief now."
