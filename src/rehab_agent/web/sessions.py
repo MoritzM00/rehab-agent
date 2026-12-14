@@ -16,7 +16,12 @@ from strands.session.file_session_manager import FileSessionManager
 from strands.types.exceptions import SessionException
 
 from rehab_agent.cli.sessions import list_saved_sessions
-from rehab_agent.tracing import SimpleTraceHook, read_trace_events, summarize_session_usage
+from rehab_agent.tracing import (
+    SimpleTraceHook,
+    extract_tool_json_error,
+    read_trace_events,
+    summarize_session_usage,
+)
 
 DEFAULT_AGENT_ID = "rehab_agent"
 _VALID_SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,120}$")
@@ -87,7 +92,7 @@ def _preview_text(value: object, max_chars: int = 360) -> str:
     return collapsed[:max_chars].rstrip() + "..."
 
 
-def _extract_tool_result_preview(tool_result: Mapping[str, Any]) -> str:
+def _extract_tool_result_raw_text(tool_result: Mapping[str, Any]) -> str:
     content = tool_result.get("content")
     if isinstance(content, list):
         parts: list[str] = []
@@ -98,20 +103,71 @@ def _extract_tool_result_preview(tool_result: Mapping[str, Any]) -> str:
                 parts.append(_preview_text(block["json"], max_chars=360))
             else:
                 parts.append(str(block))
-        return _preview_text("\n".join(parts), max_chars=360)
+        return "\n".join(parts)
     return _preview_text(tool_result, max_chars=360)
 
 
-def _trace_tool_index(trace_file: Path) -> dict[str, dict[str, Any]]:
-    """Index tool_end trace metadata (duration_ms, status, error, result_preview) by tool_use_id."""
+def _extract_tool_result_preview(tool_result: Mapping[str, Any]) -> str:
+    return _preview_text(_extract_tool_result_raw_text(tool_result), max_chars=360)
+
+
+def _index_trace_tools(
+    trace_file: Path,
+) -> tuple[dict[str, dict[str, Any]], dict[str, list[ToolCallRecord]]]:
+    """Index tool_end metadata by tool_use_id and nested sub-agent calls under their parent tool."""
     index: dict[str, dict[str, Any]] = {}
+    subagent_by_parent: dict[str, list[ToolCallRecord]] = {}
+    subagent_records_by_id: dict[str, ToolCallRecord] = {}
+    active_parents: list[str] = []
+
     for ev in read_trace_events(trace_file, limit=None):
-        if ev.get("event") != "tool_end":
-            continue
-        tool_use_id = ev.get("tool_use_id")
-        if isinstance(tool_use_id, str) and tool_use_id:
-            index[tool_use_id] = ev
-    return index
+        ev_type = ev.get("event")
+        is_subagent = bool(ev.get("is_subagent", False))
+        tuid = ev.get("tool_use_id")
+        tuid_str = tuid if isinstance(tuid, str) else ""
+
+        if ev_type == "tool_start":
+            if not is_subagent:
+                if tuid_str:
+                    active_parents.append(tuid_str)
+            elif active_parents:
+                parent_id = active_parents[-1]
+                agent_label = str(ev.get("agent", "subagent"))
+                raw_name = str(ev.get("tool_name", "unknown_tool"))
+                raw_input = ev.get("tool_input", {})
+                tinput = raw_input if isinstance(raw_input, dict) else {"value": raw_input}
+                rec: ToolCallRecord = {
+                    "tool_use_id": tuid_str,
+                    "tool_name": f"{agent_label}:{raw_name}",
+                    "tool_input": tinput,
+                    "status": "ok",
+                    "duration_ms": None,
+                    "error": None,
+                    "result_preview": "",
+                }
+                subagent_by_parent.setdefault(parent_id, []).append(rec)
+                if tuid_str:
+                    subagent_records_by_id[tuid_str] = rec
+        elif ev_type == "tool_end":
+            if tuid_str:
+                index[tuid_str] = ev
+            if not is_subagent:
+                if tuid_str in active_parents:
+                    active_parents.remove(tuid_str)
+            elif tuid_str and tuid_str in subagent_records_by_id:
+                rec = subagent_records_by_id[tuid_str]
+                raw_duration = ev.get("duration_ms")
+                rec["duration_ms"] = (
+                    float(raw_duration) if isinstance(raw_duration, (int, float)) else None
+                )
+                raw_preview = str(ev.get("result_preview", ""))
+                raw_error = ev.get("error") or extract_tool_json_error(raw_preview)
+                rec["error"] = str(raw_error) if raw_error else None
+                trace_status = str(ev.get("status", "ok")).lower()
+                rec["status"] = "error" if rec["error"] or trace_status == "error" else "ok"
+                rec["result_preview"] = raw_preview
+
+    return index, subagent_by_parent
 
 
 def load_session_history(
@@ -132,7 +188,7 @@ def load_session_history(
     except (SessionException, FileNotFoundError, ValueError):
         return []
 
-    trace_index = _trace_tool_index(traces_dir / f"trace_{validated_id}.jsonl")
+    trace_index, subagent_by_parent = _index_trace_tools(traces_dir / f"trace_{validated_id}.jsonl")
     turns: list[ChatMessage] = []
     tool_calls_by_id: dict[str, ToolCallRecord] = {}
 
@@ -155,9 +211,16 @@ def load_session_history(
                     if tuid and tuid in tool_calls_by_id:
                         record = tool_calls_by_id[tuid]
                         raw_status = str(tr.get("status", "ok")).lower()
-                        record["status"] = "error" if raw_status == "error" else "ok"
+                        raw_text = _extract_tool_result_raw_text(tr)
+                        json_error = extract_tool_json_error(raw_text)
+                        if json_error and not record["error"]:
+                            record["error"] = json_error
+                        if raw_status == "error" or record["error"]:
+                            record["status"] = "error"
+                        else:
+                            record["status"] = "ok"
                         if not record["result_preview"]:
-                            record["result_preview"] = _extract_tool_result_preview(tr)
+                            record["result_preview"] = _preview_text(raw_text, max_chars=360)
                 elif "text" in block and isinstance(block["text"], str):
                     stripped = block["text"].strip()
                     if stripped:
@@ -213,6 +276,9 @@ def load_session_history(
                     new_tool_calls.append(tc)
                     if tuid:
                         tool_calls_by_id[tuid] = tc
+                        nested_calls = subagent_by_parent.get(tuid)
+                        if nested_calls:
+                            new_tool_calls.extend(nested_calls)
 
             combined_text = "\n\n".join(text_parts)
             if not combined_text and not new_tool_calls:

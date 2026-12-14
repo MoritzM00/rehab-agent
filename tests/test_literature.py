@@ -357,3 +357,75 @@ def test_fetch_paper_full_text_unavailable_for_paywalled_or_restricted_xml(tmp_p
     assert res_restricted["source"] == "pmc"
     assert res_restricted["pmcid"] == "PMC7654321"
     client2.close()
+
+
+def test_ncbi_rate_limiting_and_429_retry(tmp_path: Path) -> None:
+    from rehab_agent.clients.literature import LiteratureClient
+
+    db = RehabDatabase(tmp_path / "rehab.db")
+    sleeps: list[float] = []
+    attempts = {"esearch": 0, "efetch": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "esearch.fcgi" in url:
+            attempts["esearch"] += 1
+            if attempts["esearch"] == 1:
+                return httpx.Response(429, headers={"Retry-After": "1"})
+            return httpx.Response(200, json={"esearchresult": {"idlist": ["32456789"]}})
+        if "efetch.fcgi" in url:
+            attempts["efetch"] += 1
+            if attempts["efetch"] == 1:
+                return httpx.Response(429)
+            return httpx.Response(200, text=SAMPLE_PUBMED_XML)
+        return httpx.Response(404)
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    lit_client = LiteratureClient(
+        db,
+        http_client=http_client,
+        min_request_interval=0.35,
+        max_retries=2,
+        retry_backoff_seconds=0.5,
+        sleep_fn=sleeps.append,
+    )
+    tools = {t.tool_name: t for t in create_literature_tools(db, client=lit_client)}
+
+    res = json.loads(
+        tools["search_pubmed"](query="patellar tendinopathy", prioritize_reviews=False)
+    )
+    assert res["status"] == "ok"
+    assert res["count"] == 1
+    assert attempts == {"esearch": 2, "efetch": 2}
+    # Retry-After=1.0 for esearch 429, backoff=0.5 for efetch 429, plus rate-limit spacing sleeps.
+    assert 1.0 in sleeps
+    assert 0.5 in sleeps
+    assert any(0 < s <= 0.35 for s in sleeps)
+    http_client.close()
+
+
+def test_ncbi_429_exhausts_retries_and_returns_tool_error(tmp_path: Path) -> None:
+    from rehab_agent.clients.literature import LiteratureClient
+
+    db = RehabDatabase(tmp_path / "rehab.db")
+    calls = {"count": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["count"] += 1
+        return httpx.Response(429)
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    lit_client = LiteratureClient(
+        db,
+        http_client=http_client,
+        min_request_interval=0.0,
+        max_retries=2,
+        retry_backoff_seconds=0.0,
+    )
+    tools = {t.tool_name: t for t in create_literature_tools(db, client=lit_client)}
+
+    res = json.loads(tools["fetch_paper_details"](identifier="PMID:32456789"))
+    assert res["status"] == "error"
+    assert "429" in res["error"]
+    assert calls["count"] == 3
+    http_client.close()

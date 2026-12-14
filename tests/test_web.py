@@ -644,3 +644,175 @@ def test_chat_sse_streams_subagent_tools_and_keeps_main_stop_reason(tmp_path: Pa
     assert totals["latest_context_size"] == 800
     assert totals["subagent_tokens"] == 4300
     assert totals["total_tokens"] == 5300
+
+
+def test_load_session_history_restores_subagent_tools_and_json_errors(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    session_id = "research-reload"
+    manager = FileSessionManager(session_id=session_id, storage_dir=str(settings.sessions_dir))
+    manager.create_agent(
+        session_id,
+        SessionAgent(agent_id=DEFAULT_AGENT_ID, state={}, conversation_manager_state={}),
+    )
+
+    raw_messages: list[dict[str, Any]] = [
+        {"role": "user", "content": [{"text": "patellar tendinopathy"}]},
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "toolUse": {
+                        "toolUseId": "tu-parent",
+                        "name": "research_topic",
+                        "input": {"topic": "patellar tendinopathy"},
+                    }
+                }
+            ],
+        },
+        {
+            "role": "user",
+            "content": [
+                {
+                    "toolResult": {
+                        "toolUseId": "tu-parent",
+                        "status": "success",
+                        "content": [{"text": '{"status": "ok", "kb_slug": "patellar"}'}],
+                    }
+                }
+            ],
+        },
+        {"role": "assistant", "content": [{"text": "Evidence summary ready."}]},
+    ]
+    for idx, msg in enumerate(raw_messages):
+        manager.create_message(
+            session_id,
+            DEFAULT_AGENT_ID,
+            SessionMessage.from_message(cast(Any, msg), idx),
+        )
+
+    parent_hook = SimpleTraceHook(
+        session_id=session_id,
+        traces_dir=settings.traces_dir,
+        show_in_cli=False,
+    )
+    child_hook = parent_hook.create_child_hook(agent_name="researcher")
+
+    parent_hook.on_before_tool(
+        cast(
+            Any,
+            SimpleNamespace(
+                tool_use={
+                    "toolUseId": "tu-parent",
+                    "name": "research_topic",
+                    "input": {"topic": "patellar tendinopathy"},
+                }
+            ),
+        )
+    )
+    child_hook.on_before_tool(
+        cast(
+            Any,
+            SimpleNamespace(
+                tool_use={
+                    "toolUseId": "tu-sub-err",
+                    "name": "search_pubmed",
+                    "input": {"query": "patellar"},
+                }
+            ),
+        )
+    )
+    child_hook.on_after_tool(
+        cast(
+            Any,
+            SimpleNamespace(
+                tool_use={"toolUseId": "tu-sub-err", "name": "search_pubmed"},
+                duration=0.31,
+                result={
+                    "status": "success",
+                    "content": [{"text": '{"status": "error", "error": "429 Too Many Requests"}'}],
+                },
+                exception=None,
+            ),
+        )
+    )
+    parent_hook.on_after_tool(
+        cast(
+            Any,
+            SimpleNamespace(
+                tool_use={"toolUseId": "tu-parent", "name": "research_topic"},
+                duration=1.2,
+                result={"status": "success", "content": [{"text": '{"status": "ok"}'}]},
+                exception=None,
+            ),
+        )
+    )
+
+    history = load_session_history(settings.sessions_dir, settings.traces_dir, session_id)
+    assert len(history) == 2
+    tool_calls = history[1]["tool_calls"]
+    assert [tc["tool_name"] for tc in tool_calls] == ["research_topic", "researcher:search_pubmed"]
+    assert tool_calls[0]["status"] == "ok"
+    assert tool_calls[1]["status"] == "error"
+    assert tool_calls[1]["error"] == "429 Too Many Requests"
+
+
+def test_web_markdown_renders_nested_and_loose_ordered_lists() -> None:
+    import shutil
+    import subprocess
+
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        pytest.skip("Node.js not available in test environment")
+
+    markdown_js = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "rehab_agent"
+        / "web"
+        / "static"
+        / "markdown.js"
+    )
+    script = """
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+
+const { renderMarkdown } = await import(pathToFileURL(process.argv[1]).href);
+
+// Ordered list with nested bullet points stays a single <ol> with nested <ul>s.
+const nestedMd = [
+  "1. **Stage 1: Isometrics**",
+  "   - Used for pain relief.",
+  "   - Holds at ~60 deg.",
+  "2. **Stage 2: HSR**",
+  "   - Progressive heavy slow loading.",
+  "3. **Stage 3: Plyometrics**",
+  "   - Energy storage drills.",
+].join("\\n");
+const nestedHtml = renderMarkdown(nestedMd);
+assert.equal((nestedHtml.match(/<ol\\b/g) || []).length, 1);
+assert.equal((nestedHtml.match(/<ul>/g) || []).length, 3);
+assert.ok(nestedHtml.includes("<strong>Stage 1: Isometrics</strong><ul><li>Used for pain relief.</li>"));
+assert.ok(nestedHtml.includes("<strong>Stage 2: HSR</strong><ul><li>Progressive heavy slow loading.</li>"));
+
+// Loose ordered list with blank lines stays a single <ol>.
+const looseHtml = renderMarkdown("1. First\\n\\n2. Second\\n\\n3. Third");
+assert.equal(looseHtml, "<ol><li>First</li><li>Second</li><li>Third</li></ol>");
+
+// Explicit non-1 start preserves start attribute.
+const startHtml = renderMarkdown("3. Third\\n4. Fourth");
+assert.equal(startHtml, '<ol start="3"><li>Third</li><li>Fourth</li></ol>');
+
+// Deep 3-level nesting works cleanly.
+const deepHtml = renderMarkdown("1. Outer\\n   - Mid\\n     1. Inner A\\n     2. Inner B\\n2. Outer 2");
+assert.equal(
+  deepHtml,
+  "<ol><li>Outer<ul><li>Mid<ol><li>Inner A</li><li>Inner B</li></ol></li></ul></li><li>Outer 2</li></ol>"
+);
+"""
+    proc = subprocess.run(
+        [node_bin, "--input-type=module", "-e", script, str(markdown_js)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Node markdown test failed:\n{proc.stderr}\n{proc.stdout}"

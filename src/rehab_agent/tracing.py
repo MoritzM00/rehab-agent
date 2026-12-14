@@ -62,6 +62,23 @@ def _preview_text(value: object, max_chars: int = 240) -> str:
     return text[:max_chars].rstrip() + "..."
 
 
+def extract_tool_json_error(result_text: str) -> str | None:
+    """Detect structured JSON tool error payloads ({"status": "error", "error": "..."})."""
+    stripped = result_text.strip()
+    if not stripped.startswith("{"):
+        return None
+    try:
+        payload = json.loads(stripped)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    if str(payload.get("status", "")).lower() != "error":
+        return None
+    err = payload.get("error") or payload.get("message") or "Tool returned error status."
+    return str(err)
+
+
 def _extract_tool_result_text(result: object) -> str:
     if not isinstance(result, dict):
         return _preview_text(result)
@@ -188,9 +205,11 @@ class SimpleTraceHook(HookProvider):
         tool_use_id = tool_use.get("toolUseId", "")
         duration_ms = round(float(event.duration) * 1000, 1) if event.duration is not None else None
         result_text = _extract_tool_result_text(event.result)
+        json_error = None if event.exception else extract_tool_json_error(result_text)
+        error_msg = str(event.exception) if event.exception else json_error
         status = (
             "error"
-            if event.exception
+            if error_msg is not None
             else (event.result.get("status", "ok") if isinstance(event.result, dict) else "ok")
         )
 
@@ -201,7 +220,7 @@ class SimpleTraceHook(HookProvider):
                 "tool_name": tool_name,
                 "status": status,
                 "duration_ms": duration_ms,
-                "error": str(event.exception) if event.exception else None,
+                "error": error_msg,
                 "result_preview": _preview_text(result_text, max_chars=400),
             }
         )
@@ -209,9 +228,10 @@ class SimpleTraceHook(HookProvider):
         if self.show_in_cli:
             dur_str = f"{duration_ms:.0f}ms" if duration_ms is not None else ""
             indent = "      " if self.is_subagent else "    "
-            if event.exception:
+            if error_msg is not None:
+                err_preview = _preview_text(error_msg, max_chars=160)
                 self.console.print(
-                    f"{indent}[red]x {tool_name} failed ({dur_str}): {event.exception}[/red]"
+                    f"{indent}[red]x {tool_name} failed ({dur_str}): {err_preview}[/red]"
                 )
             else:
                 self.console.print(
