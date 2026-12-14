@@ -1,0 +1,111 @@
+"""Offline security tests for local Web UI host, origin, CSP, and cache headers."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from rehab_agent.config import Settings
+from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.tracing import SimpleTraceHook
+from rehab_agent.web.app import create_web_app
+from rehab_agent.web.server import allowed_hosts_for_bind
+
+
+def test_web_dns_rebinding_origin_csp_and_sse_no_store(tmp_path: Path) -> None:
+    settings = Settings(
+        gemini_api_key="test-key",
+        gemini_model_id="gemini-test",
+        data_dir=tmp_path / "data",
+    )
+    settings.ensure_dirs()
+    db = RehabDatabase(settings.db_path)
+
+    class SimpleAgent:
+        async def stream_async(
+            self,
+            prompt: Any = None,
+            *,
+            cancel_signal: threading.Event | None = None,
+            **kwargs: Any,
+        ) -> AsyncIterator[Any]:
+            yield {"data": "hello"}
+
+    def fake_factory(session_id: str) -> tuple[SimpleAgent, SimpleTraceHook]:
+        hook = SimpleTraceHook(
+            session_id=session_id,
+            traces_dir=settings.traces_dir,
+            show_in_cli=False,
+        )
+        return SimpleAgent(), hook
+
+    assert allowed_hosts_for_bind("127.0.0.1") == ("127.0.0.1", "localhost", "::1")
+    assert allowed_hosts_for_bind("0.0.0.0") == ("*",)
+    assert "192.168.1.5" in allowed_hosts_for_bind("192.168.1.5")
+
+    app = create_web_app(
+        settings=settings,
+        db=db,
+        agent_factory=fake_factory,
+        allowed_hosts=("127.0.0.1", "localhost", "::1"),
+    )
+    client = TestClient(app, base_url="http://127.0.0.1:8000")
+
+    # DNS rebinding attempt with foreign Host header is blocked.
+    rebinding = client.get("/api/health", headers={"Host": "attacker.example:8000"})
+    assert rebinding.status_code == 403
+
+    # Cross-site and cross-origin API requests are blocked.
+    cross_site = client.get("/api/health", headers={"Sec-Fetch-Site": "cross-site"})
+    assert cross_site.status_code == 403
+
+    cross_origin = client.post(
+        "/api/sessions/s1/command",
+        json={"command": "/kb"},
+        headers={"Origin": "http://evil.example:8000"},
+    )
+    assert cross_origin.status_code == 403
+
+    wrong_port_origin = client.post(
+        "/api/sessions/s1/command",
+        json={"command": "/kb"},
+        headers={"Origin": "http://127.0.0.1:9999"},
+    )
+    assert wrong_port_origin.status_code == 403
+
+    # Same-origin local request succeeds with hardened CSP and no path leak in /kb.
+    kb_resp = client.post(
+        "/api/sessions/s1/command",
+        json={"command": "/kb"},
+        headers={"Origin": "http://127.0.0.1:8000", "Sec-Fetch-Site": "same-origin"},
+    )
+    assert kb_resp.status_code == 200
+    assert str(settings.kb_dir) not in kb_resp.json()["markdown"]
+    csp = kb_resp.headers["content-security-policy"]
+    assert "base-uri 'none'" in csp
+    assert "form-action 'none'" in csp
+
+    # SSE chat response sends Cache-Control: no-cache, no-store.
+    chat_resp = client.post(
+        "/api/sessions/s1/chat",
+        json={"message": "hi"},
+        headers={"Origin": "http://127.0.0.1:8000"},
+    )
+    assert chat_resp.status_code == 200
+    assert "no-store" in chat_resp.headers["cache-control"].lower()
+    assert "no-cache" in chat_resp.headers["cache-control"].lower()
+
+    # Agent initialization 500 does not leak raw internal exception details.
+    def broken_factory(session_id: str) -> tuple[SimpleAgent, SimpleTraceHook]:
+        raise RuntimeError("/Users/secret/path/internal.db failed")
+
+    broken_client = TestClient(
+        create_web_app(settings=settings, db=db, agent_factory=broken_factory)
+    )
+    init_err = broken_client.post("/api/sessions/s1/chat", json={"message": "hi"})
+    assert init_err.status_code == 500
+    assert "/Users/secret" not in init_err.json()["detail"]

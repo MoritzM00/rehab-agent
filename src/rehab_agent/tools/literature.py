@@ -10,7 +10,7 @@ from strands.tools.decorator import DecoratedFunctionTool
 
 from rehab_agent.clients.literature import LiteratureClient
 from rehab_agent.storage.db import RehabDatabase
-from rehab_agent.tools.responses import tool_error, tool_json
+from rehab_agent.tools.responses import format_http_error, tool_error, tool_json
 
 
 def create_literature_tools(
@@ -58,7 +58,7 @@ def create_literature_tools(
         except ValueError as exc:
             return tool_error(str(exc))
         except httpx.HTTPError as exc:
-            return tool_error(f"PubMed HTTP error: {exc}")
+            return tool_error(f"PubMed HTTP error: {format_http_error(exc)}")
         except ET.ParseError as exc:
             return tool_error(f"Failed to parse PubMed XML: {exc}")
 
@@ -80,7 +80,7 @@ def create_literature_tools(
         except ValueError as exc:
             return tool_error(str(exc))
         except httpx.HTTPError as exc:
-            return tool_error(f"Literature lookup HTTP error: {exc}")
+            return tool_error(f"Literature lookup HTTP error: {format_http_error(exc)}")
         except ET.ParseError as exc:
             return tool_error(f"Failed to parse PubMed XML: {exc}")
 
@@ -111,7 +111,7 @@ def create_literature_tools(
         except ValueError as exc:
             return tool_error(str(exc))
         except httpx.HTTPError as exc:
-            return tool_error(f"PMC full-text HTTP error: {exc}")
+            return tool_error(f"PMC full-text HTTP error: {format_http_error(exc)}")
         except ET.ParseError as exc:
             return tool_error(f"Failed to parse PMC XML: {exc}")
 

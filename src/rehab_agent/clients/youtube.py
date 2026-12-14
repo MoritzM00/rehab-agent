@@ -203,14 +203,18 @@ class YouTubeClient:
             )
         return self.api_key
 
+    def _api_headers(self) -> dict[str, str]:
+        return {"X-Goog-Api-Key": self._require_api_key()}
+
     def _lookup_channel_id_by_handle(self, client: httpx.Client, handle: str) -> str | None:
-        api_key = self._require_api_key()
+        headers = self._api_headers()
         clean_handle = handle.strip().lstrip("@")
         if not clean_handle:
             return None
         resp = client.get(
             YOUTUBE_CHANNELS_URL,
-            params={"part": "id,snippet", "forHandle": clean_handle, "key": api_key},
+            params={"part": "id,snippet", "forHandle": clean_handle},
+            headers=headers,
         )
         resp.raise_for_status()
         items = resp.json().get("items") or []
@@ -219,7 +223,7 @@ class YouTubeClient:
         return str(items[0].get("id") or "").strip() or None
 
     def _lookup_channel_id_by_name(self, client: httpx.Client, name: str) -> str | None:
-        api_key = self._require_api_key()
+        headers = self._api_headers()
         clean_name = name.strip()
         if not clean_name:
             return None
@@ -230,8 +234,8 @@ class YouTubeClient:
                 "type": "channel",
                 "q": clean_name,
                 "maxResults": 1,
-                "key": api_key,
             },
+            headers=headers,
         )
         resp.raise_for_status()
         items = resp.json().get("items") or []
@@ -321,7 +325,7 @@ class YouTubeClient:
         max_results: int,
         channel_id: str | None = None,
     ) -> list[str]:
-        api_key = self._require_api_key()
+        headers = self._api_headers()
         params: dict[str, str | int] = {
             "part": "snippet",
             "type": "video",
@@ -329,12 +333,11 @@ class YouTubeClient:
             "maxResults": max_results,
             "relevanceLanguage": "en",
             "safeSearch": "strict",
-            "key": api_key,
         }
         if channel_id:
             params["channelId"] = channel_id
 
-        resp = client.get(YOUTUBE_SEARCH_URL, params=params)
+        resp = client.get(YOUTUBE_SEARCH_URL, params=params, headers=headers)
         resp.raise_for_status()
         items = resp.json().get("items") or []
         ids: list[str] = []
@@ -351,14 +354,14 @@ class YouTubeClient:
     ) -> list[VideoRecord]:
         if not video_ids:
             return []
-        api_key = self._require_api_key()
+        headers = self._api_headers()
         resp = client.get(
             YOUTUBE_VIDEOS_URL,
             params={
                 "part": "snippet,contentDetails",
                 "id": ",".join(video_ids),
-                "key": api_key,
             },
+            headers=headers,
         )
         resp.raise_for_status()
         by_id: dict[str, VideoRecord] = {}

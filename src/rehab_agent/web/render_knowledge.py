@@ -19,7 +19,7 @@ def render_kb_list_md(kb: TopicKnowledgeBase) -> str:
     """Render saved Topic Knowledge Bases as a Markdown table."""
     topics = kb.list_topics()
     if not topics:
-        return f"No Topic Knowledge Bases saved yet in `{kb.kb_dir}`."
+        return "No Topic Knowledge Bases saved yet."
 
     lines = [
         "| Slug | Topic | Rev | Evidence Tier | Sources | Verified | Status |",

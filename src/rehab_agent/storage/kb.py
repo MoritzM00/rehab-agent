@@ -375,7 +375,9 @@ class TopicKnowledgeBase:
             )
 
         stripped_body = _strip_existing_verified_sources_section(clean_body)
-        inline_citations = extract_citations_from_text(stripped_body, include_youtube=True)
+        inline_citations = extract_citations_from_text(
+            stripped_body, include_youtube=True, include_pmcid=True
+        )
         if inline_citations:
             _, _, unverified_inline = self.db.resolve_verified_sources(inline_citations)
             if unverified_inline:

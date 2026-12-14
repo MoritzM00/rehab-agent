@@ -35,6 +35,16 @@ def build_web_url(host: str, port: int, session: str | None = None) -> str:
     return base
 
 
+def allowed_hosts_for_bind(host: str) -> tuple[str, ...]:
+    """Compute allowed HTTP Host headers for the configured uvicorn bind address."""
+    cleaned = host.strip().lower().strip("[]")
+    if cleaned in ("0.0.0.0", "::", ""):
+        return ("*",)
+    if cleaned in _LOOPBACK_HOSTS:
+        return ("127.0.0.1", "localhost", "::1")
+    return ("127.0.0.1", "localhost", "::1", cleaned)
+
+
 def start_web_server(
     *,
     host: str = "127.0.0.1",
@@ -48,7 +58,11 @@ def start_web_server(
     settings.ensure_dirs()
     db = RehabDatabase(settings.db_path)
 
-    app = create_web_app(settings=settings, db=db)
+    app = create_web_app(
+        settings=settings,
+        db=db,
+        allowed_hosts=allowed_hosts_for_bind(host),
+    )
     url = build_web_url(host, port, session=session)
 
     lines = [

@@ -8,13 +8,26 @@ from urllib.parse import parse_qs, urlparse
 
 _PMID_RE = re.compile(r"^(?:pmid\s*[:#]?\s*)?(\d{5,9})$", re.IGNORECASE)
 _PUBMED_URL_RE = re.compile(r"pubmed\.ncbi\.nlm\.nih\.gov/(\d{5,9})", re.IGNORECASE)
-_DOI_RE = re.compile(r"(10\.\d{4,9}/[^\s\"'<>]+)", re.IGNORECASE)
+_DOI_RE = re.compile(r"(10\.\d{4,9}/[^\s\"'<>`]+)", re.IGNORECASE)
+_PMCID_RE = re.compile(r"\bPMC(\d+)\b", re.IGNORECASE)
+_PMCID_IN_TEXT_RE = re.compile(r"\bPMC(\d{4,10})\b", re.IGNORECASE)
+_PMC_URL_RE = re.compile(
+    r"(?:pmc\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov/pmc)/articles/(PMC\d{4,10})",
+    re.IGNORECASE,
+)
 
-_PMID_IN_TEXT_RE = re.compile(r"\bpmid\s*[:#]\s*(\d{5,9})\b", re.IGNORECASE)
+_PMID_IN_TEXT_RE = re.compile(r"\bpmid\s*(?:[:#]\s*|\s+)(\d{5,9})\b", re.IGNORECASE)
 _YT_IN_TEXT_RE = re.compile(
     r"\b(?:yt|youtube)\s*[:#]\s*([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])",
     re.IGNORECASE,
 )
+_YT_URL_IN_TEXT_RE = re.compile(
+    r"(?:https?://)?(?:www\.|m\.|music\.)?"
+    r"(?:youtube\.com/(?:watch\?[^\s)\]>\"'`]+|(?:shorts|embed|live|v)/[A-Za-z0-9_-]{11})"
+    r"|youtu\.be/[A-Za-z0-9_-]{11})",
+    re.IGNORECASE,
+)
+_DOI_TRAILING_PUNCT = ".,;)]}\"'`*:"
 _YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _YT_PREFIX_RE = re.compile(r"^(?:yt|youtube)\s*[:#]?\s*([A-Za-z0-9_-]{11})$", re.IGNORECASE)
 _YT_PREFIX_AT_TS_RE = re.compile(
@@ -36,6 +49,21 @@ _YT_HOSTS = frozenset(
 )
 
 
+def _clean_doi(raw_doi: str) -> str | None:
+    doi = raw_doi.rstrip(_DOI_TRAILING_PUNCT).lower()
+    if not doi or ".." in doi.split("/"):
+        return None
+    return doi
+
+
+def parse_pmcid(raw: str) -> str | None:
+    """Extract and normalize a PubMed Central ID (e.g., 'PMC7654321') from an ID or URL."""
+    match = _PMCID_RE.search(raw.strip())
+    if not match:
+        return None
+    return f"PMC{match.group(1)}"
+
+
 def parse_identifier(raw: str) -> tuple[str, str] | None:
     """Normalize a PMID, PubMed URL, DOI, or DOI URL into ('pmid'|'doi', clean_value)."""
     text = raw.strip()
@@ -52,8 +80,9 @@ def parse_identifier(raw: str) -> tuple[str, str] | None:
 
     doi_match = _DOI_RE.search(text)
     if doi_match:
-        doi = doi_match.group(1).rstrip(".,;)]}")
-        return ("doi", doi.lower())
+        doi = _clean_doi(doi_match.group(1))
+        if doi:
+            return ("doi", doi)
 
     return None
 
@@ -111,7 +140,7 @@ def parse_youtube_video_ref(raw: str, *, allow_bare_id: bool = False) -> tuple[s
         return None
 
     candidate_url = text
-    if not candidate_url.startswith(("http://", "https://")) and (
+    if not candidate_url.lower().startswith(("http://", "https://")) and (
         "youtube.com/" in candidate_url.lower() or "youtu.be/" in candidate_url.lower()
     ):
         candidate_url = f"https://{candidate_url}"
@@ -141,13 +170,13 @@ def parse_youtube_video_id(raw: str, *, allow_bare_id: bool = False) -> str | No
         return text
 
     candidate_url = text
-    if not candidate_url.startswith(("http://", "https://")) and (
+    if not candidate_url.lower().startswith(("http://", "https://")) and (
         "youtube.com/" in candidate_url.lower() or "youtu.be/" in candidate_url.lower()
     ):
         candidate_url = f"https://{candidate_url}"
 
     parsed = urlparse(candidate_url)
-    host = parsed.netloc.lower()
+    host = (parsed.hostname or "").lower()
     if host not in _YT_HOSTS:
         return None
 
@@ -169,11 +198,13 @@ def parse_youtube_video_id(raw: str, *, allow_bare_id: bool = False) -> str | No
     return None
 
 
-def parse_source_identifier(raw: str) -> tuple[Literal["pmid", "doi", "youtube"], str] | None:
-    """Normalize any supported verified source citation (PMID, DOI, or YouTube URL/YT:ID)."""
-    yt_id = parse_youtube_video_id(raw, allow_bare_id=False)
-    if yt_id is not None:
-        return ("youtube", yt_id)
+def parse_source_identifier(
+    raw: str,
+) -> tuple[Literal["pmid", "doi", "pmcid", "youtube"], str] | None:
+    """Normalize any supported verified source citation (PMID, DOI, PMCID, or YouTube URL/YT:ID)."""
+    yt_ref = parse_youtube_video_ref(raw, allow_bare_id=False)
+    if yt_ref is not None:
+        return ("youtube", yt_ref[0])
 
     paper_parsed = parse_identifier(raw)
     if paper_parsed is not None:
@@ -181,6 +212,10 @@ def parse_source_identifier(raw: str) -> tuple[Literal["pmid", "doi", "youtube"]
         if id_type == "pmid":
             return ("pmid", clean_id)
         return ("doi", clean_id)
+
+    pmcid = parse_pmcid(raw)
+    if pmcid is not None:
+        return ("pmcid", pmcid)
 
     return None
 
@@ -224,8 +259,13 @@ def canonical_youtube_url(video_id: str, *, start_seconds: int | None = None) ->
     return base
 
 
-def extract_citations_from_text(text: str, *, include_youtube: bool = False) -> list[str]:
-    """Extract deduplicated canonical PMID, DOI, and optionally YT: citations from free text."""
+def extract_citations_from_text(
+    text: str,
+    *,
+    include_youtube: bool = False,
+    include_pmcid: bool = False,
+) -> list[str]:
+    """Extract deduplicated canonical PMID, DOI, and optionally PMCID / YT: citations from text."""
     if not text:
         return []
 
@@ -235,12 +275,22 @@ def extract_citations_from_text(text: str, *, include_youtube: bool = False) -> 
     for match in _PMID_IN_TEXT_RE.finditer(text):
         found.append((match.start(), f"PMID:{match.group(1)}"))
     for match in _DOI_RE.finditer(text):
-        doi = match.group(1).rstrip(".,;)]}\"'")
+        doi = _clean_doi(match.group(1))
         if doi:
-            found.append((match.start(), f"DOI:{doi.lower()}"))
+            found.append((match.start(), f"DOI:{doi}"))
+    if include_pmcid:
+        for match in _PMC_URL_RE.finditer(text):
+            found.append((match.start(), match.group(1).upper()))
+        for match in _PMCID_IN_TEXT_RE.finditer(text):
+            found.append((match.start(), f"PMC{match.group(1)}"))
     if include_youtube:
         for match in _YT_IN_TEXT_RE.finditer(text):
             found.append((match.start(), f"YT:{match.group(1)}"))
+        for match in _YT_URL_IN_TEXT_RE.finditer(text):
+            raw_url = match.group(0).rstrip(_DOI_TRAILING_PUNCT)
+            vid = parse_youtube_video_id(raw_url, allow_bare_id=False)
+            if vid:
+                found.append((match.start(), f"YT:{vid}"))
 
     found.sort(key=lambda item: item[0])
     seen: set[str] = set()

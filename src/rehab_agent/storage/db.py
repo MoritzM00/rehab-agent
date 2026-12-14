@@ -45,14 +45,19 @@ from rehab_agent.utils.fs import ensure_private_file
 from rehab_agent.utils.identifiers import (
     canonical_paper_url,
     canonical_youtube_url,
+    extract_citations_from_text,
     format_canonical_citation,
     format_youtube_citation,
     parse_identifier,
+    parse_pmcid,
     parse_source_identifier,
     parse_youtube_video_ref,
     slugify_slug,
 )
 from rehab_agent.utils.time import utc_now
+
+VALID_CONDITION_SIDES: frozenset[str] = frozenset({"left", "right", "bilateral", "unspecified"})
+VALID_CONDITION_STATUSES: frozenset[str] = frozenset({"active", "monitoring", "resolved"})
 
 DEFAULT_TRUSTED_CHANNELS: tuple[tuple[str, str, str], ...] = (
     (
@@ -278,28 +283,67 @@ class RehabDatabase:
         *,
         diagnosis: str,
         body_area: str,
-        side: str = "unspecified",
-        onset_notes: str = "",
-        doctor_precautions: str = "",
-        equipment: str = "",
-        status: str = "active",
+        side: str | None = None,
+        onset_notes: str | None = None,
+        doctor_precautions: str | None = None,
+        equipment: str | None = None,
+        status: str | None = None,
         condition_id: int | None = None,
     ) -> ConditionRecord:
-        """Insert a new condition or update an existing one by ID."""
+        """Insert a new condition or update an existing one by ID.
+
+        When updating (`condition_id` is set), optional fields left as ``None`` preserve
+        their existing persisted values so partial updates cannot silently wipe
+        ``doctor_precautions`` or other clinical metadata.
+        """
+        clean_diagnosis = diagnosis.strip()
+        if not clean_diagnosis:
+            raise ValueError("diagnosis cannot be empty.")
+        clean_body_area = body_area.strip()
+        if not clean_body_area:
+            raise ValueError("body_area cannot be empty.")
+
         now = utc_now()
-        fields = (
-            diagnosis.strip(),
-            body_area.strip(),
-            side.strip().lower() or "unspecified",
-            onset_notes.strip(),
-            doctor_precautions.strip(),
-            equipment.strip(),
-            status.strip().lower() or "active",
-        )
 
         with self._connect() as conn:
             if condition_id is not None:
-                self._require_condition(conn, condition_id)
+                existing_row = conn.execute(
+                    "SELECT * FROM conditions WHERE id = ?",
+                    (condition_id,),
+                ).fetchone()
+                if existing_row is None:
+                    raise ValueError(f"Condition ID {condition_id} not found.")
+                clean_side = (
+                    (side.strip().lower() or "unspecified")
+                    if side is not None
+                    else str(existing_row["side"])
+                )
+                clean_status = (
+                    (status.strip().lower() or "active")
+                    if status is not None
+                    else str(existing_row["status"])
+                )
+                if clean_side not in VALID_CONDITION_SIDES:
+                    allowed = ", ".join(sorted(VALID_CONDITION_SIDES))
+                    raise ValueError(f"Invalid side '{side}'. Allowed values: {allowed}.")
+                if clean_status not in VALID_CONDITION_STATUSES:
+                    allowed = ", ".join(sorted(VALID_CONDITION_STATUSES))
+                    raise ValueError(f"Invalid status '{status}'. Allowed values: {allowed}.")
+
+                clean_onset = (
+                    onset_notes.strip()
+                    if onset_notes is not None
+                    else str(existing_row["onset_notes"])
+                )
+                clean_precautions = (
+                    doctor_precautions.strip()
+                    if doctor_precautions is not None
+                    else str(existing_row["doctor_precautions"])
+                )
+                clean_equipment = (
+                    equipment.strip() if equipment is not None else str(existing_row["equipment"])
+                )
+
                 conn.execute(
                     """
                     UPDATE conditions
@@ -313,10 +357,29 @@ class RehabDatabase:
                         updated_at = ?
                     WHERE id = ?
                     """,
-                    (*fields, now, condition_id),
+                    (
+                        clean_diagnosis,
+                        clean_body_area,
+                        clean_side,
+                        clean_onset,
+                        clean_precautions,
+                        clean_equipment,
+                        clean_status,
+                        now,
+                        condition_id,
+                    ),
                 )
                 row_id = condition_id
             else:
+                clean_side = (side.strip().lower() if side is not None else "") or "unspecified"
+                clean_status = (status.strip().lower() if status is not None else "") or "active"
+                if clean_side not in VALID_CONDITION_SIDES:
+                    allowed = ", ".join(sorted(VALID_CONDITION_SIDES))
+                    raise ValueError(f"Invalid side '{side}'. Allowed values: {allowed}.")
+                if clean_status not in VALID_CONDITION_STATUSES:
+                    allowed = ", ".join(sorted(VALID_CONDITION_STATUSES))
+                    raise ValueError(f"Invalid status '{status}'. Allowed values: {allowed}.")
+
                 cursor = conn.execute(
                     """
                     INSERT INTO conditions (
@@ -325,7 +388,17 @@ class RehabDatabase:
                         created_at, updated_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (*fields, now, now),
+                    (
+                        clean_diagnosis,
+                        clean_body_area,
+                        clean_side,
+                        (onset_notes or "").strip(),
+                        (doctor_precautions or "").strip(),
+                        (equipment or "").strip(),
+                        clean_status,
+                        now,
+                        now,
+                    ),
                 )
                 assert cursor.lastrowid is not None
                 row_id = int(cursor.lastrowid)
@@ -383,8 +456,19 @@ class RehabDatabase:
         """Save a new versioned 2-pillar rehab plan for a condition.
 
         When require_verified_sources is True, every provided identifier in cited_sources
-        must match a paper already stored in paper_cache (empty list is allowed).
+        AND every inline citation in understanding_md / action_plan_md must match a paper
+        or video already stored in local paper_cache / video_cache.
         """
+        clean_title = title.strip()
+        if not clean_title:
+            raise ValueError("Plan title cannot be empty.")
+        clean_understanding = understanding_md.strip()
+        if not clean_understanding:
+            raise ValueError("Plan understanding_md cannot be empty.")
+        clean_action_plan = action_plan_md.strip()
+        if not clean_action_plan:
+            raise ValueError("Plan action_plan_md cannot be empty.")
+
         now = utc_now()
         raw_sources = [s.strip() for s in (cited_sources or []) if s and s.strip()]
 
@@ -402,10 +486,43 @@ class RehabDatabase:
                     "fetch_paper_details, search_youtube, or get_youtube_video first."
                 )
 
+            if require_verified_sources:
+                inline_citations = extract_citations_from_text(
+                    f"{clean_understanding}\n{clean_action_plan}",
+                    include_youtube=True,
+                    include_pmcid=True,
+                )
+                if inline_citations:
+                    inline_papers, inline_videos, unverified_inline = (
+                        self._resolve_verified_sources_in_conn(conn, inline_citations)
+                    )
+                    if unverified_inline:
+                        joined_inline = ", ".join(unverified_inline)
+                        raise ValueError(
+                            "Unverified inline citations in plan markdown (not found in local "
+                            f"paper_cache or video_cache): {joined_inline}. Retrieve and verify "
+                            "each source with search_pubmed, fetch_paper_details, search_youtube, "
+                            "or get_youtube_video first."
+                        )
+                    seen_paper_keys = {str(p.get("cache_key", "")) for p in verified_papers}
+                    for paper in inline_papers:
+                        key = str(paper.get("cache_key", ""))
+                        if key and key not in seen_paper_keys:
+                            seen_paper_keys.add(key)
+                            verified_papers.append(paper)
+                    seen_video_ids = {v["video_id"] for v in verified_videos}
+                    for video in inline_videos:
+                        if video["video_id"] not in seen_video_ids:
+                            seen_video_ids.add(video["video_id"])
+                            verified_videos.append(video)
+
             if (verified_papers or verified_videos) and not unverified:
                 stored_sources = [
-                    format_canonical_citation(p.get("pmid"), p.get("doi")) for p in verified_papers
+                    format_canonical_citation(p.get("pmid"), p.get("doi"))
+                    or str(p.get("pmcid") or "")
+                    for p in verified_papers
                 ] + [format_youtube_citation(v["video_id"]) for v in verified_videos]
+                stored_sources = [s for s in stored_sources if s]
             else:
                 stored_sources = raw_sources
 
@@ -426,9 +543,9 @@ class RehabDatabase:
                 (
                     condition_id,
                     next_version,
-                    title.strip(),
-                    understanding_md.strip(),
-                    action_plan_md.strip(),
+                    clean_title,
+                    clean_understanding,
+                    clean_action_plan,
                     json.dumps(stored_sources),
                     now,
                 ),
@@ -776,15 +893,19 @@ class RehabDatabase:
             if not clean:
                 continue
             parsed = parse_identifier(clean)
-            if parsed is None:
-                unverified.append(clean)
-                continue
-            id_type, clean_id = parsed
-            paper = (
-                self._get_cached_paper_in_conn(conn, pmid=clean_id)
-                if id_type == "pmid"
-                else self._get_cached_paper_in_conn(conn, doi=clean_id)
-            )
+            if parsed is not None:
+                id_type, clean_id = parsed
+                paper = (
+                    self._get_cached_paper_in_conn(conn, pmid=clean_id)
+                    if id_type == "pmid"
+                    else self._get_cached_paper_in_conn(conn, doi=clean_id)
+                )
+            else:
+                pmcid = parse_pmcid(clean)
+                if pmcid is None:
+                    unverified.append(clean)
+                    continue
+                paper = self._get_cached_paper_in_conn(conn, pmcid=pmcid)
             if paper is None:
                 unverified.append(clean)
                 continue
@@ -834,11 +955,12 @@ class RehabDatabase:
                     verified_videos.append(video)
                 continue
 
-            paper = (
-                self._get_cached_paper_in_conn(conn, pmid=clean_id)
-                if id_type == "pmid"
-                else self._get_cached_paper_in_conn(conn, doi=clean_id)
-            )
+            if id_type == "pmid":
+                paper = self._get_cached_paper_in_conn(conn, pmid=clean_id)
+            elif id_type == "doi":
+                paper = self._get_cached_paper_in_conn(conn, doi=clean_id)
+            else:
+                paper = self._get_cached_paper_in_conn(conn, pmcid=clean_id)
             if paper is None:
                 unverified.append(clean)
                 continue
@@ -877,6 +999,21 @@ class RehabDatabase:
             ).fetchone()
             if row is not None:
                 return True
+            if title:
+                # Only match by display name/handle for trusted rows whose channel_id
+                # has not yet been resolved, preventing spoofing of resolved channels.
+                row = conn.execute(
+                    """
+                    SELECT 1 FROM trusted_channels
+                    WHERE channel_id = ''
+                      AND (LOWER(name) = LOWER(?) OR LOWER(handle) = LOWER(?))
+                    LIMIT 1
+                    """,
+                    (title, _normalize_handle(title)),
+                ).fetchone()
+                if row is not None:
+                    return True
+            return False
         if title:
             row = conn.execute(
                 """
@@ -1037,8 +1174,20 @@ class RehabDatabase:
         extracted = video.get("extracted_citations") or []
 
         with self._connect() as conn:
-            trusted = bool(video.get("is_trusted_channel")) or self._is_channel_trusted_in_conn(
-                conn, channel_id=channel_id, channel_title=channel_title
+            existing_vid = conn.execute(
+                "SELECT channel_id, channel_title FROM video_cache WHERE video_id = ?",
+                (video_id,),
+            ).fetchone()
+            effective_channel_id = channel_id or (
+                str(existing_vid["channel_id"]) if existing_vid is not None else ""
+            )
+            effective_channel_title = channel_title or (
+                str(existing_vid["channel_title"]) if existing_vid is not None else ""
+            )
+            trusted = self._is_channel_trusted_in_conn(
+                conn,
+                channel_id=effective_channel_id,
+                channel_title=effective_channel_title,
             )
             conn.execute(
                 """
@@ -1392,16 +1541,20 @@ class RehabDatabase:
         cues: list[str],
         slug: str | None = None,
         aliases: list[str] | None = None,
-        target_tissues: str = "",
-        movement_pattern: str = "",
-        equipment: str = "",
+        target_tissues: str | None = None,
+        movement_pattern: str | None = None,
+        equipment: str | None = None,
         regressions: list[str] | None = None,
         progressions: list[str] | None = None,
-        precautions: str = "",
+        precautions: str | None = None,
         demo_videos: list[str] | None = None,
         cited_sources: list[str] | None = None,
     ) -> ExerciseCardRecord:
-        """Create or update a patient-agnostic Exercise Card with strict source verification."""
+        """Create or update a patient-agnostic Exercise Card with strict source verification.
+
+        When updating an existing slug, optional fields left as ``None`` preserve their
+        stored values (including linked ``demo_videos`` and ``cited_sources``).
+        """
         clean_name = name.strip()
         if not clean_name:
             raise ValueError("Exercise name cannot be empty.")
@@ -1418,73 +1571,104 @@ class RehabDatabase:
         clean_slug = slugify_slug(
             slug if slug and slug.strip() else clean_name, label="exercise slug"
         )
-        clean_aliases = _clean_str_list(aliases)
-        clean_regressions = _clean_str_list(regressions)
-        clean_progressions = _clean_str_list(progressions)
         now = utc_now()
 
         with self._connect() as conn:
             # Resolve and strictly verify timestamped demo videos against video_cache.
             resolved_videos: list[tuple[str, int, str]] = []
-            seen_vid_keys: set[tuple[str, int]] = set()
-            unverified_videos: list[str] = []
-            for raw_ref in demo_videos or []:
-                ref = raw_ref.strip()
-                if not ref:
-                    continue
-                parsed = parse_youtube_video_ref(ref, allow_bare_id=False)
-                if parsed is None:
-                    unverified_videos.append(ref)
-                    continue
-                vid, start_sec = parsed
-                cached_vid = self._get_cached_video_in_conn(conn, vid)
-                if cached_vid is None:
-                    unverified_videos.append(ref)
-                    continue
-                duration = cached_vid.get("duration_seconds")
-                if duration is not None and start_sec > duration:
-                    raise ValueError(
-                        f"Timestamp {start_sec}s for YT:{vid} exceeds video duration "
-                        f"({duration}s). Use a valid timestamp returned by get_youtube_video."
-                    )
-                chapter_title = ""
-                if start_sec > 0:
-                    matched_ch = next(
-                        (ch for ch in cached_vid["chapters"] if ch["seconds"] == start_sec),
-                        None,
-                    )
-                    if matched_ch is not None:
-                        chapter_title = matched_ch["title"]
-                key = (vid, start_sec)
-                if key not in seen_vid_keys:
-                    seen_vid_keys.add(key)
-                    resolved_videos.append((vid, start_sec, chapter_title))
+            if demo_videos is not None:
+                seen_vid_keys: set[tuple[str, int]] = set()
+                unverified_videos: list[str] = []
+                for raw_ref in demo_videos:
+                    ref = raw_ref.strip()
+                    if not ref:
+                        continue
+                    parsed = parse_youtube_video_ref(ref, allow_bare_id=False)
+                    if parsed is None:
+                        unverified_videos.append(ref)
+                        continue
+                    vid, start_sec = parsed
+                    cached_vid = self._get_cached_video_in_conn(conn, vid)
+                    if cached_vid is None:
+                        unverified_videos.append(ref)
+                        continue
+                    duration = cached_vid.get("duration_seconds")
+                    if duration is not None and start_sec > duration:
+                        raise ValueError(
+                            f"Timestamp {start_sec}s for YT:{vid} exceeds video duration "
+                            f"({duration}s). Use a valid timestamp returned by get_youtube_video."
+                        )
+                    chapter_title = ""
+                    if start_sec > 0:
+                        matched_ch = next(
+                            (ch for ch in cached_vid["chapters"] if ch["seconds"] == start_sec),
+                            None,
+                        )
+                        if matched_ch is not None:
+                            chapter_title = matched_ch["title"]
+                    key = (vid, start_sec)
+                    if key not in seen_vid_keys:
+                        seen_vid_keys.add(key)
+                        resolved_videos.append((vid, start_sec, chapter_title))
 
-            if unverified_videos:
-                joined = ", ".join(unverified_videos)
-                raise ValueError(
-                    f"Unverified demo_videos (not found in local video_cache): {joined}. "
-                    "Retrieve each video with search_youtube or get_youtube_video first."
-                )
+                if unverified_videos:
+                    joined = ", ".join(unverified_videos)
+                    raise ValueError(
+                        f"Unverified demo_videos (not found in local video_cache): {joined}. "
+                        "Retrieve each video with search_youtube or get_youtube_video first."
+                    )
 
             # Resolve and strictly verify cited papers against paper_cache.
-            raw_papers = [s.strip() for s in (cited_sources or []) if s and s.strip()]
-            verified_papers, unverified_papers = self._resolve_verified_papers_in_conn(
-                conn, raw_papers
-            )
-            if unverified_papers:
-                joined = ", ".join(unverified_papers)
-                raise ValueError(
-                    f"Unverified cited_sources (not found in local paper_cache): {joined}. "
-                    "Retrieve each paper with search_pubmed or fetch_paper_details first."
+            verified_papers: list[PaperRecord] = []
+            if cited_sources is not None:
+                raw_papers = [s.strip() for s in cited_sources if s and s.strip()]
+                verified_papers, unverified_papers = self._resolve_verified_papers_in_conn(
+                    conn, raw_papers
                 )
+                if unverified_papers:
+                    joined = ", ".join(unverified_papers)
+                    raise ValueError(
+                        f"Unverified cited_sources (not found in local paper_cache): {joined}. "
+                        "Retrieve each paper with search_pubmed or fetch_paper_details first."
+                    )
 
             existing = conn.execute(
-                "SELECT revision FROM exercise_cards WHERE slug = ?",
+                "SELECT * FROM exercise_cards WHERE slug = ?",
                 (clean_slug,),
             ).fetchone()
             if existing is not None:
                 next_rev = int(existing["revision"]) + 1
+                aliases_json = (
+                    json.dumps(_clean_str_list(aliases))
+                    if aliases is not None
+                    else str(existing["aliases_json"])
+                )
+                regressions_json = (
+                    json.dumps(_clean_str_list(regressions))
+                    if regressions is not None
+                    else str(existing["regressions_json"])
+                )
+                progressions_json = (
+                    json.dumps(_clean_str_list(progressions))
+                    if progressions is not None
+                    else str(existing["progressions_json"])
+                )
+                clean_target_tissues = (
+                    target_tissues.strip()
+                    if target_tissues is not None
+                    else str(existing["target_tissues"])
+                )
+                clean_movement_pattern = (
+                    movement_pattern.strip()
+                    if movement_pattern is not None
+                    else str(existing["movement_pattern"])
+                )
+                clean_equipment = (
+                    equipment.strip() if equipment is not None else str(existing["equipment"])
+                )
+                clean_precautions = (
+                    precautions.strip() if precautions is not None else str(existing["precautions"])
+                )
                 conn.execute(
                     """
                     UPDATE exercise_cards
@@ -1505,16 +1689,16 @@ class RehabDatabase:
                     """,
                     (
                         clean_name,
-                        json.dumps(clean_aliases),
+                        aliases_json,
                         clean_body_area,
-                        target_tissues.strip(),
-                        movement_pattern.strip(),
-                        equipment.strip(),
+                        clean_target_tissues,
+                        clean_movement_pattern,
+                        clean_equipment,
                         clean_why,
                         json.dumps(clean_cues),
-                        json.dumps(clean_regressions),
-                        json.dumps(clean_progressions),
-                        precautions.strip(),
+                        regressions_json,
+                        progressions_json,
+                        clean_precautions,
                         next_rev,
                         now,
                         clean_slug,
@@ -1533,43 +1717,45 @@ class RehabDatabase:
                     (
                         clean_slug,
                         clean_name,
-                        json.dumps(clean_aliases),
+                        json.dumps(_clean_str_list(aliases)),
                         clean_body_area,
-                        target_tissues.strip(),
-                        movement_pattern.strip(),
-                        equipment.strip(),
+                        (target_tissues or "").strip(),
+                        (movement_pattern or "").strip(),
+                        (equipment or "").strip(),
                         clean_why,
                         json.dumps(clean_cues),
-                        json.dumps(clean_regressions),
-                        json.dumps(clean_progressions),
-                        precautions.strip(),
+                        json.dumps(_clean_str_list(regressions)),
+                        json.dumps(_clean_str_list(progressions)),
+                        (precautions or "").strip(),
                         now,
                         now,
                     ),
                 )
 
-            conn.execute("DELETE FROM exercise_videos WHERE exercise_slug = ?", (clean_slug,))
-            for vid, start_sec, chapter_title in resolved_videos:
-                conn.execute(
-                    """
-                    INSERT INTO exercise_videos (
-                        exercise_slug, video_id, start_seconds, chapter_title, created_at
-                    ) VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (clean_slug, vid, start_sec, chapter_title, now),
-                )
-
-            conn.execute("DELETE FROM exercise_papers WHERE exercise_slug = ?", (clean_slug,))
-            for paper in verified_papers:
-                cache_key = paper.get("cache_key")
-                if cache_key:
+            if demo_videos is not None:
+                conn.execute("DELETE FROM exercise_videos WHERE exercise_slug = ?", (clean_slug,))
+                for vid, start_sec, chapter_title in resolved_videos:
                     conn.execute(
                         """
-                        INSERT INTO exercise_papers (exercise_slug, paper_cache_key)
-                        VALUES (?, ?)
+                        INSERT INTO exercise_videos (
+                            exercise_slug, video_id, start_seconds, chapter_title, created_at
+                        ) VALUES (?, ?, ?, ?, ?)
                         """,
-                        (clean_slug, cache_key),
+                        (clean_slug, vid, start_sec, chapter_title, now),
                     )
+
+            if cited_sources is not None:
+                conn.execute("DELETE FROM exercise_papers WHERE exercise_slug = ?", (clean_slug,))
+                for paper in verified_papers:
+                    cache_key = paper.get("cache_key")
+                    if cache_key:
+                        conn.execute(
+                            """
+                            INSERT INTO exercise_papers (exercise_slug, paper_cache_key)
+                            VALUES (?, ?)
+                            """,
+                            (clean_slug, cache_key),
+                        )
 
             card = self._get_exercise_card_in_conn(conn, clean_slug)
             assert card is not None

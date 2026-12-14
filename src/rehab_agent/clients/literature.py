@@ -9,12 +9,13 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import Any
+from urllib.parse import quote, urlparse
 
 import httpx
 
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.models import PaperRecord, PaperSource, PubMedSearchResult
-from rehab_agent.utils.identifiers import canonical_paper_url, parse_identifier
+from rehab_agent.utils.identifiers import canonical_paper_url, parse_identifier, parse_pmcid
 
 PUBMED_ESEARCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
 PUBMED_EFETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
@@ -35,20 +36,11 @@ HIGH_EVIDENCE_FILTER = (
 )
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
-_PMCID_RE = re.compile(r"\bPMC(\d+)\b", re.IGNORECASE)
 
 
 def canonical_pmc_url(pmcid: str) -> str:
     """Return the canonical PubMed Central article URL for a PMCID."""
     return f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid.upper()}/"
-
-
-def parse_pmcid(raw: str) -> str | None:
-    """Extract and normalize a PubMed Central ID (e.g., 'PMC7654321') from an ID or URL."""
-    match = _PMCID_RE.search(raw.strip())
-    if not match:
-        return None
-    return f"PMC{match.group(1)}"
 
 
 def _normalize_pmcid(raw: str) -> str:
@@ -309,30 +301,45 @@ def parse_pubmed_xml(xml_text: str) -> list[PaperRecord]:
     return papers
 
 
+def _safe_http_url(raw_url: object, fallback: str) -> str:
+    if not isinstance(raw_url, str):
+        return fallback
+    cleaned = raw_url.strip()
+    if not cleaned:
+        return fallback
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() in {"http", "https"} and parsed.netloc:
+        return cleaned
+    return fallback
+
+
 def _parse_crossref_work(payload: dict[str, Any], doi: str) -> PaperRecord:
-    msg = payload.get("message", {})
+    msg = payload.get("message")
+    if not isinstance(msg, dict):
+        msg = {}
     titles = msg.get("title") or []
-    title = titles[0] if titles else ""
+    title = str(titles[0]) if titles else ""
 
     journals = msg.get("container-title") or []
-    journal = journals[0] if journals else ""
+    journal = str(journals[0]) if journals else ""
 
     pub_year = ""
     for date_key in ("published-print", "published-online", "issued", "created"):
-        parts = msg.get(date_key, {}).get("date-parts") or []
+        date_obj = msg.get(date_key)
+        parts = date_obj.get("date-parts") if isinstance(date_obj, dict) else None
         if parts and parts[0]:
             pub_year = str(parts[0][0])
             break
 
     authors_raw = msg.get("author") or []
     author_names = [
-        f"{a.get('family', '')} {a.get('given', '')[:1]}".strip()
+        f"{a.get('family') or ''} {(a.get('given') or '')[:1]}".strip()
         for a in authors_raw
-        if a.get("family")
+        if isinstance(a, dict) and a.get("family")
     ]
     authors_str = _format_authors(author_names)
 
-    raw_abstract = msg.get("abstract") or ""
+    raw_abstract = str(msg.get("abstract") or "")
     clean_abstract = re.sub(r"\s+", " ", _HTML_TAG_RE.sub(" ", raw_abstract)).strip()
 
     return {
@@ -344,7 +351,7 @@ def _parse_crossref_work(payload: dict[str, Any], doi: str) -> PaperRecord:
         "pub_year": pub_year,
         "pub_types": str(msg.get("type") or ""),
         "abstract": clean_abstract,
-        "url": msg.get("URL") or canonical_paper_url(doi=doi),
+        "url": _safe_http_url(msg.get("URL"), canonical_paper_url(doi=doi)),
     }
 
 
@@ -590,7 +597,8 @@ class LiteratureClient:
                 if papers:
                     return "pubmed", _strip_full_text(papers[0])
 
-            cr_resp = client.get(f"{CROSSREF_WORKS_URL}{clean_id}")
+            encoded_doi = quote(clean_id, safe="")
+            cr_resp = client.get(f"{CROSSREF_WORKS_URL}{encoded_doi}")
             if cr_resp.status_code == 404:
                 return None
             cr_resp.raise_for_status()
