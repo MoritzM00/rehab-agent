@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS conditions (
@@ -199,3 +199,43 @@ CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
     tokenize='porter unicode61'
 );
 """
+
+SCHEMA_V7_STATEMENTS: tuple[str, ...] = (
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_plans_condition_version ON plans(condition_id, version);",
+    "CREATE INDEX IF NOT EXISTS idx_plans_condition_latest ON plans(condition_id, version DESC, id DESC);",
+    "CREATE INDEX IF NOT EXISTS idx_checkins_condition_latest ON checkins(condition_id, created_at DESC, id DESC);",
+    "CREATE INDEX IF NOT EXISTS idx_paper_cache_pmcid ON paper_cache(pmcid) WHERE pmcid != '';",
+    "CREATE INDEX IF NOT EXISTS idx_trusted_channels_handle ON trusted_channels(handle COLLATE NOCASE) WHERE handle != '';",
+)
+
+
+def split_sql_statements(script: str) -> tuple[str, ...]:
+    """Split a DDL SQL script into individual statements without using executescript()."""
+    statements: list[str] = []
+    buf: list[str] = []
+    in_single_quote = False
+    idx = 0
+    length = len(script)
+
+    while idx < length:
+        ch = script[idx]
+        if ch == "'":
+            buf.append(ch)
+            if in_single_quote and idx + 1 < length and script[idx + 1] == "'":
+                buf.append(script[idx + 1])
+                idx += 2
+                continue
+            in_single_quote = not in_single_quote
+        elif ch == ";" and not in_single_quote:
+            stmt = "".join(buf).strip()
+            if stmt:
+                statements.append(stmt + ";")
+            buf.clear()
+        else:
+            buf.append(ch)
+        idx += 1
+
+    trailing = "".join(buf).strip()
+    if trailing:
+        statements.append(trailing + ";")
+    return tuple(statements)

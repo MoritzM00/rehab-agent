@@ -1,0 +1,135 @@
+"""Atomic, idempotent SQLite schema migration runner tracked via PRAGMA user_version."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterable
+from pathlib import Path
+
+from rehab_agent.storage.fts_index import rebuild_search_index_in_conn
+from rehab_agent.storage.schema import (
+    SCHEMA_SQL,
+    SCHEMA_V2_SQL,
+    SCHEMA_V3_SQL,
+    SCHEMA_V6_SQL,
+    SCHEMA_V7_STATEMENTS,
+    SCHEMA_VERSION,
+    split_sql_statements,
+)
+from rehab_agent.storage.video_repo import DEFAULT_TRUSTED_CHANNELS
+from rehab_agent.utils.time import utc_now
+
+
+def _execute_statements(conn: sqlite3.Connection, statements: Iterable[str]) -> None:
+    """Execute individual SQL statements inside the active transaction (no executescript)."""
+    for stmt in statements:
+        conn.execute(stmt)
+
+
+def _renumber_duplicate_plan_versions(conn: sqlite3.Connection) -> None:
+    """Renumber duplicate (condition_id, version) rows sequentially before unique indexing."""
+    dup_conditions = conn.execute(
+        """
+        SELECT DISTINCT condition_id
+        FROM plans
+        GROUP BY condition_id, version
+        HAVING COUNT(*) > 1
+        """
+    ).fetchall()
+    for dup in dup_conditions:
+        cid = int(dup["condition_id"])
+        rows = conn.execute(
+            "SELECT id FROM plans WHERE condition_id = ? ORDER BY version ASC, id ASC",
+            (cid,),
+        ).fetchall()
+        for idx, row in enumerate(rows, start=1):
+            conn.execute("UPDATE plans SET version = ? WHERE id = ?", (-idx, int(row["id"])))
+        for idx, row in enumerate(rows, start=1):
+            conn.execute("UPDATE plans SET version = ? WHERE id = ?", (idx, int(row["id"])))
+
+
+def _normalize_legacy_paper_identifiers(conn: sqlite3.Connection) -> None:
+    """Normalize existing DOI/PMCID casing so v7 index-friendly exact lookups match legacy rows."""
+    conn.execute(
+        """
+        UPDATE paper_cache
+        SET pmcid = UPPER(TRIM(pmcid))
+        WHERE pmcid != '' AND pmcid != UPPER(TRIM(pmcid))
+        """
+    )
+    conn.execute(
+        """
+        UPDATE paper_cache
+        SET doi = LOWER(TRIM(doi))
+        WHERE doi IS NOT NULL AND doi != '' AND doi != LOWER(TRIM(doi))
+        """
+    )
+
+
+def migrate_schema(conn: sqlite3.Connection, *, kb_dir: Path | None = None) -> None:
+    """Apply pending SQLite migrations inside the caller's BEGIN IMMEDIATE transaction."""
+    current_version = int(conn.execute("PRAGMA user_version;").fetchone()[0])
+
+    if current_version < 1:
+        _execute_statements(conn, split_sql_statements(SCHEMA_SQL))
+        conn.execute("PRAGMA user_version = 1;")
+        current_version = 1
+
+    if current_version < 2:
+        _execute_statements(conn, split_sql_statements(SCHEMA_V2_SQL))
+        conn.execute("PRAGMA user_version = 2;")
+        current_version = 2
+
+    if current_version < 3:
+        _execute_statements(conn, split_sql_statements(SCHEMA_V3_SQL))
+        now = utc_now()
+        for name, handle, focus in DEFAULT_TRUSTED_CHANNELS:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO trusted_channels (
+                    name, handle, channel_id, focus, created_at, updated_at
+                ) VALUES (?, ?, '', ?, ?, ?)
+                """,
+                (name, handle, focus, now, now),
+            )
+        conn.execute("PRAGMA user_version = 3;")
+        current_version = 3
+
+    if current_version < 4:
+        columns = {
+            str(row["name"]) for row in conn.execute("PRAGMA table_info(kb_sources);").fetchall()
+        }
+        if "key_takeaway" in columns:
+            conn.execute("ALTER TABLE kb_sources DROP COLUMN key_takeaway;")
+        conn.execute("PRAGMA user_version = 4;")
+        current_version = 4
+
+    if current_version < 5:
+        paper_columns = {
+            str(row["name"]) for row in conn.execute("PRAGMA table_info(paper_cache);").fetchall()
+        }
+        if "pmcid" not in paper_columns:
+            conn.execute("ALTER TABLE paper_cache ADD COLUMN pmcid TEXT NOT NULL DEFAULT '';")
+        if "full_text" not in paper_columns:
+            conn.execute("ALTER TABLE paper_cache ADD COLUMN full_text TEXT NOT NULL DEFAULT '';")
+        conn.execute("PRAGMA user_version = 5;")
+        current_version = 5
+
+    if current_version < 6:
+        _execute_statements(conn, split_sql_statements(SCHEMA_V6_SQL))
+        rebuild_search_index_in_conn(conn, kb_dir=kb_dir)
+        conn.execute("PRAGMA user_version = 6;")
+        current_version = 6
+
+    if current_version < 7:
+        _renumber_duplicate_plan_versions(conn)
+        _normalize_legacy_paper_identifiers(conn)
+        _execute_statements(conn, SCHEMA_V7_STATEMENTS)
+        conn.execute("PRAGMA user_version = 7;")
+        current_version = 7
+
+    if current_version > SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Database schema version {current_version} is newer than supported "
+            f"version {SCHEMA_VERSION}."
+        )

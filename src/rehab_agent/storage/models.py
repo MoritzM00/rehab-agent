@@ -12,6 +12,16 @@ EvidenceTier = Literal[
     "trusted_channel_video",
 ]
 
+VALID_EVIDENCE_TIERS: frozenset[str] = frozenset(
+    {
+        "clinical_practice_guideline",
+        "systematic_review_or_meta_analysis",
+        "clinical_study_or_review",
+        "general_literature",
+        "trusted_channel_video",
+    }
+)
+
 PaperSource = Literal["local_cache", "pubmed", "crossref"]
 VideoSource = Literal["local_cache", "youtube_api", "oembed"]
 SearchEntityType = Literal["topic", "exercise", "video", "paper"]
@@ -204,7 +214,7 @@ class KBTopicRow(TypedDict):
     slug: str
     topic: str
     file_path: str
-    evidence_tier: str
+    evidence_tier: EvidenceTier
     review_after_days: int
     revision: int
     last_verified_at: str
@@ -238,7 +248,7 @@ class KBTopicSummary(TypedDict):
     topic: str
     file_path: str
     revision: int
-    evidence_tier: str
+    evidence_tier: EvidenceTier
     source_count: int
     last_verified_at: str
     review_after_days: int
@@ -263,7 +273,7 @@ class KBSaveResult(TypedDict):
     topic: str
     file_path: str
     revision: int
-    evidence_tier: str
+    evidence_tier: EvidenceTier
     last_verified_at: str
     review_after_days: int
     source_count: int

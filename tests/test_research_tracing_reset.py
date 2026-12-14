@@ -382,10 +382,21 @@ def test_reset_inspect_readonly_pre_v6_wal_busy_and_fs_permissions(tmp_path: Pat
         def __init__(self, inner: sqlite3.Connection) -> None:
             self._inner = inner
 
-        def execute(self, sql: str) -> Any:
+        @property
+        def row_factory(self) -> Any:
+            return self._inner.row_factory
+
+        @row_factory.setter
+        def row_factory(self, value: Any) -> None:
+            self._inner.row_factory = value
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._inner, name)
+
+        def execute(self, sql: str, *args: Any, **kwargs: Any) -> Any:
             if "wal_checkpoint" in sql.lower():
                 return SimpleNamespace(fetchone=lambda: (1, 4, 2))
-            return self._inner.execute(sql)
+            return self._inner.execute(sql, *args, **kwargs)
 
         def close(self) -> None:
             self._inner.close()
