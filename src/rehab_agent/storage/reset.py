@@ -1,0 +1,219 @@
+"""Scoped reset utilities for clearing local rehab-agent personal data, KBs, or caches."""
+
+from __future__ import annotations
+
+import shutil
+import sqlite3
+from pathlib import Path
+from typing import Literal, TypedDict
+
+from rehab_agent.config import Settings
+from rehab_agent.storage.db import DEFAULT_TRUSTED_CHANNELS, RehabDatabase
+from rehab_agent.utils.fs import ensure_private_dir, ensure_private_file
+from rehab_agent.utils.time import utc_now
+
+ResetScope = Literal["personal", "kb", "all"]
+
+
+class ResetCounts(TypedDict):
+    conditions: int
+    plans: int
+    checkins: int
+    sessions: int
+    traces: int
+    cli_history: bool
+    kb_topics: int
+    kb_files: int
+    exercise_cards: int
+    papers: int
+    videos: int
+    trusted_channels: int
+    channels_differ_from_defaults: bool
+
+
+def _count_dir_entries(path: Path) -> int:
+    if not path.is_dir():
+        return 0
+    return sum(1 for entry in path.iterdir() if entry.name != ".DS_Store")
+
+
+def _clear_dir_contents(path: Path) -> None:
+    if not path.is_dir():
+        return
+    for entry in path.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink(missing_ok=True)
+    ensure_private_dir(path)
+
+
+def _count_table(conn: sqlite3.Connection, table: str) -> int:
+    row = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
+    return int(row[0]) if row else 0
+
+
+def _channels_differ_from_defaults(conn: sqlite3.Connection) -> bool:
+    default_rows = {
+        (name.lower(), handle, focus, "") for name, handle, focus in DEFAULT_TRUSTED_CHANNELS
+    }
+    rows = conn.execute("SELECT name, handle, focus, channel_id FROM trusted_channels").fetchall()
+    current_rows = {
+        (str(r["name"]).lower(), str(r["handle"]), str(r["focus"]), str(r["channel_id"]))
+        for r in rows
+    }
+    return current_rows != default_rows
+
+
+def _reset_sqlite_sequences(conn: sqlite3.Connection, tables: tuple[str, ...]) -> None:
+    has_seq = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'"
+    ).fetchone()
+    if has_seq is None:
+        return
+    placeholders = ", ".join("?" for _ in tables)
+    conn.execute(f"DELETE FROM sqlite_sequence WHERE name IN ({placeholders})", tables)
+
+
+def inspect_reset_scope(settings: Settings) -> ResetCounts:
+    """Count local records and files without modifying disk or creating a missing DB."""
+    counts: ResetCounts = {
+        "conditions": 0,
+        "plans": 0,
+        "checkins": 0,
+        "sessions": _count_dir_entries(settings.sessions_dir),
+        "traces": _count_dir_entries(settings.traces_dir),
+        "cli_history": settings.history_path.exists(),
+        "kb_topics": 0,
+        "kb_files": _count_dir_entries(settings.kb_dir),
+        "exercise_cards": 0,
+        "papers": 0,
+        "videos": 0,
+        "trusted_channels": 0,
+        "channels_differ_from_defaults": False,
+    }
+
+    if not settings.db_path.is_file():
+        return counts
+
+    # Ensure schema migrations are applied before counting tables.
+    RehabDatabase(settings.db_path)
+
+    conn = sqlite3.connect(settings.db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        counts["conditions"] = _count_table(conn, "conditions")
+        counts["plans"] = _count_table(conn, "plans")
+        counts["checkins"] = _count_table(conn, "checkins")
+        counts["kb_topics"] = _count_table(conn, "kb_topics")
+        counts["exercise_cards"] = _count_table(conn, "exercise_cards")
+        counts["papers"] = _count_table(conn, "paper_cache")
+        counts["videos"] = _count_table(conn, "video_cache")
+        counts["trusted_channels"] = _count_table(conn, "trusted_channels")
+        counts["channels_differ_from_defaults"] = _channels_differ_from_defaults(conn)
+    finally:
+        conn.close()
+
+    return counts
+
+
+def has_anything_to_reset(counts: ResetCounts, scope: ResetScope) -> bool:
+    """Return True if any records or files in the requested scope exist to clear."""
+    has_personal = (
+        counts["conditions"] > 0
+        or counts["plans"] > 0
+        or counts["checkins"] > 0
+        or counts["sessions"] > 0
+        or counts["traces"] > 0
+        or counts["cli_history"]
+    )
+    if scope == "personal":
+        return has_personal
+
+    has_kb = counts["kb_topics"] > 0 or counts["kb_files"] > 0 or counts["exercise_cards"] > 0
+    if scope == "kb":
+        return has_personal or has_kb
+
+    has_caches_or_channels = (
+        counts["papers"] > 0 or counts["videos"] > 0 or counts["channels_differ_from_defaults"]
+    )
+    return has_personal or has_kb or has_caches_or_channels
+
+
+def _reset_database(db_path: Path, scope: ResetScope) -> None:
+    if not db_path.is_file():
+        return
+
+    RehabDatabase(db_path)
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("PRAGMA foreign_keys = ON;")
+        with conn:
+            # Layer 1: personal clinical data (ON DELETE CASCADE clears plans, plan_sources,
+            # plan_videos, and checkins).
+            conn.execute("DELETE FROM conditions;")
+            seq_tables: list[str] = ["conditions", "plans", "checkins"]
+
+            # Layer 2: curated patient-agnostic Knowledge Base (Topic KBs + Exercise Cards).
+            if scope in ("kb", "all"):
+                conn.execute("DELETE FROM kb_topics;")
+                conn.execute("DELETE FROM exercise_cards;")
+                if scope == "kb":
+                    conn.execute(
+                        "DELETE FROM knowledge_fts WHERE entity_type IN ('topic', 'exercise');"
+                    )
+
+            # Layer 3: raw literature/video caches and trusted YouTube channel allowlist.
+            if scope == "all":
+                conn.execute("DELETE FROM paper_cache;")
+                conn.execute("DELETE FROM video_cache;")
+                conn.execute("DELETE FROM knowledge_fts;")
+                conn.execute("DELETE FROM trusted_channels;")
+                seq_tables.append("trusted_channels")
+                now = utc_now()
+                for name, handle, focus in DEFAULT_TRUSTED_CHANNELS:
+                    conn.execute(
+                        """
+                        INSERT INTO trusted_channels (
+                            name, handle, channel_id, focus, created_at, updated_at
+                        ) VALUES (?, ?, '', ?, ?, ?)
+                        """,
+                        (name, handle, focus, now, now),
+                    )
+
+            _reset_sqlite_sequences(conn, tuple(seq_tables))
+    finally:
+        conn.close()
+
+    # Purge deleted personal data from SQLite freelist pages and truncate WAL.
+    vac_conn = sqlite3.connect(db_path, isolation_level=None)
+    try:
+        vac_conn.execute("VACUUM;")
+        vac_conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+    finally:
+        vac_conn.close()
+
+    ensure_private_file(db_path)
+
+
+def reset_local_data(settings: Settings, *, scope: ResetScope = "personal") -> ResetCounts:
+    """Clear local data for the requested scope, returning pre-reset counts.
+
+    Scopes:
+      - ``personal``: conditions, plans, check-ins, sessions, traces, CLI history.
+      - ``kb``: ``personal`` + Topic KBs (`data/kb/*.md`, `kb_topics`) + Exercise Cards.
+      - ``all``: ``kb`` + paper/video caches + trusted YouTube channels (re-seeded to defaults).
+    """
+    counts = inspect_reset_scope(settings)
+
+    _reset_database(settings.db_path, scope)
+
+    _clear_dir_contents(settings.sessions_dir)
+    _clear_dir_contents(settings.traces_dir)
+    if settings.history_path.exists():
+        settings.history_path.unlink(missing_ok=True)
+
+    if scope in ("kb", "all"):
+        _clear_dir_contents(settings.kb_dir)
+
+    return counts

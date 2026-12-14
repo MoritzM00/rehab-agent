@@ -15,6 +15,7 @@ from rehab_agent.cli.render import (
     print_exercises,
     print_kb,
     print_kb_entry,
+    print_reset_preview,
     print_search_results,
     print_sessions,
     print_traces,
@@ -24,6 +25,12 @@ from rehab_agent.cli.sessions import resolve_trace_file
 from rehab_agent.config import Settings, load_settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
+from rehab_agent.storage.reset import (
+    ResetScope,
+    has_anything_to_reset,
+    inspect_reset_scope,
+    reset_local_data,
+)
 
 app = typer.Typer(
     name="rehab-agent",
@@ -281,6 +288,66 @@ def traces(session: TraceSessionArg = None) -> None:
         return
     _, trace_file = resolved
     print_traces(console, trace_file)
+
+
+@app.command()
+def reset(
+    include_kb: Annotated[
+        bool,
+        typer.Option(
+            "--include-kb",
+            help=(
+                "Also clear Topic Knowledge Bases and Exercise Cards "
+                "(keeps paper/video caches and trusted YouTube channels)."
+            ),
+        ),
+    ] = False,
+    all_data: Annotated[
+        bool,
+        typer.Option(
+            "--all",
+            help=(
+                "Wipe all local data including paper/video caches and custom "
+                "trusted YouTube channels (re-seeds defaults)."
+            ),
+        ),
+    ] = False,
+    yes: Annotated[
+        bool,
+        typer.Option("--yes", "-y", help="Skip the interactive confirmation prompt."),
+    ] = False,
+) -> None:
+    """Clear local personal data (default), optionally including Knowledge Base or caches."""
+    console = Console()
+    settings = load_settings()
+    scope: ResetScope = "all" if all_data else ("kb" if include_kb else "personal")
+
+    counts = inspect_reset_scope(settings)
+    if not has_anything_to_reset(counts, scope):
+        console.print(f"[dim]Nothing to reset for scope '{scope}' in {settings.data_dir}.[/dim]")
+        return
+
+    print_reset_preview(console, settings.data_dir, counts, scope)
+    if not yes and not typer.confirm("Proceed with reset?", default=False):
+        console.print("[dim]Reset cancelled.[/dim]")
+        return
+
+    reset_local_data(settings, scope=scope)
+    if scope == "personal":
+        console.print(
+            "[green]Reset complete.[/green] Cleared personal memory, sessions, traces, "
+            "and CLI history. Topic KBs, Exercise Cards, caches, and trusted channels were kept."
+        )
+    elif scope == "kb":
+        console.print(
+            "[green]Reset complete.[/green] Cleared personal data, Topic KBs, and Exercise Cards. "
+            "Cached papers, cached videos, and trusted channels were kept."
+        )
+    else:
+        console.print(
+            "[green]Reset complete.[/green] Cleared all local data and re-seeded default "
+            "trusted YouTube channels."
+        )
 
 
 @channels_app.callback(invoke_without_command=True)

@@ -156,6 +156,7 @@ Run `uv run rehab-agent --help` for full flags. Every inspection command below w
 | `uv run rehab-agent sessions` | Yes | List saved local conversation sessions |
 | `uv run rehab-agent usage [session]` | Yes | Show per-turn and cumulative token usage (defaults to latest trace) |
 | `uv run rehab-agent traces [session]` | Yes | Inspect recent tool-call traces (defaults to latest trace) |
+| `uv run rehab-agent reset` | Yes | Clear personal data (default), plus KBs (`--include-kb`) or caches/channels (`--all`) |
 
 ### Interactive Slash Commands
 

@@ -366,6 +366,7 @@ def test_typer_help_lists_subcommands() -> None:
         "sessions",
         "usage",
         "traces",
+        "reset",
     ):
         assert cmd in result.output
 

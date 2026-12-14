@@ -115,3 +115,26 @@ You can also paste any specific PubMed URL, PMID, DOI, or YouTube URL directly i
 - **Use one session per rehab block** (e.g., `--session shoulder-phase1`), and start a fresh session (`/new shoulder-phase2`) when a thread gets long. Because durable facts live in `data/rehab.db` and `data/kb/*.md`, starting a fresh session keeps your prompt context lean *without* losing your medical history or plans.
 - **Watch context growth:** The bottom toolbar in the REPL shows live `ctx:` and `total:` token counts, and `uv run rehab-agent usage` breaks down token usage per turn offline.
 - **Hide live tool noise:** Pass `--no-trace-output` if you want a quieter terminal—every tool call still records to `data/traces/` for later review via `/traces` or `uv run rehab-agent traces`.
+
+---
+
+## 6. Resetting Local Data & Testing Safely
+
+If you want to start fresh (after testing or when restarting a rehab log), stop any running CLI or web session and run `rehab-agent reset`—it shows a preview of what will be deleted and kept before asking for confirmation (pass `-y/--yes` to skip the prompt):
+
+```bash
+# Clear personal memory (conditions, plans, check-ins), sessions, traces, and CLI history.
+# Keeps Topic KBs, Exercise Cards, cached papers/videos, and trusted YouTube channels.
+uv run rehab-agent reset
+
+# Also clear Topic KBs and Exercise Cards, while keeping PubMed/YouTube caches and trusted channels.
+uv run rehab-agent reset --include-kb
+
+# Wipe all local data and re-seed the default trusted YouTube channels.
+uv run rehab-agent reset --all
+```
+
+> **Tip:** For throwaway experiments that shouldn't touch `./data` at all, point `REHAB_DATA_DIR` at a temporary folder:
+> ```bash
+> REHAB_DATA_DIR=/tmp/rehab-test uv run rehab-agent
+> ```

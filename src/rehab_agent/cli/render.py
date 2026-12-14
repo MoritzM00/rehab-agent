@@ -14,6 +14,7 @@ from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
 from rehab_agent.storage.models import ExerciseCardRecord, KBTopicDetail, KnowledgeSearchHit
+from rehab_agent.storage.reset import ResetCounts, ResetScope
 from rehab_agent.tracing import read_trace_events, summarize_session_usage
 
 SLASH_COMMANDS: tuple[tuple[str, str, str], ...] = (
@@ -406,3 +407,65 @@ def print_usage(console: Console, trace_file: Path, session_id: str) -> None:
         console.print(
             f"[dim]Includes {totals['subagent_tokens']:,} researcher sub-agent tokens[/dim]"
         )
+
+
+def print_reset_preview(
+    console: Console,
+    data_dir: Path,
+    counts: ResetCounts,
+    scope: ResetScope,
+) -> None:
+    """Display a clear summary of what will be deleted and preserved before resetting."""
+    titles: dict[ResetScope, tuple[str, str]] = {
+        "personal": ("Reset Personal Data", "yellow"),
+        "kb": ("Reset Personal Data + Knowledge Base", "yellow"),
+        "all": ("Reset All Local Data", "red"),
+    }
+    title, border_style = titles[scope]
+
+    history_suffix = ", CLI history" if counts["cli_history"] else ""
+    delete_lines = [
+        f"  • Personal memory: {counts['conditions']} condition(s), "
+        f"{counts['plans']} plan(s), {counts['checkins']} check-in(s)",
+        f"  • Chat & logs: {counts['sessions']} session(s), "
+        f"{counts['traces']} trace file(s){history_suffix}",
+    ]
+    if scope in ("kb", "all"):
+        delete_lines.append(
+            f"  • Knowledge Base: {counts['kb_topics']} topic KB(s) "
+            f"({counts['kb_files']} file(s)), {counts['exercise_cards']} exercise card(s)"
+        )
+    if scope == "all":
+        delete_lines.append(
+            f"  • Caches & channels: {counts['papers']} cached paper(s), "
+            f"{counts['videos']} cached video(s), trusted YouTube channels (re-seeded to defaults)"
+        )
+
+    keep_lines: list[str] = []
+    if scope == "personal":
+        keep_lines.append(
+            f"  • Knowledge Base: {counts['kb_topics']} topic KB(s), "
+            f"{counts['exercise_cards']} exercise card(s)"
+        )
+        keep_lines.append(
+            f"  • Caches & channels: {counts['papers']} cached paper(s), "
+            f"{counts['videos']} cached video(s), {counts['trusted_channels']} trusted channel(s)"
+        )
+    elif scope == "kb":
+        keep_lines.append(
+            f"  • Caches & channels: {counts['papers']} cached paper(s), "
+            f"{counts['videos']} cached video(s), {counts['trusted_channels']} trusted channel(s)"
+        )
+    else:
+        keep_lines.append("  • Nothing (default trusted YouTube channels will be re-seeded)")
+
+    lines = [
+        f"[bold]Data directory:[/bold] {data_dir}",
+        "",
+        "[bold red]Will delete:[/bold red]",
+        *delete_lines,
+        "",
+        "[bold green]Will keep:[/bold green]",
+        *keep_lines,
+    ]
+    console.print(Panel("\n".join(lines), title=title, border_style=border_style))
