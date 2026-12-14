@@ -37,6 +37,7 @@ YOUTUBE_OEMBED_URL = "https://www.youtube.com/oembed"
 
 DEFAULT_TRANSCRIPT_LANGUAGES: tuple[str, ...] = ("en", "en-US", "en-GB")
 MAX_TRUSTED_CHANNELS_PER_SEARCH = 4
+MAX_SEARCH_CHAPTERS = 20
 MAX_AUTO_VERIFY_CITATIONS = 5
 DEFAULT_CITATION_ABSTRACT_CHARS = 400
 DEFAULT_MAX_TRANSCRIPT_CHARS = 12000
@@ -428,6 +429,7 @@ class YouTubeClient:
             re.sub(r"\s+", " ", video.get("description", "")).strip(),
             260,
         )
+        chapters = list(video.get("chapters") or [])
         return {
             "video_id": video["video_id"],
             "citation": format_youtube_citation(video["video_id"]),
@@ -437,7 +439,8 @@ class YouTubeClient:
             "published_at": video["published_at"],
             "duration_seconds": video["duration_seconds"],
             "duration_display": format_duration(video["duration_seconds"]),
-            "chapters_count": len(video.get("chapters") or []),
+            "chapters_count": len(chapters),
+            "chapters": chapters[:MAX_SEARCH_CHAPTERS],
             "extracted_citations": list(video.get("extracted_citations") or []),
             "description_snippet": snippet_text,
             "url": video["url"],

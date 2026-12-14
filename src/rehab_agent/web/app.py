@@ -19,7 +19,9 @@ from rehab_agent.agent import create_rehab_agent
 from rehab_agent.cli.sessions import default_session_id, sanitize_session_id
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.storage.kb import TopicKnowledgeBase
 from rehab_agent.tracing import SimpleTraceHook, summarize_session_usage
+from rehab_agent.web.commands import execute_web_slash_command, list_web_slash_commands
 from rehab_agent.web.sessions import (
     WebAgentFactory,
     WebAgentProtocol,
@@ -50,6 +52,10 @@ class CreateSessionRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=32_000)
+
+
+class CommandRequest(BaseModel):
+    command: str = Field(..., min_length=1, max_length=2_000)
 
 
 def _format_sse(event_name: str, payload: dict[str, Any]) -> str:
@@ -122,6 +128,29 @@ def create_web_app(
             "model_id": settings.gemini_model_id,
             "api_key_configured": bool(settings.gemini_api_key),
         }
+
+    @app.get("/api/commands")
+    async def get_commands() -> dict[str, Any]:
+        kb = TopicKnowledgeBase(db, settings.kb_dir)
+        return {
+            "commands": list_web_slash_commands(),
+            "kb_slugs": [item["slug"] for item in kb.list_topics()],
+        }
+
+    @app.post("/api/sessions/{session_id}/command")
+    async def run_slash_command(session_id: str, body: CommandRequest) -> dict[str, Any]:
+        validated_id = _require_valid_session_id(session_id)
+        raw = body.command.strip()
+        if not raw.startswith("/"):
+            raise HTTPException(status_code=400, detail="Slash commands must start with '/'.")
+        return dict(
+            execute_web_slash_command(
+                raw,
+                session_id=validated_id,
+                settings=settings,
+                db=db,
+            )
+        )
 
     @app.get("/api/sessions")
     async def list_sessions() -> dict[str, Any]:
