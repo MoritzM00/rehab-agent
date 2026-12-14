@@ -493,3 +493,67 @@ def test_schema_v3_to_v4_migration_drops_unused_key_takeaway(tmp_path: Path) -> 
     reopened_topic = reopened.get_kb_topic("shoulder-impingement")
     assert reopened_topic is not None
     assert reopened_topic["source_count"] == 1
+
+
+def test_schema_v4_to_v5_migration_adds_pmcid_and_full_text_and_preserves_cache(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "legacy_v4.db"
+
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(SCHEMA_SQL)
+        conn.executescript(SCHEMA_V2_SQL)
+        conn.executescript(SCHEMA_V3_SQL)
+        conn.execute("ALTER TABLE kb_sources DROP COLUMN key_takeaway;")
+        conn.execute(
+            """
+            INSERT INTO paper_cache (
+                cache_key, pmid, doi, title, authors, journal,
+                pub_year, pub_types, abstract, url, fetched_at
+            ) VALUES (
+                'pmid:32456789', '32456789', '10.2519/jospt.2020.9123',
+                'Shoulder CPG', 'Diercks R', 'JOSPT', '2020', 'Practice Guideline',
+                'Progressive loading.', 'https://pubmed.ncbi.nlm.nih.gov/32456789/',
+                '2026-01-01T00:00:00+00:00'
+            )
+            """
+        )
+        conn.execute("PRAGMA user_version = 4;")
+        conn.commit()
+
+    db = RehabDatabase(db_path)
+    assert db.get_schema_version() == SCHEMA_VERSION
+
+    with sqlite3.connect(db_path) as conn:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(paper_cache);").fetchall()}
+    assert "pmcid" in cols
+    assert "full_text" in cols
+
+    existing = db.get_cached_paper(pmid="32456789")
+    assert existing is not None
+    assert existing.get("pmcid") == ""
+    assert existing.get("full_text") == ""
+
+    # Caching pmcid and full_text persists and is not wiped by a later metadata-only upsert.
+    db.cache_paper({**existing, "pmcid": "PMC7654321", "full_text": "## Methods\nHeavy slow load."})
+    by_pmcid = db.get_cached_paper(pmcid="pmc7654321")
+    assert by_pmcid is not None
+    assert by_pmcid["pmid"] == "32456789"
+    assert by_pmcid.get("full_text") == "## Methods\nHeavy slow load."
+
+    db.cache_paper({**existing, "title": "Shoulder CPG (Refreshed)"})
+    refreshed = db.get_cached_paper(pmid="32456789")
+    assert refreshed is not None
+    assert refreshed["title"] == "Shoulder CPG (Refreshed)"
+    assert refreshed.get("pmcid") == "PMC7654321"
+    assert refreshed.get("full_text") == "## Methods\nHeavy slow load."
+
+    # Re-running the v5 migration step is idempotent if user_version is reset to 4.
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA user_version = 4;")
+        conn.commit()
+    reopened = RehabDatabase(db_path)
+    assert reopened.get_schema_version() == SCHEMA_VERSION
+    reopened_paper = reopened.get_cached_paper(pmcid="PMC7654321")
+    assert reopened_paper is not None
+    assert reopened_paper.get("full_text") == "## Methods\nHeavy slow load."

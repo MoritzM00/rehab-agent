@@ -18,8 +18,8 @@ from rehab_agent.storage.kb import TopicKnowledgeBase
 from rehab_agent.tools import (
     create_exercise_tools,
     create_kb_tools,
-    create_literature_tools,
     create_memory_tools,
+    create_research_tool,
     create_youtube_tools,
 )
 from rehab_agent.tracing import SimpleTraceHook
@@ -67,13 +67,20 @@ def create_rehab_agent(
 
     tools: list[Any] = [
         *create_memory_tools(db),
-        *create_kb_tools(kb),
+        *create_kb_tools(kb, read_only=True),
         *create_exercise_tools(db),
-        *create_literature_tools(db, client=lit_client),
         *create_youtube_tools(
             db,
             api_key=settings.youtube_api_key,
             literature_client=lit_client,
+            search_only=True,
+        ),
+        *create_research_tool(
+            settings=settings,
+            db=db,
+            kb=kb,
+            literature_client=lit_client,
+            parent_trace_hook=trace_hook,
         ),
     ]
 

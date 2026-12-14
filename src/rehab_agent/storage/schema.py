@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS conditions (
@@ -148,7 +148,7 @@ CREATE INDEX IF NOT EXISTS idx_kb_videos_video_id ON kb_videos(video_id);
 CREATE INDEX IF NOT EXISTS idx_plan_videos_video_id ON plan_videos(video_id);
 """
 
-SCHEMA_V5_SQL = """
+SCHEMA_V6_SQL = """
 CREATE TABLE IF NOT EXISTS exercise_cards (
     slug TEXT PRIMARY KEY,
     name TEXT NOT NULL,

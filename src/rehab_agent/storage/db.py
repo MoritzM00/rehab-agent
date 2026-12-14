@@ -38,7 +38,7 @@ from rehab_agent.storage.schema import (
     SCHEMA_SQL,
     SCHEMA_V2_SQL,
     SCHEMA_V3_SQL,
-    SCHEMA_V5_SQL,
+    SCHEMA_V6_SQL,
     SCHEMA_VERSION,
 )
 from rehab_agent.utils.fs import ensure_private_file
@@ -232,10 +232,23 @@ class RehabDatabase:
             conn.execute("PRAGMA user_version = 4;")
             current_version = 4
         if current_version < 5:
-            conn.executescript(SCHEMA_V5_SQL)
-            self._rebuild_search_index_in_conn(conn)
+            paper_columns = {
+                str(row["name"])
+                for row in conn.execute("PRAGMA table_info(paper_cache);").fetchall()
+            }
+            if "pmcid" not in paper_columns:
+                conn.execute("ALTER TABLE paper_cache ADD COLUMN pmcid TEXT NOT NULL DEFAULT '';")
+            if "full_text" not in paper_columns:
+                conn.execute(
+                    "ALTER TABLE paper_cache ADD COLUMN full_text TEXT NOT NULL DEFAULT '';"
+                )
             conn.execute("PRAGMA user_version = 5;")
             current_version = 5
+        if current_version < 6:
+            conn.executescript(SCHEMA_V6_SQL)
+            self._rebuild_search_index_in_conn(conn)
+            conn.execute("PRAGMA user_version = 6;")
+            current_version = 6
         if current_version > SCHEMA_VERSION:
             raise RuntimeError(
                 f"Database schema version {current_version} is newer than supported "
@@ -650,16 +663,22 @@ class RehabDatabase:
             return
 
         now = utc_now()
+        pmcid = (paper.get("pmcid") or "").strip().upper()
+        full_text = (paper.get("full_text") or "").strip()
         with self._connect() as conn:
             conn.execute(
                 """
                 INSERT INTO paper_cache (
-                    cache_key, pmid, doi, title, authors, journal,
-                    pub_year, pub_types, abstract, url, fetched_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    cache_key, pmid, doi, pmcid, title, authors, journal,
+                    pub_year, pub_types, abstract, full_text, url, fetched_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(cache_key) DO UPDATE SET
                     pmid = COALESCE(excluded.pmid, paper_cache.pmid),
                     doi = COALESCE(excluded.doi, paper_cache.doi),
+                    pmcid = CASE
+                        WHEN excluded.pmcid != '' THEN excluded.pmcid
+                        ELSE paper_cache.pmcid
+                    END,
                     title = excluded.title,
                     authors = excluded.authors,
                     journal = excluded.journal,
@@ -669,6 +688,10 @@ class RehabDatabase:
                         WHEN excluded.abstract != '' THEN excluded.abstract
                         ELSE paper_cache.abstract
                     END,
+                    full_text = CASE
+                        WHEN excluded.full_text != '' THEN excluded.full_text
+                        ELSE paper_cache.full_text
+                    END,
                     url = excluded.url,
                     fetched_at = excluded.fetched_at
                 """,
@@ -676,12 +699,14 @@ class RehabDatabase:
                     cache_key,
                     pmid,
                     doi,
+                    pmcid,
                     (paper.get("title") or "").strip(),
                     (paper.get("authors") or "").strip(),
                     (paper.get("journal") or "").strip(),
                     str(paper.get("pub_year") or "").strip(),
                     (paper.get("pub_types") or "").strip(),
                     (paper.get("abstract") or "").strip(),
+                    full_text,
                     (paper.get("url") or "").strip(),
                     now,
                 ),
@@ -695,9 +720,10 @@ class RehabDatabase:
         *,
         pmid: str | None = None,
         doi: str | None = None,
+        pmcid: str | None = None,
     ) -> PaperRecord | None:
         with self._connect() as conn:
-            return self._get_cached_paper_in_conn(conn, pmid=pmid, doi=doi)
+            return self._get_cached_paper_in_conn(conn, pmid=pmid, doi=doi, pmcid=pmcid)
 
     @staticmethod
     def _get_cached_paper_in_conn(
@@ -705,6 +731,7 @@ class RehabDatabase:
         *,
         pmid: str | None = None,
         doi: str | None = None,
+        pmcid: str | None = None,
     ) -> PaperRecord | None:
         if pmid:
             row = conn.execute(
@@ -717,6 +744,13 @@ class RehabDatabase:
             row = conn.execute(
                 "SELECT * FROM paper_cache WHERE LOWER(doi) = LOWER(?) LIMIT 1",
                 (doi.strip(),),
+            ).fetchone()
+            if row:
+                return cast(PaperRecord, dict(row))
+        if pmcid:
+            row = conn.execute(
+                "SELECT * FROM paper_cache WHERE UPPER(pmcid) = UPPER(?) LIMIT 1",
+                (pmcid.strip(),),
             ).fetchone()
             if row:
                 return cast(PaperRecord, dict(row))
@@ -1673,6 +1707,7 @@ class RehabDatabase:
                 paper.get("pub_year") or "",
                 paper.get("pmid") or "",
                 paper.get("doi") or "",
+                paper.get("pmcid") or "",
             )
             if part
         )

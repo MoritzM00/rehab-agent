@@ -28,6 +28,7 @@ from rehab_agent.utils.fs import ensure_private_dir, write_private_file_atomic
 from rehab_agent.utils.identifiers import (
     canonical_paper_url,
     canonical_youtube_url,
+    extract_citations_from_text,
     format_canonical_citation,
     format_youtube_citation,
     slugify_slug,
@@ -372,6 +373,32 @@ class TopicKnowledgeBase:
                 f"{joined}. Retrieve and verify each source with search_pubmed, "
                 "fetch_paper_details, search_youtube, or get_youtube_video first."
             )
+
+        stripped_body = _strip_existing_verified_sources_section(clean_body)
+        inline_citations = extract_citations_from_text(stripped_body, include_youtube=True)
+        if inline_citations:
+            _, _, unverified_inline = self.db.resolve_verified_sources(inline_citations)
+            if unverified_inline:
+                joined_inline = ", ".join(unverified_inline)
+                raise ValueError(
+                    "Unverified inline citations in body_md (not found in local paper_cache "
+                    f"or video_cache): {joined_inline}. Retrieve and verify each source with "
+                    "search_pubmed, fetch_paper_details, search_youtube, or get_youtube_video first."
+                )
+
+            # Merge verified inline citations into cited_sources so Verified Sources stays complete.
+            combined_sources = list(raw_sources)
+            seen_raw = {s.lower() for s in combined_sources}
+            added_inline = False
+            for cid in inline_citations:
+                if cid.lower() not in seen_raw:
+                    seen_raw.add(cid.lower())
+                    combined_sources.append(cid)
+                    added_inline = True
+            if added_inline:
+                verified_papers, verified_videos, _ = self.db.resolve_verified_sources(
+                    combined_sources
+                )
 
         if not verified_papers and not any(v["is_trusted_channel"] for v in verified_videos):
             raise ValueError(

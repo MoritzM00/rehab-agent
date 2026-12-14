@@ -359,3 +359,54 @@ def test_kb_with_trusted_video_only_untrusted_rejection_and_mixed_sources(tmp_pa
     assert read_back is not None
     assert len(read_back["verified_videos"]) == 1
     assert read_back["source_count"] == 2
+
+
+def test_kb_reconciles_verified_inline_citations_and_rejects_unverified_inline(
+    tmp_path: Path,
+) -> None:
+    db = RehabDatabase(tmp_path / "rehab.db")
+    _seed_papers(db)
+    db.cache_video(
+        {
+            "video_id": "Gix_dOS7VdY",
+            "title": "Early Stage Isometric Exercises",
+            "channel_id": "UC_E3",
+            "channel_title": "E3 Rehab",
+            "published_at": "2024-01-10",
+            "duration_seconds": 58,
+            "description": "Isometric demos.",
+            "chapters": [],
+            "transcript": "",
+            "transcript_language": "",
+            "extracted_citations": [],
+            "url": "https://www.youtube.com/watch?v=Gix_dOS7VdY",
+            "is_trusted_channel": True,
+        }
+    )
+    kb = TopicKnowledgeBase(db, tmp_path / "kb")
+
+    # Verified inline [YT:Gix_dOS7VdY] omitted from cited_sources is automatically reconciled.
+    saved = kb.save_topic(
+        topic="Patellar Tendinopathy",
+        body_md="## Stage 1\n- Isometric loading [PMID:32456789, YT:Gix_dOS7VdY].",
+        cited_sources=["PMID:32456789"],
+    )
+    assert saved["source_count"] == 2
+    assert [v["citation"] for v in saved["verified_videos"]] == ["YT:Gix_dOS7VdY"]
+    content = Path(saved["file_path"]).read_text(encoding="utf-8")
+    assert "https://www.youtube.com/watch?v=Gix_dOS7VdY" in content
+
+    # Unverified inline PMID/YT in body_md is strictly rejected even when cited_sources is valid.
+    with pytest.raises(ValueError, match="Unverified inline citations"):
+        kb.save_topic(
+            topic="Patellar Tendinopathy",
+            body_md="## Stage 1\n- Hallucinated study [PMID:99999999].",
+            cited_sources=["PMID:32456789"],
+        )
+
+    with pytest.raises(ValueError, match="Unverified inline citations"):
+        kb.save_topic(
+            topic="Patellar Tendinopathy",
+            body_md="## Stage 1\n- Hallucinated video [YT:fakeVid1234].",
+            cited_sources=["PMID:32456789"],
+        )

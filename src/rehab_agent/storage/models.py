@@ -99,6 +99,9 @@ class LinkedPaperRecord(PaperBase):
 
 class PaperRecord(PaperBase):
     abstract: str
+    pmcid: NotRequired[str]
+    has_pmc_full_text: NotRequired[bool]
+    full_text: NotRequired[str]
     cache_key: NotRequired[str]
     fetched_at: NotRequired[str]
 

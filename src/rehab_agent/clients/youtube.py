@@ -49,6 +49,12 @@ _ISO_DURATION_RE = re.compile(
 _CHAPTER_LINE_RE = re.compile(
     r"^\s*[\(\[]?(?P<ts>(?:\d{1,2}:)?\d{1,2}:\d{2})[\)\]]?\s*[-–—|:\.]*\s*(?P<title>.+?)\s*$"
 )
+_TRAILING_CHAPTER_LINE_RE = re.compile(
+    r"^\s*(?P<title>.+?)\s*"
+    r"(?:[\(\[](?P<ts_wrapped>(?:\d{1,2}:)?\d{1,2}:\d{2})[\)\]]"
+    r"|[-–—|]\s*(?P<ts_sep>(?:\d{1,2}:)?\d{1,2}:\d{2}))\s*$"
+)
+_URL_SCHEME_RE = re.compile(r"https?://", re.IGNORECASE)
 _YT_CHANNEL_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
 
 
@@ -80,11 +86,17 @@ def format_duration(seconds: int | None) -> str:
     return f"{minutes}:{secs:02d}"
 
 
-def _timestamp_to_seconds(ts: str) -> int:
+def _timestamp_to_seconds(ts: str) -> int | None:
     parts = [int(p) for p in ts.split(":")]
     if len(parts) == 3:
-        return parts[0] * 3600 + parts[1] * 60 + parts[2]
-    return parts[0] * 60 + parts[1]
+        hours, minutes, secs = parts
+        if minutes >= 60 or secs >= 60:
+            return None
+        return hours * 3600 + minutes * 60 + secs
+    minutes, secs = parts
+    if secs >= 60:
+        return None
+    return minutes * 60 + secs
 
 
 def parse_chapters_from_description(description: str, video_id: str) -> list[VideoChapter]:
@@ -94,15 +106,23 @@ def parse_chapters_from_description(description: str, video_id: str) -> list[Vid
     chapters: list[VideoChapter] = []
     seen_seconds: set[int] = set()
     for line in description.splitlines():
-        match = _CHAPTER_LINE_RE.match(line)
-        if not match:
-            continue
-        ts = match.group("ts")
-        title = match.group("title").strip()
-        if not title:
+        ts = ""
+        title = ""
+        leading = _CHAPTER_LINE_RE.match(line)
+        if leading:
+            ts = leading.group("ts")
+            title = leading.group("title").strip()
+        else:
+            trailing = _TRAILING_CHAPTER_LINE_RE.match(line)
+            if not trailing:
+                continue
+            ts = trailing.group("ts_wrapped") or trailing.group("ts_sep") or ""
+            title = trailing.group("title").strip().rstrip("-–—|:").strip()
+
+        if not title or not ts or _URL_SCHEME_RE.search(title):
             continue
         seconds = _timestamp_to_seconds(ts)
-        if seconds in seen_seconds:
+        if seconds is None or seconds in seen_seconds:
             continue
         seen_seconds.add(seconds)
         chapters.append(
@@ -576,6 +596,14 @@ class YouTubeClient:
                     metadata_source = "oembed"
 
         assert record is not None
+
+        # Upgrade cached videos whose descriptions use trailing-timestamp chapter formats.
+        if not record.get("chapters") and record.get("description"):
+            reparsed_chapters = parse_chapters_from_description(
+                record["description"], record["video_id"]
+            )
+            if reparsed_chapters:
+                record = self.db.cache_video({**record, "chapters": reparsed_chapters})
 
         transcript_status = "skipped"
         transcript_note: str | None = None

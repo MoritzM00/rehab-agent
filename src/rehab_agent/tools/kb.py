@@ -9,7 +9,11 @@ from rehab_agent.storage.kb import DEFAULT_REVIEW_AFTER_DAYS, TopicKnowledgeBase
 from rehab_agent.tools.responses import tool_error, tool_json
 
 
-def create_kb_tools(kb: TopicKnowledgeBase) -> list[DecoratedFunctionTool[..., str]]:
+def create_kb_tools(
+    kb: TopicKnowledgeBase,
+    *,
+    read_only: bool = False,
+) -> list[DecoratedFunctionTool[..., str]]:
     """Build Strands @tool functions bound to the given local TopicKnowledgeBase."""
 
     @tool
@@ -122,4 +126,6 @@ def create_kb_tools(kb: TopicKnowledgeBase) -> list[DecoratedFunctionTool[..., s
         except ValueError as exc:
             return tool_error(str(exc))
 
+    if read_only:
+        return [search_local_knowledge, list_topic_kbs, read_topic_kb]
     return [search_local_knowledge, list_topic_kbs, read_topic_kb, save_topic_kb]

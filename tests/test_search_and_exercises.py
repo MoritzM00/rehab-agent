@@ -88,10 +88,10 @@ def test_parse_youtube_timestamp_and_video_ref() -> None:
     assert parse_youtube_video_ref("not-a-video") is None
 
 
-def test_schema_v4_to_v5_migration_creates_exercise_tables_and_backfills_fts(
+def test_schema_v5_to_v6_migration_creates_exercise_tables_and_backfills_fts(
     tmp_path: Path,
 ) -> None:
-    db_path = tmp_path / "legacy_v4.db"
+    db_path = tmp_path / "legacy_v5.db"
     kb_file = tmp_path / "kb" / "shoulder-impingement.md"
     kb_file.parent.mkdir(parents=True)
     kb_file.write_text(
@@ -106,15 +106,17 @@ def test_schema_v4_to_v5_migration_creates_exercise_tables_and_backfills_fts(
         conn.executescript(SCHEMA_V2_SQL)
         conn.executescript(SCHEMA_V3_SQL)
         conn.execute("ALTER TABLE kb_sources DROP COLUMN key_takeaway;")
+        conn.execute("ALTER TABLE paper_cache ADD COLUMN pmcid TEXT NOT NULL DEFAULT '';")
+        conn.execute("ALTER TABLE paper_cache ADD COLUMN full_text TEXT NOT NULL DEFAULT '';")
         conn.execute(
             """
             INSERT INTO paper_cache (
-                cache_key, pmid, doi, title, authors, journal,
-                pub_year, pub_types, abstract, url, fetched_at
+                cache_key, pmid, doi, pmcid, title, authors, journal,
+                pub_year, pub_types, abstract, full_text, url, fetched_at
             ) VALUES (
-                'pmid:32456789', '32456789', '10.2519/jospt.2020.9123',
+                'pmid:32456789', '32456789', '10.2519/jospt.2020.9123', 'PMC7654321',
                 'Subacromial Pain Guideline', 'Diercks R', 'JOSPT', '2020', 'Practice Guideline',
-                'Exercise therapy improves shoulder function.',
+                'Exercise therapy improves shoulder function.', '',
                 'https://pubmed.ncbi.nlm.nih.gov/32456789/', '2026-01-01T00:00:00+00:00'
             )
             """
@@ -147,7 +149,7 @@ def test_schema_v4_to_v5_migration_creates_exercise_tables_and_backfills_fts(
             """,
             (str(kb_file),),
         )
-        conn.execute("PRAGMA user_version = 4;")
+        conn.execute("PRAGMA user_version = 5;")
         conn.commit()
 
     db = RehabDatabase(db_path)
