@@ -24,6 +24,192 @@ HIGH_EVIDENCE_FILTER = (
 )
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
+_PMCID_RE = re.compile(r"\bPMC(\d+)\b", re.IGNORECASE)
+
+
+def canonical_pmc_url(pmcid: str) -> str:
+    """Return the canonical PubMed Central article URL for a PMCID."""
+    return f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid.upper()}/"
+
+
+def parse_pmcid(raw: str) -> str | None:
+    """Extract and normalize a PubMed Central ID (e.g., 'PMC7654321') from an ID or URL."""
+    match = _PMCID_RE.search(raw.strip())
+    if not match:
+        return None
+    return f"PMC{match.group(1)}"
+
+
+def _normalize_pmcid(raw: str) -> str:
+    cleaned = raw.strip().upper()
+    if not cleaned:
+        return ""
+    if cleaned.startswith("PMC"):
+        return cleaned
+    if cleaned.isdigit():
+        return f"PMC{cleaned}"
+    return cleaned
+
+
+def _local_tag(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _collapse_ws(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _format_table_wrap(table_wrap: ET.Element) -> str:
+    lines: list[str] = []
+    label = ""
+    caption = ""
+    for child in table_wrap:
+        tag = _local_tag(child.tag)
+        if tag == "label":
+            label = _collapse_ws("".join(child.itertext()))
+        elif tag == "caption":
+            caption = _collapse_ws("".join(child.itertext()))
+    header_parts = [p for p in (label, caption) if p]
+    if header_parts:
+        lines.append(f"**{': '.join(header_parts)}**")
+
+    for tr in table_wrap.iter():
+        if _local_tag(tr.tag) != "tr":
+            continue
+        cells = [
+            _collapse_ws("".join(cell.itertext()))
+            for cell in tr
+            if _local_tag(cell.tag) in ("th", "td")
+        ]
+        if any(cells):
+            lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def _extract_pmc_blocks(elem: ET.Element, *, depth: int = 2) -> list[str]:
+    blocks: list[str] = []
+    for child in elem:
+        tag = _local_tag(child.tag)
+        if tag == "title":
+            title = _collapse_ws("".join(child.itertext()))
+            if title:
+                prefix = "#" * min(depth, 4)
+                blocks.append(f"{prefix} {title}")
+        elif tag == "p":
+            # Render any inline table-wrap children separately to avoid garbled cell dumps.
+            inline_tables: list[str] = []
+            text_pieces: list[str] = []
+            if child.text:
+                text_pieces.append(child.text)
+            for sub in child:
+                if _local_tag(sub.tag) == "table-wrap":
+                    formatted = _format_table_wrap(sub)
+                    if formatted:
+                        inline_tables.append(formatted)
+                else:
+                    text_pieces.append("".join(sub.itertext()))
+                if sub.tail:
+                    text_pieces.append(sub.tail)
+            paragraph = _collapse_ws(" ".join(text_pieces))
+            if paragraph:
+                blocks.append(paragraph)
+            blocks.extend(inline_tables)
+        elif tag == "list":
+            items: list[str] = []
+            for item in child:
+                if _local_tag(item.tag) == "list-item":
+                    item_text = _collapse_ws("".join(item.itertext()))
+                    if item_text:
+                        items.append(f"- {item_text}")
+            if items:
+                blocks.append("\n".join(items))
+        elif tag == "table-wrap":
+            formatted = _format_table_wrap(child)
+            if formatted:
+                blocks.append(formatted)
+        elif tag == "sec":
+            blocks.extend(_extract_pmc_blocks(child, depth=depth + 1))
+    return blocks
+
+
+def parse_pmc_full_text_xml(xml_text: str) -> str:
+    """Parse PubMed Central (PMC) JATS XML into clean section-headed Markdown/plain text.
+
+    Returns an empty string when the XML contains no article `<body>` (for example,
+    when a publisher restricts PMC XML full-text downloads).
+    """
+    root = ET.fromstring(xml_text)
+    body: ET.Element | None = None
+    for elem in root.iter():
+        if _local_tag(elem.tag) == "body":
+            body = elem
+            break
+    if body is None:
+        return ""
+    blocks = _extract_pmc_blocks(body, depth=2)
+    return "\n\n".join(blocks).strip()
+
+
+def _parse_pmc_metadata_fallback(xml_text: str, pmcid: str) -> PaperRecord | None:
+    """Extract minimal metadata from PMC JATS XML when fetching directly by PMCID."""
+    root = ET.fromstring(xml_text)
+    pmid = ""
+    doi = ""
+    title = ""
+    journal = ""
+    pub_year = ""
+    for elem in root.iter():
+        tag = _local_tag(elem.tag)
+        if tag == "article-id":
+            id_type = (elem.attrib.get("pub-id-type") or "").strip().lower()
+            val = (elem.text or "").strip()
+            if id_type == "pmid" and val and not pmid:
+                pmid = val
+            elif id_type == "doi" and val and not doi:
+                doi = val.lower()
+        elif tag == "article-title" and not title:
+            title = _collapse_ws("".join(elem.itertext()))
+        elif tag == "journal-title" and not journal:
+            journal = _collapse_ws("".join(elem.itertext()))
+        elif tag == "pub-date" and not pub_year:
+            for sub in elem:
+                if _local_tag(sub.tag) == "year" and sub.text and sub.text.strip():
+                    pub_year = sub.text.strip()
+                    break
+
+    if not pmid and not doi:
+        return None
+    return {
+        "pmid": pmid,
+        "doi": doi,
+        "pmcid": pmcid,
+        "has_pmc_full_text": True,
+        "title": title,
+        "authors": "",
+        "journal": journal,
+        "pub_year": pub_year,
+        "pub_types": "",
+        "abstract": "",
+        "url": canonical_paper_url(pmid=pmid or None, doi=doi or None) or canonical_pmc_url(pmcid),
+    }
+
+
+def _strip_full_text(paper: PaperRecord) -> PaperRecord:
+    """Return a PaperRecord copy without bulky full_text and with normalized PMC flags."""
+    pmcid = _normalize_pmcid(str(paper.get("pmcid") or ""))
+    return {
+        "pmid": paper.get("pmid") or "",
+        "doi": paper.get("doi") or "",
+        "pmcid": pmcid,
+        "has_pmc_full_text": bool(pmcid),
+        "title": paper.get("title", ""),
+        "authors": paper.get("authors", ""),
+        "journal": paper.get("journal", ""),
+        "pub_year": paper.get("pub_year", ""),
+        "pub_types": paper.get("pub_types", ""),
+        "abstract": paper.get("abstract", ""),
+        "url": paper.get("url", ""),
+    }
 
 
 def _format_authors(author_names: list[str], *, max_authors: int = 3) -> str:
@@ -83,17 +269,22 @@ def parse_pubmed_xml(xml_text: str) -> list[PaperRecord]:
             abstract_parts.append(f"{label}: {text}" if label else text)
         abstract = "\n".join(abstract_parts)
 
-        # DOI
+        # DOI and PMC ID
         doi = ""
+        pmcid = ""
         for aid in article.findall(".//PubmedData/ArticleIdList/ArticleId"):
-            if aid.attrib.get("IdType") == "doi" and aid.text:
+            id_type = aid.attrib.get("IdType")
+            if id_type == "doi" and aid.text and not doi:
                 doi = aid.text.strip().lower()
-                break
+            elif id_type == "pmc" and aid.text and not pmcid:
+                pmcid = _normalize_pmcid(aid.text)
 
         papers.append(
             {
                 "pmid": pmid,
                 "doi": doi,
+                "pmcid": pmcid,
+                "has_pmc_full_text": bool(pmcid),
                 "title": title,
                 "authors": authors_str,
                 "journal": journal,
@@ -146,13 +337,6 @@ def _parse_crossref_work(payload: dict[str, Any], doi: str) -> PaperRecord:
     }
 
 
-def truncate_abstract(abstract: str, max_chars: int = 1600) -> str:
-    """Truncate a long abstract cleanly for compact LLM tool responses."""
-    if len(abstract) <= max_chars:
-        return abstract
-    return abstract[:max_chars].rstrip() + "..."
-
-
 class LiteratureClient:
     """PubMed & Crossref client backed by local SQLite paper_cache."""
 
@@ -203,14 +387,20 @@ class LiteratureClient:
         data = resp.json()
         return list(data.get("esearchresult", {}).get("idlist", []))
 
-    def _efetch_pmids(self, client: httpx.Client, pmids: list[str]) -> list[PaperRecord]:
+    def _efetch_pmids(
+        self,
+        client: httpx.Client,
+        pmids: list[str],
+        *,
+        force_refresh: bool = False,
+    ) -> list[PaperRecord]:
         if not pmids:
             return []
 
         results_by_pmid: dict[str, PaperRecord] = {}
         missing: list[str] = []
         for pmid in pmids:
-            cached = self.db.get_cached_paper(pmid=pmid)
+            cached = None if force_refresh else self.db.get_cached_paper(pmid=pmid)
             if cached:
                 results_by_pmid[pmid] = cached
             else:
@@ -269,20 +459,7 @@ class LiteratureClient:
                             pmids.append(pid)
 
             papers = self._efetch_pmids(client, pmids)
-            formatted: list[PaperRecord] = [
-                {
-                    "pmid": p.get("pmid") or "",
-                    "doi": p.get("doi") or "",
-                    "title": p.get("title", ""),
-                    "authors": p.get("authors", ""),
-                    "journal": p.get("journal", ""),
-                    "pub_year": p.get("pub_year", ""),
-                    "pub_types": p.get("pub_types", ""),
-                    "abstract": truncate_abstract(p.get("abstract", "")),
-                    "url": p.get("url", ""),
-                }
-                for p in papers
-            ]
+            formatted: list[PaperRecord] = [_strip_full_text(p) for p in papers]
             return {
                 "query": clean_query,
                 "search_mode": search_mode,
@@ -307,19 +484,19 @@ class LiteratureClient:
             else self.db.get_cached_paper(doi=clean_id)
         )
         if cached:
-            return "local_cache", cached
+            return "local_cache", _strip_full_text(cached)
 
         with self._client() as client:
             if id_type == "pmid":
                 papers = self._efetch_pmids(client, [clean_id])
-                return ("pubmed", papers[0]) if papers else None
+                return ("pubmed", _strip_full_text(papers[0])) if papers else None
 
             # DOI lookup: try PubMed first for full abstracts, then fall back to Crossref
             pmids = self._esearch_pmids(client, f'"{clean_id}"[AID]', retmax=1)
             if pmids:
                 papers = self._efetch_pmids(client, pmids)
                 if papers:
-                    return "pubmed", papers[0]
+                    return "pubmed", _strip_full_text(papers[0])
 
             cr_resp = client.get(f"{CROSSREF_WORKS_URL}{clean_id}")
             if cr_resp.status_code == 404:
@@ -327,4 +504,118 @@ class LiteratureClient:
             cr_resp.raise_for_status()
             paper = _parse_crossref_work(cr_resp.json(), clean_id)
             self.db.cache_paper(paper)
-            return "crossref", paper
+            return "crossref", _strip_full_text(paper)
+
+    def fetch_full_text(self, identifier: str) -> dict[str, Any]:
+        """Fetch open-access full text from PubMed Central (PMC) with SQLite caching.
+
+        Accepts a PMID, DOI, PubMed/DOI URL, or PMCID/PMC URL.
+        Returns a structured dictionary with status in {'ok', 'unavailable', 'not_found'}.
+        Raises ValueError if the identifier is not recognized.
+        """
+        direct_pmcid = parse_pmcid(identifier)
+        paper: PaperRecord | None = None
+        pmcid = direct_pmcid or ""
+
+        if direct_pmcid is not None:
+            cached = self.db.get_cached_paper(pmcid=direct_pmcid)
+            if cached is not None:
+                paper = cached
+                existing_ft = str(cached.get("full_text") or "").strip()
+                if existing_ft:
+                    return {
+                        "status": "ok",
+                        "source": "local_cache",
+                        "pmcid": direct_pmcid,
+                        "pmc_url": canonical_pmc_url(direct_pmcid),
+                        "char_count": len(existing_ft),
+                        "paper": _strip_full_text(cached),
+                        "full_text": existing_ft,
+                    }
+        else:
+            fetched = self.fetch_paper(identifier)
+            if fetched is None:
+                return {"status": "not_found", "identifier": identifier}
+            _, fetched_paper = fetched
+            cached_full = self.db.get_cached_paper(
+                pmid=(fetched_paper.get("pmid") or None),
+                doi=(fetched_paper.get("doi") or None),
+            )
+            paper = cached_full or fetched_paper
+            pmcid = _normalize_pmcid(str(paper.get("pmcid") or ""))
+            existing_ft = str(paper.get("full_text") or "").strip()
+            if existing_ft:
+                return {
+                    "status": "ok",
+                    "source": "local_cache",
+                    "pmcid": pmcid,
+                    "pmc_url": canonical_pmc_url(pmcid) if pmcid else "",
+                    "char_count": len(existing_ft),
+                    "paper": _strip_full_text(paper),
+                    "full_text": existing_ft,
+                }
+
+        with self._client() as client:
+            # If paper was cached before pmcid existed, refresh PubMed XML once to check for PMCID.
+            if not pmcid and paper is not None and paper.get("pmid"):
+                refreshed = self._efetch_pmids(
+                    client,
+                    [str(paper["pmid"])],
+                    force_refresh=True,
+                )
+                if refreshed:
+                    paper = refreshed[0]
+                    pmcid = _normalize_pmcid(str(paper.get("pmcid") or ""))
+
+            if not pmcid:
+                return {
+                    "status": "unavailable",
+                    "source": "none",
+                    "reason": (
+                        "No PubMed Central (PMC) open-access ID found for this paper; "
+                        "rely on the full abstract."
+                    ),
+                    "paper": _strip_full_text(paper) if paper is not None else None,
+                }
+
+            resp = client.get(
+                PUBMED_EFETCH_URL,
+                params=self._ncbi_params(
+                    {
+                        "db": "pmc",
+                        "id": pmcid,
+                        "retmode": "xml",
+                    }
+                ),
+            )
+            resp.raise_for_status()
+            full_text = parse_pmc_full_text_xml(resp.text)
+
+            if paper is None:
+                paper = _parse_pmc_metadata_fallback(resp.text, pmcid)
+
+            if not full_text:
+                return {
+                    "status": "unavailable",
+                    "source": "pmc",
+                    "pmcid": pmcid,
+                    "pmc_url": canonical_pmc_url(pmcid),
+                    "reason": (
+                        "Publisher restricts PMC XML full-text download for this article; "
+                        "rely on the full abstract."
+                    ),
+                    "paper": _strip_full_text(paper) if paper is not None else None,
+                }
+
+            if paper is not None:
+                self.db.cache_paper({**paper, "pmcid": pmcid, "full_text": full_text})
+
+            return {
+                "status": "ok",
+                "source": "pmc",
+                "pmcid": pmcid,
+                "pmc_url": canonical_pmc_url(pmcid),
+                "char_count": len(full_text),
+                "paper": _strip_full_text(paper) if paper is not None else None,
+                "full_text": full_text,
+            }

@@ -89,6 +89,7 @@ def test_create_research_agent_is_stateless_and_has_isolated_tools(tmp_path: Pat
     assert tool_names == {
         "search_pubmed",
         "fetch_paper_details",
+        "fetch_paper_full_text",
         "list_trusted_youtube_channels",
         "search_youtube",
         "get_youtube_video",
