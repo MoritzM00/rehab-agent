@@ -37,7 +37,6 @@
   --radius-sm: 8px;
   --radius: 12px;
   --radius-lg: 18px;
-  --sidebar-w: 284px;
   --content-w: 780px;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto,
@@ -876,6 +875,11 @@ svg {
   box-shadow: 0 0 0 3px var(--danger-soft);
 }
 
+.tool-dot.cancelled,
+.tool-dot.interrupted {
+  background: var(--text-faint);
+}
+
 @keyframes ping {
   0% {
     transform: scale(0.5);
@@ -1422,8 +1426,6 @@ kbd {
    ========================================================================== */
 
 .primary-btn,
-.ghost-btn,
-.danger-btn,
 .icon-btn {
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -1452,30 +1454,6 @@ kbd {
 .primary-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-
-.ghost-btn {
-  background: transparent;
-  border-color: var(--border);
-  color: var(--text-muted);
-  font-weight: 500;
-  font-size: 12px;
-  padding: 4px 9px;
-}
-
-.ghost-btn:hover {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-
-.danger-btn {
-  background: var(--danger-soft);
-  border-color: var(--danger);
-  color: var(--danger);
-}
-
-.danger-btn:hover {
-  opacity: 0.88;
 }
 
 .icon-btn {
@@ -1539,8 +1517,9 @@ kbd {
   }
 
   .session-popover {
-    left: auto;
-    right: -40px;
+    left: 0;
+    right: auto;
+    max-width: calc(100vw - 24px);
   }
 
   .messages-container {
@@ -1569,6 +1548,12 @@ kbd {
     font-size: 23px;
   }
 
+  .copy-btn {
+    opacity: 1;
+  }
+}
+
+@media (hover: none) {
   .copy-btn {
     opacity: 1;
   }

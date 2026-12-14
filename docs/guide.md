@@ -1,15 +1,19 @@
 # User Guide: Getting Compounding Value from `rehab-agent`
 
-`rehab-agent` is designed to feel less like a one-off Q&A bot and more like a structured personal rehab notebook with an evidence-literate coach attached. Here is how to get the most out of it across weeks of recovery.
+`rehab-agent` is designed to feel less like a one-off Q&A bot and more like a structured personal rehab notebook with an evidence-literate coach attached. Here is how to get the most out of it across weeks of recovery—whether you prefer the terminal or the local Web UI.
 
 ---
 
 ## 1. Onboarding a Clinician Diagnosis
 
-Start a named session (or use the default timestamped session) and share your diagnosis with **anonymized clinical specifics**—no real names, birth dates, or clinician names:
+Start a named session in the CLI or open the local Web UI, and share your diagnosis with **anonymized clinical specifics**—no real names, birth dates, or clinician names:
 
 ```bash
+# Terminal REPL
 uv run rehab-agent --session shoulder-rehab
+
+# Or local browser chat UI (shares sessions and memory live with the CLI)
+uv run rehab-agent web --session shoulder-rehab
 ```
 
 A strong opening message includes five things:
@@ -19,7 +23,7 @@ A strong opening message includes five things:
 4. **Red-flag check:** confirm no numbness, tingling, progressive weakness, or acute locking (if you *do* have red flags, consult a clinician first)
 5. **Equipment & goals:** e.g., *"resistance bands, adjustable dumbbells up to 15 kg, pull-up bar; goal is pain-free return to overhead lifting"*
 
-> **Tip:** If you give a broad label like *"shoulder impingement"*, the agent will ask concise clarifying questions *before* running PubMed or YouTube searches so it builds the right Topic Knowledge Base the first time.
+> **Tip:** If you give a broad label like *"shoulder impingement"*, the agent will ask concise clarifying questions *before* delegating to the Researcher sub-agent so it builds the right Topic Knowledge Base the first time.
 
 ---
 
@@ -42,11 +46,11 @@ uv run rehab-agent context
 
 ---
 
-## 3. Managing Your Evolving Topic Knowledge Base
+## 3. Managing Topic Knowledge Bases & Exercise Cards
 
-Whenever the agent researches a diagnosis, it distills the verified PubMed guidelines and trusted-channel video takeaways into a concise Markdown brief under `data/kb/<slug>.md`.
+Whenever the agent researches a diagnosis, its stateless Researcher sub-agent distills verified PubMed guidelines, PMC full-text protocols, and trusted-channel video takeaways into a concise Markdown brief under `data/kb/<slug>.md`. Meanwhile, as you build or update plans, the Coach lazily builds a reusable library of **Exercise Cards** in `data/rehab.db`—storing patient-agnostic mechanics, execution cues, regressions/progressions, precautions, and exact timestamped YouTube chapter links (`&t=...s`).
 
-Inspect your local knowledge library offline:
+Inspect both offline from the shell (or inside chat via `/kb` and `/exercises`):
 
 ```bash
 # List all saved topics, revision count, evidence tier, and freshness
@@ -54,6 +58,13 @@ uv run rehab-agent kb
 
 # Render a specific topic's Markdown directly in the terminal
 uv run rehab-agent kb subacromial-pain-syndrome
+
+# List saved Exercise Cards (optionally filtered by body area)
+uv run rehab-agent exercises
+uv run rehab-agent exercises --area shoulder
+
+# Inspect one Exercise Card with cues, regressions/progressions, and verified video links
+uv run rehab-agent exercises side-lying-external-rotation
 ```
 
 ### Tuning Freshness Windows Manually
@@ -75,7 +86,43 @@ If you want the agent to re-verify a topic sooner (e.g., every 60 days) or force
 
 ---
 
-## 4. Customizing Trusted YouTube Channels
+## 4. Instant Offline Search Across All Local Knowledge (FTS5)
+
+Everything saved locally—Topic KBs, Exercise Cards, cached video chapters/descriptions, and cached PubMed abstracts—is indexed in SQLite FTS5 for instant BM25-ranked search without spending any API quota or LLM tokens:
+
+```bash
+# Search across all local knowledge
+uv run rehab-agent search "external rotation"
+
+# Narrow to a specific entity type (topics, exercises, videos, papers)
+uv run rehab-agent search "isometric" --scope exercises --limit 10
+
+# Rebuild the FTS5 index after manually editing files in data/kb/
+uv run rehab-agent kb --reindex
+```
+
+Inside either the CLI REPL or the local Web UI, run `/search <query>` for the same instant offline lookup.
+
+---
+
+## 5. Using the Local Web UI
+
+Prefer a browser over the terminal? Launch the built-in local chat UI:
+
+```bash
+uv run rehab-agent web
+# Custom port or open directly to a named session (skip auto-opening browser with --no-open)
+uv run rehab-agent web --port 8080 --session shoulder-rehab --no-open
+```
+
+- **Live CLI sync:** The Web UI reads and writes the exact same `./data/` directory, so you can start a plan in the CLI and log your next check-in in the browser (or hit the refresh button in the session switcher to pick up new CLI sessions).
+- **Zero-token slash commands:** Type `/` in the composer for keyboard-navigable autocomplete (`/context`, `/kb <slug>`, `/exercises <slug>`, `/search <query>`, `/channels`, `/usage`, `/traces`, `/sessions`, `/resume`, `/new`).
+- **Live tool transparency & Stop control:** Expand any streamed tool card to inspect PubMed/YouTube inputs and previews in real time, or click **Stop** to cancel an in-flight response cleanly.
+- **Local-only security:** Binds to `127.0.0.1` by default with strict CSP, `no-store` API headers, and cross-origin protections.
+
+---
+
+## 6. Customizing Trusted YouTube Channels
 
 With an optional free `YOUTUBE_API_KEY` in `.env`, `rehab-agent` prioritizes your trusted channel allowlist for exercise demos and clinical topic guides, and verifies any PubMed/DOI citations linked in video descriptions.
 
@@ -85,7 +132,7 @@ Four evidence-based channels are pre-seeded automatically:
 - **Squat University** (`@SquatUniversity`)
 - **The Kneesovertoesguy** (`@TheKneesovertoesguy`)
 
-Manage your allowlist offline from the shell or inside chat:
+Manage your allowlist offline from the shell or inside chat (CLI or Web UI):
 
 ```bash
 # List trusted channels
@@ -106,19 +153,19 @@ Or inside an active chat session:
 /channels remove @BarbellMedicine
 ```
 
-You can also paste any specific PubMed URL, PMID, DOI, or YouTube URL directly into chat and ask the agent to verify it and summarize how it applies to your current plan.
+You can also paste any specific PubMed URL, PMID, DOI, PMC URL, or YouTube URL directly into chat and ask the agent to verify it and summarize how it applies to your current plan.
 
 ---
 
-## 5. Multi-Session Habits & Cost Visibility
+## 7. Multi-Session Habits & Cost Visibility
 
-- **Use one session per rehab block** (e.g., `--session shoulder-phase1`), and start a fresh session (`/new shoulder-phase2`) when a thread gets long. Because durable facts live in `data/rehab.db` and `data/kb/*.md`, starting a fresh session keeps your prompt context lean *without* losing your medical history or plans.
-- **Watch context growth:** The bottom toolbar in the REPL shows live `ctx:` and `total:` token counts, and `uv run rehab-agent usage` breaks down token usage per turn offline.
-- **Hide live tool noise:** Pass `--no-trace-output` if you want a quieter terminal—every tool call still records to `data/traces/` for later review via `/traces` or `uv run rehab-agent traces`.
+- **Use one session per rehab block** (e.g., `--session shoulder-phase1`), and start a fresh session (`/new shoulder-phase2`) when a thread gets long. Because durable facts live in `data/rehab.db` and `data/kb/*.md`, starting a fresh session keeps your prompt context lean *without* losing your medical history, Exercise Cards, or plans.
+- **Watch context growth:** The bottom toolbar in the REPL and header pill in the Web UI show live `ctx:` and `total:` token counts, and `uv run rehab-agent usage` (or `/usage`) breaks down token usage per turn—including Researcher sub-agent tokens—offline.
+- **Hide live tool noise:** Pass `--no-trace-output` in the CLI if you want a quieter terminal—every tool call still records to `data/traces/` for later review via `/traces` or `uv run rehab-agent traces`.
 
 ---
 
-## 6. Resetting Local Data & Testing Safely
+## 8. Resetting Local Data & Testing Safely
 
 If you want to start fresh (after testing or when restarting a rehab log), stop any running CLI or web session and run `rehab-agent reset`—it shows a preview of what will be deleted and kept before asking for confirmation (pass `-y/--yes` to skip the prompt):
 

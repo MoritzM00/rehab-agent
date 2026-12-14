@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import xml.etree.ElementTree as ET
 
 import httpx
 from strands import tool
 from strands.tools.decorator import DecoratedFunctionTool
 
-from rehab_agent.clients.literature import LiteratureClient
+from rehab_agent.clients.literature import DEFAULT_MAX_FULL_TEXT_CHARS, LiteratureClient
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.tools.responses import format_http_error, tool_error, tool_json
 
@@ -55,6 +56,8 @@ def create_literature_tools(
                 prioritize_reviews=prioritize_reviews,
             )
             return tool_json("ok", **result)
+        except json.JSONDecodeError as exc:
+            return tool_error(f"Failed to parse PubMed JSON: {exc}")
         except ValueError as exc:
             return tool_error(str(exc))
         except httpx.HTTPError as exc:
@@ -77,6 +80,8 @@ def create_literature_tools(
         """
         try:
             fetched = lit_client.fetch_paper(identifier)
+        except json.JSONDecodeError as exc:
+            return tool_error(f"Failed to parse literature JSON: {exc}")
         except ValueError as exc:
             return tool_error(str(exc))
         except httpx.HTTPError as exc:
@@ -90,24 +95,31 @@ def create_literature_tools(
         return tool_json("ok", source=source, paper=paper)
 
     @tool
-    def fetch_paper_full_text(identifier: str) -> str:
+    def fetch_paper_full_text(
+        identifier: str,
+        max_chars: int = DEFAULT_MAX_FULL_TEXT_CHARS,
+    ) -> str:
         """Read the full text of an open-access PubMed Central (PMC) paper by PMID, DOI, or PMCID.
 
         Call this when a paper's abstract from `search_pubmed` or `fetch_paper_details` closely
         fits the clinical topic and `has_pmc_full_text` is True, so you can extract exact rehab
         protocols, exercise dosing, progression criteria, timelines, and tables.
-        Checks local SQLite `paper_cache` first before making network requests, and returns
-        `status: "unavailable"` cleanly if the paper is not open-access in PMC XML.
+        Checks local SQLite `paper_cache` first before making network requests, caches the
+        complete full text locally, truncates the returned text to `max_chars` (default 24,000),
+        and returns `status: "unavailable"` cleanly if the paper is not open-access in PMC XML.
 
         Args:
             identifier: A PMID (e.g., "32456789", "PMID:32456789"), DOI, or PMCID/PMC URL (e.g., "PMC7654321").
+            max_chars: Maximum characters of full text returned in this call (clamped between 1,000 and 80,000).
 
         Returns:
             JSON string with section-headed Markdown full text (or an unavailable notice with the
             paper's full abstract).
         """
         try:
-            result = lit_client.fetch_full_text(identifier)
+            result = lit_client.fetch_full_text(identifier, max_chars=max_chars)
+        except json.JSONDecodeError as exc:
+            return tool_error(f"Failed to parse PMC JSON: {exc}")
         except ValueError as exc:
             return tool_error(str(exc))
         except httpx.HTTPError as exc:

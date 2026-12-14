@@ -14,17 +14,20 @@ from rehab_agent.cli.sessions import (
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
-from rehab_agent.tracing import read_trace_events, summarize_session_usage
 from rehab_agent.web.render_knowledge import (
     format_gfm_cell as _cell,
 )
 from rehab_agent.web.render_knowledge import (
+    render_channels_table_md,
+    render_context_md,
     render_exercise_card_md,
     render_exercises_list_md,
     render_kb_list_md,
     render_search_results_md,
+    render_sessions_md,
+    render_traces_md,
+    render_usage_md,
 )
-from rehab_agent.web.sessions import list_session_summaries
 
 WEB_SLASH_COMMANDS: tuple[tuple[str, str, str], ...] = tuple(
     item for item in SLASH_COMMANDS if item[0] != "/quit"
@@ -89,72 +92,12 @@ def _render_help() -> str:
     return "\n".join(lines)
 
 
-def _render_context(db: RehabDatabase) -> str:
-    snapshot = db.get_patient_snapshot(include_resolved=True)
-    if not snapshot:
-        return "No conditions saved in local SQLite memory yet."
-
-    sections: list[str] = []
-    for item in snapshot:
-        c = item["condition"]
-        plan = item["latest_plan"]
-        checkins = item["recent_checkins"]
-
-        lines = [
-            f"### {c['diagnosis']} (ID #{c['id']})",
-            f"- **Area / Side:** {c['body_area']} ({c['side']}) · **Status:** `{c['status']}`",
-        ]
-        if c["onset_notes"]:
-            lines.append(f"- **History:** {c['onset_notes']}")
-        if c["doctor_precautions"]:
-            lines.append(f"- **Doctor Precautions:** {c['doctor_precautions']}")
-        if c["equipment"]:
-            lines.append(f"- **Equipment:** {c['equipment']}")
-
-        if plan:
-            sources = ", ".join(f"`{s}`" for s in (plan.get("cited_sources") or [])) or "none"
-            lines.append(f"- **Latest Plan:** v{plan['version']} — {plan['title']} ({sources})")
-        else:
-            lines.append("- **Latest Plan:** none saved yet")
-
-        if checkins:
-            latest = checkins[0]
-            summary = latest["notes"] or latest["completed_summary"] or "logged"
-            lines.append(
-                f"- **Last Check-in ({latest['created_at']}):** "
-                f"pain during={latest['pain_during']}, pain 24h={latest['pain_24h']} — {summary}"
-            )
-
-        sections.append("\n".join(lines))
-
-    return "\n\n---\n\n".join(sections)
-
-
-def _render_channels_table(db: RehabDatabase) -> str:
-    channels = db.list_trusted_channels()
-    if not channels:
-        return (
-            "No trusted YouTube channels configured. "
-            "Use `/channels add <name> [@handle]` to add one."
-        )
-
-    lines = [
-        "| Name | Handle | Focus | Channel ID |",
-        "| --- | --- | --- | --- |",
-    ]
-    for ch in channels:
-        handle = f"`{_cell(ch['handle'])}`" if ch["handle"] else "-"
-        cid = f"`{_cell(ch['channel_id'])}`" if ch["channel_id"] else "(auto-resolve)"
-        lines.append(f"| **{_cell(ch['name'])}** | {handle} | {_cell(ch['focus'])} | {cid} |")
-    return "\n".join(lines)
-
-
 def _handle_channels(raw_cmd: str, arg: str, db: RehabDatabase) -> SlashCommandResult:
     if not arg or arg.lower() == "list":
         return _result(
             command=raw_cmd,
             title="Trusted YouTube Channels",
-            markdown=_render_channels_table(db),
+            markdown=render_channels_table_md(db),
         )
 
     try:
@@ -200,7 +143,7 @@ def _handle_channels(raw_cmd: str, arg: str, db: RehabDatabase) -> SlashCommandR
             command=raw_cmd,
             title="Trusted YouTube Channels",
             markdown=f"Saved trusted channel: **{saved['name']}**{handle_str}\n\n"
-            f"{_render_channels_table(db)}",
+            f"{render_channels_table_md(db)}",
         )
 
     if action in ("remove", "rm", "delete"):
@@ -216,7 +159,9 @@ def _handle_channels(raw_cmd: str, arg: str, db: RehabDatabase) -> SlashCommandR
             return _result(
                 command=raw_cmd,
                 title="Trusted YouTube Channels",
-                markdown=f"Removed trusted channel: **{target}**\n\n{_render_channels_table(db)}",
+                markdown=(
+                    f"Removed trusted channel: **{target}**\n\n{render_channels_table_md(db)}"
+                ),
             )
         return _result(
             command=raw_cmd,
@@ -231,92 +176,6 @@ def _handle_channels(raw_cmd: str, arg: str, db: RehabDatabase) -> SlashCommandR
         markdown="Usage: `/channels [list | add <name> [@handle] | remove <name|@handle>]`",
         status="error",
     )
-
-
-def _render_usage(settings: Settings, session_id: str) -> str:
-    trace_file = settings.traces_dir / f"trace_{session_id}.jsonl"
-    summary = summarize_session_usage(trace_file)
-    totals = summary["totals"]
-    turns = summary["turns"]
-    if not turns:
-        return f"No token usage recorded for session `{session_id}` yet."
-
-    lines = [
-        "| Turn | Time | Cycles | Input | Output | Cache Read | Total |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    for t in turns:
-        ts = str(t.get("timestamp", ""))[11:19] or "-"
-        cyc = str(t["cycles"]) if t["cycles"] is not None else "-"
-        lines.append(
-            f"| {t['turn']} | {ts} | {cyc} | {t['input_tokens']:,} | "
-            f"{t['output_tokens']:,} | {t['cache_read_tokens']:,} | **{t['total_tokens']:,}** |"
-        )
-    lines.append(
-        f"| **Sum** | {totals['turn_count']} turns | - | **{totals['input_tokens']:,}** | "
-        f"**{totals['output_tokens']:,}** | {totals['cache_read_tokens']:,} | "
-        f"**{totals['total_tokens']:,}** |"
-    )
-
-    notes: list[str] = []
-    if totals["latest_context_size"] is not None:
-        notes.append(f"Latest context size: **{totals['latest_context_size']:,}** tokens")
-    if totals.get("subagent_tokens", 0) > 0:
-        notes.append(f"includes **{totals['subagent_tokens']:,}** researcher sub-agent tokens")
-    if notes:
-        lines.extend(["", " · ".join(notes)])
-    return "\n".join(lines)
-
-
-def _render_traces(settings: Settings, session_id: str) -> str:
-    trace_file = settings.traces_dir / f"trace_{session_id}.jsonl"
-    events = read_trace_events(trace_file, limit=None)
-    tool_events = [e for e in events if e.get("event") in ("tool_start", "tool_end")][-25:]
-    if not tool_events:
-        return f"No tool traces recorded yet for session `{session_id}`."
-
-    lines = [
-        "| Time | Event | Tool | Details |",
-        "| --- | --- | --- | --- |",
-    ]
-    for ev in tool_events:
-        ts = str(ev.get("timestamp", ""))[11:19] or "-"
-        etype = str(ev.get("event", ""))
-        raw_tname = str(ev.get("tool_name", ""))
-        tname = f"{ev.get('agent', 'subagent')}:{raw_tname}" if ev.get("is_subagent") else raw_tname
-        if etype == "tool_start":
-            details = _cell(ev.get("tool_input", ""), max_chars=120)
-        else:
-            dur = ev.get("duration_ms")
-            status = ev.get("status", "ok")
-            parts = [f"status={status}"]
-            if dur is not None:
-                parts.append(f"{dur}ms")
-            if ev.get("error"):
-                parts.append(f"error={ev['error']}")
-            details = _cell(", ".join(parts), max_chars=120)
-        lines.append(f"| {ts} | `{etype}` | `{_cell(tname)}` | {details} |")
-    return "\n".join(lines)
-
-
-def _render_sessions(settings: Settings, active_session_id: str) -> str:
-    summaries = list_session_summaries(settings.sessions_dir, settings.traces_dir)
-    if not summaries:
-        return "No saved sessions yet."
-
-    lines = [
-        "| Session | Messages | Tokens | Preview |",
-        "| --- | --- | --- | --- |",
-    ]
-    for s in summaries:
-        sid = s["session_id"]
-        label = f"`{sid}` *(active)*" if sid == active_session_id else f"`{sid}`"
-        lines.append(
-            f"| {label} | {s['message_count']} | {s['total_tokens']:,} | "
-            f"{_cell(s['preview'], max_chars=70)} |"
-        )
-    lines.extend(["", "Use `/resume <name>` to switch or `/new [name]` to start a fresh session."])
-    return "\n".join(lines)
 
 
 def execute_web_slash_command(
@@ -339,7 +198,7 @@ def execute_web_slash_command(
         return _result(
             command=cleaned,
             title="Saved Patient Context",
-            markdown=_render_context(db),
+            markdown=render_context_md(db),
         )
 
     if cmd == "/kb":
@@ -420,21 +279,21 @@ def execute_web_slash_command(
         return _result(
             command=cleaned,
             title=f"Token Usage — {session_id}",
-            markdown=_render_usage(settings, session_id),
+            markdown=render_usage_md(settings, session_id),
         )
 
     if cmd == "/traces":
         return _result(
             command=cleaned,
             title=f"Recent Tool Traces — {session_id}",
-            markdown=_render_traces(settings, session_id),
+            markdown=render_traces_md(settings, session_id),
         )
 
     if cmd == "/sessions":
         return _result(
             command=cleaned,
             title="Saved Sessions",
-            markdown=_render_sessions(settings, session_id),
+            markdown=render_sessions_md(settings, session_id),
         )
 
     if cmd == "/resume":

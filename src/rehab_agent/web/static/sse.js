@@ -1,0 +1,99 @@
+/**
+ * Server-Sent Events (SSE) stream reader and shared HTTP error extractor.
+ */
+
+export async function extractHttpError(response, fallback) {
+  let detail = `${fallback} (${response.status})`;
+  try {
+    const errJson = await response.json();
+    if (errJson && errJson.detail) {
+      detail = String(errJson.detail);
+    }
+  } catch {
+    // Ignore JSON parse failures on non-JSON error responses.
+  }
+  return detail;
+}
+
+export function parseSseBlock(rawBlock) {
+  let eventName = "message";
+  const dataLines = [];
+  for (const line of rawBlock.split("\n")) {
+    if (!line || line.startsWith(":")) continue;
+    if (line.startsWith("event:")) {
+      eventName = line.slice(6).trim();
+    } else if (line.startsWith("data:")) {
+      dataLines.push(line.slice(5).trimStart());
+    }
+  }
+  if (dataLines.length === 0) return null;
+  try {
+    return { event: eventName, data: JSON.parse(dataLines.join("\n")) };
+  } catch {
+    return { event: eventName, data: { raw: dataLines.join("\n") } };
+  }
+}
+
+function drainSseBlocks(buffer, onEvent) {
+  let remaining = buffer;
+  let sepIdx = remaining.indexOf("\n\n");
+  while (sepIdx !== -1) {
+    const block = remaining.slice(0, sepIdx);
+    remaining = remaining.slice(sepIdx + 2);
+    sepIdx = remaining.indexOf("\n\n");
+
+    const parsed = parseSseBlock(block);
+    if (parsed) {
+      onEvent(parsed.event, parsed.data);
+    }
+  }
+  return remaining;
+}
+
+export async function streamSseResponse(response, onEvent) {
+  if (!response.body) {
+    throw new Error("Streaming response body is unavailable in this browser.");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let pendingCR = false;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+
+    let chunk = decoder.decode(value, { stream: true });
+    if (pendingCR) {
+      chunk = `\r${chunk}`;
+      pendingCR = false;
+    }
+    if (chunk.endsWith("\r")) {
+      pendingCR = true;
+      chunk = chunk.slice(0, -1);
+    }
+
+    buffer += chunk;
+    buffer = buffer.replace(/\r\n?/g, "\n");
+    buffer = drainSseBlocks(buffer, onEvent);
+  }
+
+  // Flush final UTF-8 bytes and any trailing CR/event without a closing blank line.
+  const trailing = decoder.decode();
+  if (pendingCR) {
+    buffer += "\r";
+  }
+  if (trailing) {
+    buffer += trailing;
+  }
+  buffer = buffer.replace(/\r\n?/g, "\n");
+  buffer = drainSseBlocks(buffer, onEvent);
+
+  if (buffer.trim()) {
+    const parsed = parseSseBlock(buffer);
+    if (parsed) {
+      onEvent(parsed.event, parsed.data);
+    }
+  }
+}

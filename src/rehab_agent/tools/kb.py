@@ -37,7 +37,7 @@ def create_kb_tools(
         """
         try:
             hits = kb.search(query, scope=scope, limit=limit)
-        except ValueError as exc:
+        except (ValueError, OSError, UnicodeDecodeError) as exc:
             return tool_error(str(exc))
 
         if not hits:
@@ -60,7 +60,10 @@ def create_kb_tools(
         Returns:
             JSON list of topic summaries (slug, topic, evidence_tier, source_count, is_stale, freshness_warning).
         """
-        topics = kb.list_topics()
+        try:
+            topics = kb.list_topics()
+        except (OSError, UnicodeDecodeError) as exc:
+            return tool_error(f"Failed to read Topic Knowledge Bases: {exc}")
         if not topics:
             return tool_json(
                 "empty",
@@ -82,7 +85,10 @@ def create_kb_tools(
         Returns:
             JSON object containing the Markdown document, verified source links, and freshness warnings.
         """
-        entry = kb.read_topic(slug)
+        try:
+            entry = kb.read_topic(slug)
+        except (OSError, UnicodeDecodeError) as exc:
+            return tool_error(f"Failed to read Topic Knowledge Base '{slug}': {exc}")
         if entry is None:
             return tool_json("not_found", error=f"No Topic Knowledge Base found for '{slug}'.")
         return tool_json("ok", kb=entry)
@@ -123,7 +129,7 @@ def create_kb_tools(
                 review_after_days=review_after_days,
             )
             return tool_json("saved", kb=saved)
-        except ValueError as exc:
+        except (ValueError, OSError, UnicodeDecodeError) as exc:
             return tool_error(str(exc))
 
     if read_only:

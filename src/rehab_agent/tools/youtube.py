@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 from strands import tool
 from strands.tools.decorator import DecoratedFunctionTool
@@ -19,10 +21,11 @@ def create_youtube_tools(
     literature_client: LiteratureClient | None = None,
     http_client: httpx.Client | None = None,
     transcript_fetcher: TranscriptFetcher | None = None,
+    client: YouTubeClient | None = None,
     search_only: bool = False,
 ) -> list[DecoratedFunctionTool[..., str]]:
     """Build Strands @tool functions for trusted-channel YouTube search and video inspection."""
-    client = YouTubeClient(
+    yt_client = client or YouTubeClient(
         db,
         api_key=api_key,
         literature_client=literature_client,
@@ -63,7 +66,7 @@ def create_youtube_tools(
 
         Args:
             query: Exercise name or rehab topic (e.g., "side lying external rotation exercise" or "shoulder impingement rehab").
-            preferred_channels: Optional list of specific channel names/handles to search (defaults to all configured trusted channels; pass [] for broad search only).
+            preferred_channels: Optional list of up to 4 specific channel names/handles to search (capped at 4 to preserve API quota; defaults to up to 4 configured trusted channels; pass [] for broad search only).
             trusted_only: If True, only search trusted/preferred channels without falling back to general YouTube.
             max_results: Maximum number of videos to return (clamped between 1 and 8).
 
@@ -71,13 +74,15 @@ def create_youtube_tools(
             JSON string with retrieved videos (citation YT:<id>, title, channel, trusted flag, duration, chapters_count, timestamped chapters with clickable URLs, extracted_citations, URL).
         """
         try:
-            result = client.search_videos(
+            result = yt_client.search_videos(
                 query,
                 preferred_channels=preferred_channels,
                 trusted_only=trusted_only,
                 max_results=max_results,
             )
             return tool_json("ok", **result)
+        except json.JSONDecodeError as exc:
+            return tool_error(f"Failed to parse YouTube JSON: {exc}")
         except ValueError as exc:
             return tool_error(str(exc))
         except httpx.HTTPError as exc:
@@ -105,11 +110,13 @@ def create_youtube_tools(
             JSON string with video metadata, clickable chapter timestamps, transcript, and verified study citations.
         """
         try:
-            fetched = client.get_video(
+            fetched = yt_client.get_video(
                 video_url_or_id,
                 include_transcript=include_transcript,
                 verify_citations=verify_citations,
             )
+        except json.JSONDecodeError as exc:
+            return tool_error(f"Failed to parse YouTube JSON: {exc}")
         except ValueError as exc:
             return tool_error(str(exc))
         except httpx.HTTPError as exc:

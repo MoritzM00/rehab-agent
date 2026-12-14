@@ -133,7 +133,8 @@ uv run rehab-agent --session shoulder-rehab
 | Variable | Required | Default | Purpose |
 | :--- | :---: | :--- | :--- |
 | `GEMINI_API_KEY` | Yes | — | Google AI Studio API key for Gemini |
-| `GEMINI_MODEL_ID` | No | `gemini-3.8-flash` | Gemini model ID used by Strands Agents |
+| `GEMINI_MODEL_ID` | No | `gemini-3.8-flash` | Gemini model ID used by the main Coach agent |
+| `GEMINI_RESEARCH_MODEL_ID` | No | *(uses `GEMINI_MODEL_ID`)* | Optional separate Gemini model ID for the stateless Researcher sub-agent |
 | `YOUTUBE_API_KEY` | No | — | Optional YouTube Data API v3 key (10,000 free units/day) for curated channel & exercise video lookups |
 | `NCBI_EMAIL` | No | — | Polite contact email sent with NCBI PubMed E-utilities & Crossref requests |
 | `REHAB_DATA_DIR` | No | `./data` | Override directory for local SQLite DB, Topic KBs, sessions, and traces |
@@ -151,12 +152,14 @@ Run `uv run rehab-agent --help` for full flags. Every inspection command below w
 | `uv run rehab-agent` *(or `chat`)* | No | Launch or resume an interactive chat (`-s/--session <name>`, `--no-trace-output`) |
 | `uv run rehab-agent web` | No | Launch the local FastAPI web chat UI on `127.0.0.1:8000` (`--port`, `-s/--session`, `--no-open`) |
 | `uv run rehab-agent context` | Yes | Print saved diagnoses, doctor precautions, latest plans, and recent check-ins |
-| `uv run rehab-agent kb [slug]` | Yes | List saved Topic Knowledge Bases with freshness status, or render one topic |
+| `uv run rehab-agent kb [slug]` | Yes | List saved Topic Knowledge Bases with freshness status, render one topic, or rebuild FTS5 (`--reindex`) |
+| `uv run rehab-agent exercises [slug]` | Yes | List saved Exercise Cards (`--area <area>`), or inspect one card with cues & verified video links |
+| `uv run rehab-agent search <query>` | Yes | Run offline BM25 FTS5 search across KBs, Exercise Cards, cached videos, and papers (`--scope`, `--limit`) |
 | `uv run rehab-agent channels [list\|add\|remove]` | Yes | List or manage trusted YouTube channels (`--handle`, `--channel-id`, `--focus`) |
 | `uv run rehab-agent sessions` | Yes | List saved local conversation sessions |
 | `uv run rehab-agent usage [session]` | Yes | Show per-turn and cumulative token usage (defaults to latest trace) |
 | `uv run rehab-agent traces [session]` | Yes | Inspect recent tool-call traces (defaults to latest trace) |
-| `uv run rehab-agent reset` | Yes | Clear personal data (default), plus KBs (`--include-kb`) or caches/channels (`--all`) |
+| `uv run rehab-agent reset` | Yes | Clear personal data (default), plus KBs/exercises (`--include-kb`) or caches/channels (`--all`) |
 
 ### Interactive Slash Commands
 
@@ -165,7 +168,9 @@ Inside the REPL, press **`Tab`** to autocomplete commands or session names, and 
 | Command | Action |
 | :--- | :--- |
 | `/context` | View saved conditions, latest plans, and recent check-ins |
-| `/kb` | List Topic Knowledge Base Markdown files, evidence tier, and freshness |
+| `/kb [slug]` | List Topic Knowledge Base Markdown files with freshness, or open one topic brief |
+| `/exercises [slug]` | List saved Exercise Cards, or view a single exercise card with cues and demo videos |
+| `/search <query>` | Search local Topic KBs, Exercise Cards, cached video chapters, and cached papers (FTS5) |
 | `/channels [list\|add\|remove]` | View or edit your trusted YouTube channel allowlist (e.g., `/channels add "Barbell Medicine" @BarbellMedicine`) |
 | `/usage` | Inspect per-turn and cumulative token/context usage for the current session |
 | `/traces` | View recent tool calls and durations from the current session trace |
@@ -222,6 +227,6 @@ See [ROADMAP.md](ROADMAP.md) for full details:
 | :--- | :---: | :--- |
 | **V1 — Lean Foundation** | Shipped | Strands + Gemini agent, 2-pillar plans, SQLite memory, PubMed/Crossref tools, local JSONL tracing |
 | **V2 — Evolving Knowledge Base & UX** | Shipped | Verified `data/kb/*.md` Topic KBs, freshness/evidence tiers, Tier-1/Tier-2 progressive memory, `prompt_toolkit` + `Typer` CLI |
-| **V3 — Curated YouTube Research** | Shipped | Trusted channel allowlist, chapter/transcript extraction, auto-verified description PMIDs/DOIs, exercise video demos |
+| **V3 — Curated YouTube, Researcher & Local Web UI** | Shipped | Trusted channel allowlist, chapters/transcripts, PMC full-text Researcher sub-agent, Exercise Cards, FTS5 search, Local Web UI (`rehab-agent web`) |
 | **V4 — Verification & Safety Critic** | Planned | Automated citation/contraindication critic pass, multi-week pain-trend progression insights |
-| **V5 — Local Models, Privacy & UI** | Planned | Local Ollama toggle & hybrid routing, pre-API PII redaction, OpenTelemetry export (Phoenix/MLflow), local Web UI |
+| **V5 — Local Models, Privacy & Observability** | Planned | Local Ollama toggle & hybrid routing, pre-API PII redaction, OpenTelemetry export (Phoenix/MLflow) |
