@@ -216,7 +216,12 @@ def test_kb_tools_roundtrip(tmp_path: Path) -> None:
     kb = TopicKnowledgeBase(db, tmp_path / "kb")
     tools = {t.tool_name: t for t in create_kb_tools(kb)}
 
-    assert set(tools.keys()) == {"list_topic_kbs", "read_topic_kb", "save_topic_kb"}
+    assert set(tools.keys()) == {
+        "search_local_knowledge",
+        "list_topic_kbs",
+        "read_topic_kb",
+        "save_topic_kb",
+    }
 
     empty = json.loads(tools["list_topic_kbs"]())
     assert empty["status"] == "empty"

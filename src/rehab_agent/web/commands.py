@@ -15,6 +15,15 @@ from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
 from rehab_agent.tracing import read_trace_events, summarize_session_usage
+from rehab_agent.web.render_knowledge import (
+    format_gfm_cell as _cell,
+)
+from rehab_agent.web.render_knowledge import (
+    render_exercise_card_md,
+    render_exercises_list_md,
+    render_kb_list_md,
+    render_search_results_md,
+)
 from rehab_agent.web.sessions import list_session_summaries
 
 WEB_SLASH_COMMANDS: tuple[tuple[str, str, str], ...] = tuple(
@@ -44,14 +53,6 @@ def list_web_slash_commands() -> list[SlashCommandInfo]:
         {"name": name, "arg_hint": arg_hint, "description": description}
         for name, arg_hint, description in WEB_SLASH_COMMANDS
     ]
-
-
-def _cell(value: object, *, max_chars: int | None = None) -> str:
-    """Format text safely for a GFM table cell (no newlines or unescaped pipes)."""
-    cleaned = " ".join(str(value if value is not None else "").split()).replace("|", "/")
-    if max_chars is not None and len(cleaned) > max_chars:
-        cleaned = cleaned[:max_chars].rstrip() + "..."
-    return cleaned or "-"
 
 
 def _result(
@@ -127,34 +128,6 @@ def _render_context(db: RehabDatabase) -> str:
         sections.append("\n".join(lines))
 
     return "\n\n---\n\n".join(sections)
-
-
-def _render_kb_list(kb: TopicKnowledgeBase) -> str:
-    topics = kb.list_topics()
-    if not topics:
-        return f"No Topic Knowledge Bases saved yet in `{kb.kb_dir}`."
-
-    lines = [
-        "| Slug | Topic | Rev | Evidence Tier | Sources | Verified | Status |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    for item in topics:
-        if not item["file_exists"]:
-            status = "missing file"
-        elif item["is_stale"]:
-            status = f"stale ({item['age_days']}d)"
-        elif item["is_low_evidence"]:
-            status = "fresh · lower tier"
-        else:
-            status = f"fresh ({item['age_days']}d)"
-
-        lines.append(
-            f"| `{_cell(item['slug'])}` | {_cell(item['topic'])} | r{item['revision']} | "
-            f"`{_cell(item['evidence_tier'])}` | {item['source_count']} | "
-            f"{_cell(item['last_verified_at'])} | {status} |"
-        )
-    lines.extend(["", "Run `/kb <slug>` to read a topic brief."])
-    return "\n".join(lines)
 
 
 def _render_channels_table(db: RehabDatabase) -> str:
@@ -375,7 +348,7 @@ def execute_web_slash_command(
             return _result(
                 command=cleaned,
                 title="Topic Knowledge Bases",
-                markdown=_render_kb_list(kb),
+                markdown=render_kb_list_md(kb),
             )
         entry = kb.read_topic(arg)
         if entry is None:
@@ -393,6 +366,51 @@ def execute_web_slash_command(
             command=cleaned,
             title=f"Topic KB: {entry['topic']}",
             markdown="\n\n".join(body_parts),
+        )
+
+    if cmd == "/exercises":
+        if not arg:
+            return _result(
+                command=cleaned,
+                title="Exercise Cards",
+                markdown=render_exercises_list_md(db),
+            )
+        card = db.get_exercise_card(arg)
+        if card is None:
+            return _result(
+                command=cleaned,
+                title=f"Exercise Card: {arg}",
+                markdown=f"Exercise Card `{arg}` not found. Use `/exercises` to list saved cards.",
+                status="error",
+            )
+        return _result(
+            command=cleaned,
+            title=f"Exercise Card: {card['name']}",
+            markdown=render_exercise_card_md(card),
+        )
+
+    if cmd == "/search":
+        if not arg:
+            return _result(
+                command=cleaned,
+                title="Local Knowledge Search",
+                markdown="Usage: `/search <query>`",
+                status="error",
+            )
+        kb = TopicKnowledgeBase(db, settings.kb_dir)
+        try:
+            hits = kb.search(arg)
+        except ValueError as exc:
+            return _result(
+                command=cleaned,
+                title="Local Knowledge Search",
+                markdown=str(exc),
+                status="error",
+            )
+        return _result(
+            command=cleaned,
+            title=f"Search: {arg}",
+            markdown=render_search_results_md(arg, hits),
         )
 
     if cmd == "/channels":

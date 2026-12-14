@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -13,8 +14,12 @@ from rehab_agent.storage.models import (
     CheckinRecord,
     ConditionDetails,
     ConditionRecord,
+    ExerciseCardRecord,
+    ExerciseCardSummary,
+    ExerciseVideoRecord,
     KBTopicRecord,
     KBTopicRow,
+    KnowledgeSearchHit,
     LastCheckinSummary,
     LinkedPaperRecord,
     PaperRecord,
@@ -23,19 +28,29 @@ from rehab_agent.storage.models import (
     PlanOverviewSummary,
     PlanRecord,
     PlanVersionSummary,
+    SearchEntityType,
     TrustedChannelRecord,
     VideoBase,
     VideoChapter,
     VideoRecord,
 )
-from rehab_agent.storage.schema import SCHEMA_SQL, SCHEMA_V2_SQL, SCHEMA_V3_SQL, SCHEMA_VERSION
+from rehab_agent.storage.schema import (
+    SCHEMA_SQL,
+    SCHEMA_V2_SQL,
+    SCHEMA_V3_SQL,
+    SCHEMA_V6_SQL,
+    SCHEMA_VERSION,
+)
 from rehab_agent.utils.fs import ensure_private_file
 from rehab_agent.utils.identifiers import (
+    canonical_paper_url,
     canonical_youtube_url,
     format_canonical_citation,
     format_youtube_citation,
     parse_identifier,
     parse_source_identifier,
+    parse_youtube_video_ref,
+    slugify_slug,
 )
 from rehab_agent.utils.time import utc_now
 
@@ -61,6 +76,58 @@ DEFAULT_TRUSTED_CHANNELS: tuple[tuple[str, str, str], ...] = (
         "Joint resilience, end-range strength, and lower-body rehab progressions",
     ),
 )
+
+
+_FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
+_FRONTMATTER_RE = re.compile(r"\A---\s*\n.*?\n---\s*\n?", re.DOTALL)
+_VERIFIED_SOURCES_HEADING_RE = re.compile(r"(?im)^\s*#{1,3}\s+verified\s+sources\b.*$")
+
+_SEARCH_SCOPE_MAP: dict[str, tuple[SearchEntityType, ...] | None] = {
+    "all": None,
+    "topic": ("topic",),
+    "topics": ("topic",),
+    "exercise": ("exercise",),
+    "exercises": ("exercise",),
+    "video": ("video",),
+    "videos": ("video",),
+    "paper": ("paper",),
+    "papers": ("paper",),
+}
+
+
+def _clean_str_list(items: list[str] | None) -> list[str]:
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in items or []:
+        val = " ".join(str(raw).split()).strip()
+        if val and val.lower() not in seen:
+            seen.add(val.lower())
+            cleaned.append(val)
+    return cleaned
+
+
+def _extract_kb_indexable_body(markdown_text: str) -> str:
+    stripped = _FRONTMATTER_RE.sub("", markdown_text).strip()
+    lines = stripped.splitlines()
+    for idx, line in enumerate(lines):
+        if _VERIFIED_SOURCES_HEADING_RE.match(line):
+            return "\n".join(lines[:idx]).rstrip()
+    return stripped
+
+
+def _build_fts_queries(raw_query: str) -> tuple[list[str], str, str]:
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for match in _FTS_TOKEN_RE.findall(raw_query.lower()):
+        if match not in seen:
+            seen.add(match)
+            tokens.append(match)
+    if not tokens:
+        return [], "", ""
+    terms = [f'"{tok}"*' if len(tok) >= 2 else f'"{tok}"' for tok in tokens]
+    and_query = " ".join(terms)
+    or_query = " OR ".join(terms) if len(terms) > 1 else ""
+    return tokens, and_query, or_query
 
 
 def _normalize_handle(raw: str) -> str:
@@ -182,6 +249,11 @@ class RehabDatabase:
                 )
             conn.execute("PRAGMA user_version = 5;")
             current_version = 5
+        if current_version < 6:
+            conn.executescript(SCHEMA_V6_SQL)
+            self._rebuild_search_index_in_conn(conn)
+            conn.execute("PRAGMA user_version = 6;")
+            current_version = 6
         if current_version > SCHEMA_VERSION:
             raise RuntimeError(
                 f"Database schema version {current_version} is newer than supported "
@@ -644,6 +716,9 @@ class RehabDatabase:
                     now,
                 ),
             )
+            cached = self._get_cached_paper_in_conn(conn, pmid=pmid, doi=doi)
+            if cached is not None:
+                self._index_paper_in_conn(conn, cached)
 
     def get_cached_paper(
         self,
@@ -1007,6 +1082,7 @@ class RehabDatabase:
             )
             cached = self._get_cached_video_in_conn(conn, video_id)
             assert cached is not None
+            self._index_video_in_conn(conn, cached)
             return cached
 
     @classmethod
@@ -1050,6 +1126,7 @@ class RehabDatabase:
         last_verified_at: str,
         source_keys: list[str],
         video_ids: list[str] | None = None,
+        body_text: str | None = None,
     ) -> KBTopicRecord:
         """Insert or update a KB topic row and replace its linked verified sources and videos."""
         now = utc_now()
@@ -1126,6 +1203,13 @@ class RehabDatabase:
 
             result = self._get_kb_topic_in_conn(conn, slug)
             assert result is not None
+            self._index_kb_topic_in_conn(
+                conn,
+                slug=result["slug"],
+                topic=result["topic"],
+                file_path=result["file_path"],
+                body_text=body_text,
+            )
             return result
 
     @classmethod
@@ -1198,7 +1282,736 @@ class RehabDatabase:
     def delete_kb_topic(self, slug: str) -> bool:
         with self._connect() as conn:
             cursor = conn.execute("DELETE FROM kb_topics WHERE slug = ?", (slug,))
-            return cursor.rowcount > 0
+            if cursor.rowcount > 0:
+                self._delete_fts_in_conn(conn, entity_type="topic", entity_id=slug)
+                return True
+            return False
+
+    # ------------------------------------------------------------------
+    # Exercise Cards (Reusable Patient-Agnostic Exercise Library)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _hydrate_exercise_summary(row: sqlite3.Row) -> ExerciseCardSummary:
+        return {
+            "slug": str(row["slug"]),
+            "name": str(row["name"]),
+            "aliases": _parse_str_list(row["aliases_json"]),
+            "body_area": str(row["body_area"]),
+            "target_tissues": str(row["target_tissues"]),
+            "movement_pattern": str(row["movement_pattern"]),
+            "equipment": str(row["equipment"]),
+            "revision": int(row["revision"]),
+            "demo_video_count": int(row["demo_video_count"]),
+            "paper_count": int(row["paper_count"]),
+            "updated_at": str(row["updated_at"]),
+        }
+
+    def _get_exercise_card_in_conn(
+        self,
+        conn: sqlite3.Connection,
+        slug: str,
+    ) -> ExerciseCardRecord | None:
+        row = conn.execute(
+            "SELECT * FROM exercise_cards WHERE slug = ?",
+            (slug,),
+        ).fetchone()
+        if row is None:
+            return None
+
+        vid_rows = conn.execute(
+            """
+            SELECT ev.video_id, ev.start_seconds, ev.chapter_title,
+                   vc.title, vc.channel_title, vc.is_trusted_channel
+            FROM exercise_videos ev
+            JOIN video_cache vc ON vc.video_id = ev.video_id
+            WHERE ev.exercise_slug = ?
+            ORDER BY vc.is_trusted_channel DESC, ev.created_at ASC, ev.video_id ASC
+            """,
+            (slug,),
+        ).fetchall()
+        demo_videos: list[ExerciseVideoRecord] = [
+            {
+                "video_id": str(r["video_id"]),
+                "citation": format_youtube_citation(str(r["video_id"])),
+                "title": str(r["title"]),
+                "channel_title": str(r["channel_title"]),
+                "is_trusted_channel": bool(r["is_trusted_channel"]),
+                "start_seconds": int(r["start_seconds"]),
+                "chapter_title": str(r["chapter_title"]),
+                "url": canonical_youtube_url(
+                    str(r["video_id"]),
+                    start_seconds=int(r["start_seconds"]) or None,
+                ),
+            }
+            for r in vid_rows
+        ]
+
+        paper_rows = conn.execute(
+            """
+            SELECT ep.paper_cache_key AS cache_key,
+                   pc.pmid, pc.doi, pc.title, pc.authors, pc.journal,
+                   pc.pub_year, pc.pub_types, pc.url
+            FROM exercise_papers ep
+            JOIN paper_cache pc ON pc.cache_key = ep.paper_cache_key
+            WHERE ep.exercise_slug = ?
+            ORDER BY pc.pub_year DESC, ep.paper_cache_key ASC
+            """,
+            (slug,),
+        ).fetchall()
+        verified_sources = [cast(LinkedPaperRecord, dict(r)) for r in paper_rows]
+
+        return {
+            "slug": str(row["slug"]),
+            "name": str(row["name"]),
+            "aliases": _parse_str_list(row["aliases_json"]),
+            "body_area": str(row["body_area"]),
+            "target_tissues": str(row["target_tissues"]),
+            "movement_pattern": str(row["movement_pattern"]),
+            "equipment": str(row["equipment"]),
+            "why_it_helps": str(row["why_it_helps"]),
+            "cues": _parse_str_list(row["cues_json"]),
+            "regressions": _parse_str_list(row["regressions_json"]),
+            "progressions": _parse_str_list(row["progressions_json"]),
+            "precautions": str(row["precautions"]),
+            "revision": int(row["revision"]),
+            "demo_video_count": len(demo_videos),
+            "paper_count": len(verified_sources),
+            "demo_videos": demo_videos,
+            "verified_sources": verified_sources,
+            "created_at": str(row["created_at"]),
+            "updated_at": str(row["updated_at"]),
+        }
+
+    def upsert_exercise_card(
+        self,
+        *,
+        name: str,
+        body_area: str,
+        why_it_helps: str,
+        cues: list[str],
+        slug: str | None = None,
+        aliases: list[str] | None = None,
+        target_tissues: str = "",
+        movement_pattern: str = "",
+        equipment: str = "",
+        regressions: list[str] | None = None,
+        progressions: list[str] | None = None,
+        precautions: str = "",
+        demo_videos: list[str] | None = None,
+        cited_sources: list[str] | None = None,
+    ) -> ExerciseCardRecord:
+        """Create or update a patient-agnostic Exercise Card with strict source verification."""
+        clean_name = name.strip()
+        if not clean_name:
+            raise ValueError("Exercise name cannot be empty.")
+        clean_body_area = body_area.strip().lower()
+        if not clean_body_area:
+            raise ValueError("body_area cannot be empty.")
+        clean_why = why_it_helps.strip()
+        if not clean_why:
+            raise ValueError("why_it_helps cannot be empty.")
+        clean_cues = _clean_str_list(cues)
+        if not clean_cues:
+            raise ValueError("At least one execution cue is required.")
+
+        clean_slug = slugify_slug(
+            slug if slug and slug.strip() else clean_name, label="exercise slug"
+        )
+        clean_aliases = _clean_str_list(aliases)
+        clean_regressions = _clean_str_list(regressions)
+        clean_progressions = _clean_str_list(progressions)
+        now = utc_now()
+
+        with self._connect() as conn:
+            # Resolve and strictly verify timestamped demo videos against video_cache.
+            resolved_videos: list[tuple[str, int, str]] = []
+            seen_vid_keys: set[tuple[str, int]] = set()
+            unverified_videos: list[str] = []
+            for raw_ref in demo_videos or []:
+                ref = raw_ref.strip()
+                if not ref:
+                    continue
+                parsed = parse_youtube_video_ref(ref, allow_bare_id=False)
+                if parsed is None:
+                    unverified_videos.append(ref)
+                    continue
+                vid, start_sec = parsed
+                cached_vid = self._get_cached_video_in_conn(conn, vid)
+                if cached_vid is None:
+                    unverified_videos.append(ref)
+                    continue
+                duration = cached_vid.get("duration_seconds")
+                if duration is not None and start_sec > duration:
+                    raise ValueError(
+                        f"Timestamp {start_sec}s for YT:{vid} exceeds video duration "
+                        f"({duration}s). Use a valid timestamp returned by get_youtube_video."
+                    )
+                chapter_title = ""
+                if start_sec > 0:
+                    matched_ch = next(
+                        (ch for ch in cached_vid["chapters"] if ch["seconds"] == start_sec),
+                        None,
+                    )
+                    if matched_ch is not None:
+                        chapter_title = matched_ch["title"]
+                key = (vid, start_sec)
+                if key not in seen_vid_keys:
+                    seen_vid_keys.add(key)
+                    resolved_videos.append((vid, start_sec, chapter_title))
+
+            if unverified_videos:
+                joined = ", ".join(unverified_videos)
+                raise ValueError(
+                    f"Unverified demo_videos (not found in local video_cache): {joined}. "
+                    "Retrieve each video with search_youtube or get_youtube_video first."
+                )
+
+            # Resolve and strictly verify cited papers against paper_cache.
+            raw_papers = [s.strip() for s in (cited_sources or []) if s and s.strip()]
+            verified_papers, unverified_papers = self._resolve_verified_papers_in_conn(
+                conn, raw_papers
+            )
+            if unverified_papers:
+                joined = ", ".join(unverified_papers)
+                raise ValueError(
+                    f"Unverified cited_sources (not found in local paper_cache): {joined}. "
+                    "Retrieve each paper with search_pubmed or fetch_paper_details first."
+                )
+
+            existing = conn.execute(
+                "SELECT revision FROM exercise_cards WHERE slug = ?",
+                (clean_slug,),
+            ).fetchone()
+            if existing is not None:
+                next_rev = int(existing["revision"]) + 1
+                conn.execute(
+                    """
+                    UPDATE exercise_cards
+                    SET name = ?,
+                        aliases_json = ?,
+                        body_area = ?,
+                        target_tissues = ?,
+                        movement_pattern = ?,
+                        equipment = ?,
+                        why_it_helps = ?,
+                        cues_json = ?,
+                        regressions_json = ?,
+                        progressions_json = ?,
+                        precautions = ?,
+                        revision = ?,
+                        updated_at = ?
+                    WHERE slug = ?
+                    """,
+                    (
+                        clean_name,
+                        json.dumps(clean_aliases),
+                        clean_body_area,
+                        target_tissues.strip(),
+                        movement_pattern.strip(),
+                        equipment.strip(),
+                        clean_why,
+                        json.dumps(clean_cues),
+                        json.dumps(clean_regressions),
+                        json.dumps(clean_progressions),
+                        precautions.strip(),
+                        next_rev,
+                        now,
+                        clean_slug,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO exercise_cards (
+                        slug, name, aliases_json, body_area, target_tissues,
+                        movement_pattern, equipment, why_it_helps, cues_json,
+                        regressions_json, progressions_json, precautions,
+                        revision, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                    """,
+                    (
+                        clean_slug,
+                        clean_name,
+                        json.dumps(clean_aliases),
+                        clean_body_area,
+                        target_tissues.strip(),
+                        movement_pattern.strip(),
+                        equipment.strip(),
+                        clean_why,
+                        json.dumps(clean_cues),
+                        json.dumps(clean_regressions),
+                        json.dumps(clean_progressions),
+                        precautions.strip(),
+                        now,
+                        now,
+                    ),
+                )
+
+            conn.execute("DELETE FROM exercise_videos WHERE exercise_slug = ?", (clean_slug,))
+            for vid, start_sec, chapter_title in resolved_videos:
+                conn.execute(
+                    """
+                    INSERT INTO exercise_videos (
+                        exercise_slug, video_id, start_seconds, chapter_title, created_at
+                    ) VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (clean_slug, vid, start_sec, chapter_title, now),
+                )
+
+            conn.execute("DELETE FROM exercise_papers WHERE exercise_slug = ?", (clean_slug,))
+            for paper in verified_papers:
+                cache_key = paper.get("cache_key")
+                if cache_key:
+                    conn.execute(
+                        """
+                        INSERT INTO exercise_papers (exercise_slug, paper_cache_key)
+                        VALUES (?, ?)
+                        """,
+                        (clean_slug, cache_key),
+                    )
+
+            card = self._get_exercise_card_in_conn(conn, clean_slug)
+            assert card is not None
+            self._index_exercise_in_conn(conn, card)
+            return card
+
+    def get_exercise_card(self, slug_or_name: str) -> ExerciseCardRecord | None:
+        """Retrieve a full structured Exercise Card by slug or name."""
+        try:
+            clean_slug = slugify_slug(slug_or_name, label="exercise slug")
+        except ValueError:
+            return None
+        with self._connect() as conn:
+            return self._get_exercise_card_in_conn(conn, clean_slug)
+
+    def get_exercise_cards(
+        self,
+        slugs: list[str],
+    ) -> tuple[list[ExerciseCardRecord], list[str]]:
+        """Batch-fetch Exercise Cards by slug or name, returning (found, missing)."""
+        found: list[ExerciseCardRecord] = []
+        missing: list[str] = []
+        seen: set[str] = set()
+        with self._connect() as conn:
+            for raw in slugs:
+                item = raw.strip()
+                if not item:
+                    continue
+                try:
+                    clean_slug = slugify_slug(item, label="exercise slug")
+                except ValueError:
+                    missing.append(item)
+                    continue
+                if clean_slug in seen:
+                    continue
+                card = self._get_exercise_card_in_conn(conn, clean_slug)
+                if card is None:
+                    missing.append(item)
+                else:
+                    seen.add(clean_slug)
+                    found.append(card)
+        return found, missing
+
+    def list_exercise_cards(
+        self,
+        *,
+        body_area: str | None = None,
+    ) -> list[ExerciseCardSummary]:
+        """List saved Exercise Cards as compact Tier-1 summaries."""
+        area_filter = (body_area or "").strip().lower()
+        with self._connect() as conn:
+            if area_filter:
+                rows = conn.execute(
+                    """
+                    SELECT ec.*,
+                           (SELECT COUNT(*) FROM exercise_videos WHERE exercise_slug = ec.slug) AS demo_video_count,
+                           (SELECT COUNT(*) FROM exercise_papers WHERE exercise_slug = ec.slug) AS paper_count
+                    FROM exercise_cards ec
+                    WHERE LOWER(ec.body_area) LIKE ?
+                    ORDER BY ec.body_area ASC, ec.name COLLATE NOCASE ASC
+                    """,
+                    (f"%{area_filter}%",),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT ec.*,
+                           (SELECT COUNT(*) FROM exercise_videos WHERE exercise_slug = ec.slug) AS demo_video_count,
+                           (SELECT COUNT(*) FROM exercise_papers WHERE exercise_slug = ec.slug) AS paper_count
+                    FROM exercise_cards ec
+                    ORDER BY ec.body_area ASC, ec.name COLLATE NOCASE ASC
+                    """
+                ).fetchall()
+            return [self._hydrate_exercise_summary(r) for r in rows]
+
+    def delete_exercise_card(self, slug_or_name: str) -> bool:
+        """Delete an Exercise Card and remove it from the FTS5 index."""
+        try:
+            clean_slug = slugify_slug(slug_or_name, label="exercise slug")
+        except ValueError:
+            return False
+        with self._connect() as conn:
+            cursor = conn.execute("DELETE FROM exercise_cards WHERE slug = ?", (clean_slug,))
+            if cursor.rowcount > 0:
+                self._delete_fts_in_conn(conn, entity_type="exercise", entity_id=clean_slug)
+                return True
+            return False
+
+    # ------------------------------------------------------------------
+    # Unified SQLite FTS5 Local Knowledge Index & Search
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _upsert_fts_in_conn(
+        conn: sqlite3.Connection,
+        *,
+        entity_type: SearchEntityType,
+        entity_id: str,
+        title: str,
+        aliases: str,
+        body: str,
+    ) -> None:
+        conn.execute(
+            "DELETE FROM knowledge_fts WHERE entity_type = ? AND entity_id = ?",
+            (entity_type, entity_id),
+        )
+        conn.execute(
+            """
+            INSERT INTO knowledge_fts (entity_type, entity_id, title, aliases, body)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (entity_type, entity_id, title.strip(), aliases.strip(), body.strip()),
+        )
+
+    @staticmethod
+    def _delete_fts_in_conn(
+        conn: sqlite3.Connection,
+        *,
+        entity_type: SearchEntityType,
+        entity_id: str,
+    ) -> None:
+        conn.execute(
+            "DELETE FROM knowledge_fts WHERE entity_type = ? AND entity_id = ?",
+            (entity_type, entity_id),
+        )
+
+    def _index_paper_in_conn(self, conn: sqlite3.Connection, paper: PaperRecord) -> None:
+        cache_key = str(paper.get("cache_key") or "")
+        if not cache_key:
+            pmid = (paper.get("pmid") or "").strip()
+            doi = (paper.get("doi") or "").strip().lower()
+            cache_key = f"pmid:{pmid}" if pmid else (f"doi:{doi}" if doi else "")
+        if not cache_key:
+            return
+        aliases = " ".join(
+            part
+            for part in (
+                paper.get("pub_types") or "",
+                paper.get("journal") or "",
+                paper.get("pub_year") or "",
+                paper.get("pmid") or "",
+                paper.get("doi") or "",
+                paper.get("pmcid") or "",
+            )
+            if part
+        )
+        self._upsert_fts_in_conn(
+            conn,
+            entity_type="paper",
+            entity_id=cache_key,
+            title=paper.get("title") or "",
+            aliases=aliases,
+            body=paper.get("abstract") or "",
+        )
+
+    def _index_video_in_conn(self, conn: sqlite3.Connection, video: VideoRecord) -> None:
+        chapter_titles = " ".join(ch["title"] for ch in video["chapters"] if ch["title"])
+        aliases = " ".join(
+            part for part in (video["channel_title"], chapter_titles, video["video_id"]) if part
+        )
+        self._upsert_fts_in_conn(
+            conn,
+            entity_type="video",
+            entity_id=video["video_id"],
+            title=video["title"],
+            aliases=aliases,
+            body=video["description"],
+        )
+
+    def _index_exercise_in_conn(
+        self,
+        conn: sqlite3.Connection,
+        card: ExerciseCardRecord,
+    ) -> None:
+        aliases = " ".join(
+            part
+            for part in (
+                card["slug"].replace("-", " "),
+                *card["aliases"],
+                card["body_area"],
+                card["target_tissues"],
+                card["movement_pattern"],
+                card["equipment"],
+            )
+            if part
+        )
+        body = " ".join(
+            part
+            for part in (
+                card["why_it_helps"],
+                *card["cues"],
+                *card["regressions"],
+                *card["progressions"],
+                card["precautions"],
+            )
+            if part
+        )
+        self._upsert_fts_in_conn(
+            conn,
+            entity_type="exercise",
+            entity_id=card["slug"],
+            title=card["name"],
+            aliases=aliases,
+            body=body,
+        )
+
+    def _index_kb_topic_in_conn(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        slug: str,
+        topic: str,
+        file_path: str,
+        body_text: str | None = None,
+    ) -> None:
+        resolved_body = body_text
+        if resolved_body is None:
+            path = Path(file_path)
+            if path.is_file():
+                try:
+                    resolved_body = _extract_kb_indexable_body(path.read_text(encoding="utf-8"))
+                except OSError:
+                    resolved_body = ""
+            else:
+                resolved_body = ""
+        self._upsert_fts_in_conn(
+            conn,
+            entity_type="topic",
+            entity_id=slug,
+            title=topic,
+            aliases=slug.replace("-", " "),
+            body=resolved_body,
+        )
+
+    def _rebuild_search_index_in_conn(self, conn: sqlite3.Connection) -> dict[str, int]:
+        conn.execute("DELETE FROM knowledge_fts;")
+        counts = {"topics": 0, "exercises": 0, "videos": 0, "papers": 0}
+
+        for row in conn.execute("SELECT slug, topic, file_path FROM kb_topics").fetchall():
+            self._index_kb_topic_in_conn(
+                conn,
+                slug=str(row["slug"]),
+                topic=str(row["topic"]),
+                file_path=str(row["file_path"]),
+            )
+            counts["topics"] += 1
+
+        for row in conn.execute("SELECT slug FROM exercise_cards").fetchall():
+            card = self._get_exercise_card_in_conn(conn, str(row["slug"]))
+            if card is not None:
+                self._index_exercise_in_conn(conn, card)
+                counts["exercises"] += 1
+
+        for row in conn.execute("SELECT * FROM video_cache").fetchall():
+            self._index_video_in_conn(conn, self._hydrate_video(row))
+            counts["videos"] += 1
+
+        for row in conn.execute("SELECT * FROM paper_cache").fetchall():
+            self._index_paper_in_conn(conn, cast(PaperRecord, dict(row)))
+            counts["papers"] += 1
+
+        return counts
+
+    def rebuild_search_index(self) -> dict[str, int]:
+        """Rebuild the derived SQLite FTS5 index from all stored KBs, exercises, videos, and papers."""
+        with self._connect() as conn:
+            return self._rebuild_search_index_in_conn(conn)
+
+    def _enrich_search_hit_in_conn(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        entity_type: SearchEntityType,
+        entity_id: str,
+        tokens: list[str],
+    ) -> dict[str, object]:
+        if entity_type == "topic":
+            row = conn.execute(
+                """
+                SELECT kt.slug, kt.evidence_tier, kt.last_verified_at, kt.review_after_days,
+                       (SELECT COUNT(*) FROM kb_sources WHERE kb_slug = kt.slug)
+                       + (SELECT COUNT(*) FROM kb_videos WHERE kb_slug = kt.slug) AS source_count
+                FROM kb_topics kt
+                WHERE kt.slug = ?
+                """,
+                (entity_id,),
+            ).fetchone()
+            if row is None:
+                return {}
+            return {
+                "slug": str(row["slug"]),
+                "evidence_tier": str(row["evidence_tier"]),
+                "last_verified_at": str(row["last_verified_at"]),
+                "review_after_days": int(row["review_after_days"]),
+                "source_count": int(row["source_count"]),
+            }
+
+        if entity_type == "exercise":
+            card = self._get_exercise_card_in_conn(conn, entity_id)
+            if card is None:
+                return {}
+            return {
+                "slug": card["slug"],
+                "body_area": card["body_area"],
+                "equipment": card["equipment"],
+                "aliases": card["aliases"],
+                "demo_videos": [
+                    {
+                        "citation": v["citation"],
+                        "title": v["title"],
+                        "chapter_title": v["chapter_title"],
+                        "url": v["url"],
+                        "is_trusted_channel": v["is_trusted_channel"],
+                    }
+                    for v in card["demo_videos"]
+                ],
+                "paper_count": card["paper_count"],
+            }
+
+        if entity_type == "video":
+            vid = self._get_cached_video_in_conn(conn, entity_id)
+            if vid is None:
+                return {}
+            matching_chapters = [
+                {"time": ch["time"], "title": ch["title"], "url": ch["url"]}
+                for ch in vid["chapters"]
+                if any(tok in ch["title"].lower() for tok in tokens)
+            ][:3]
+            return {
+                "video_id": vid["video_id"],
+                "citation": format_youtube_citation(vid["video_id"]),
+                "channel_title": vid["channel_title"],
+                "is_trusted_channel": vid["is_trusted_channel"],
+                "url": vid["url"],
+                "chapters_count": len(vid["chapters"]),
+                "matching_chapters": matching_chapters,
+            }
+
+        row = conn.execute(
+            "SELECT pmid, doi, pub_year, pub_types, url FROM paper_cache WHERE cache_key = ?",
+            (entity_id,),
+        ).fetchone()
+        if row is None:
+            return {}
+        pmid = row["pmid"]
+        doi = row["doi"]
+        return {
+            "citation": format_canonical_citation(pmid, doi),
+            "pub_year": str(row["pub_year"]),
+            "pub_types": str(row["pub_types"]),
+            "url": str(row["url"]) or canonical_paper_url(pmid=pmid, doi=doi),
+        }
+
+    def search_knowledge(
+        self,
+        query: str,
+        *,
+        scope: str = "all",
+        limit: int = 8,
+    ) -> list[KnowledgeSearchHit]:
+        """Run BM25 full-text search across local Topic KBs, Exercise Cards, cached videos, and papers."""
+        scope_key = scope.strip().lower() or "all"
+        if scope_key not in _SEARCH_SCOPE_MAP:
+            valid = ", ".join(("all", "topics", "exercises", "videos", "papers"))
+            raise ValueError(f"Unsupported search scope '{scope}'. Choose one of: {valid}.")
+        entity_types = _SEARCH_SCOPE_MAP[scope_key]
+
+        tokens, and_query, or_query = _build_fts_queries(query)
+        if not and_query:
+            raise ValueError("Search query must contain at least one alphanumeric term.")
+
+        clamped_limit = max(1, min(int(limit), 25))
+
+        def _run_fts(conn: sqlite3.Connection, fts_expr: str) -> list[sqlite3.Row]:
+            if entity_types is None:
+                return conn.execute(
+                    """
+                    SELECT entity_type, entity_id, title,
+                           snippet(knowledge_fts, 4, '', '', '...', 24) AS body_snippet,
+                           snippet(knowledge_fts, 3, '', '', '...', 16) AS alias_snippet,
+                           bm25(knowledge_fts, 0.0, 0.0, 5.0, 4.0, 1.0) AS rank
+                    FROM knowledge_fts
+                    WHERE knowledge_fts MATCH ?
+                    ORDER BY rank ASC
+                    LIMIT ?
+                    """,
+                    (fts_expr, clamped_limit),
+                ).fetchall()
+
+            placeholders = ", ".join("?" for _ in entity_types)
+            return conn.execute(
+                f"""
+                SELECT entity_type, entity_id, title,
+                       snippet(knowledge_fts, 4, '', '', '...', 24) AS body_snippet,
+                       snippet(knowledge_fts, 3, '', '', '...', 16) AS alias_snippet,
+                       bm25(knowledge_fts, 0.0, 0.0, 5.0, 4.0, 1.0) AS rank
+                FROM knowledge_fts
+                WHERE knowledge_fts MATCH ?
+                  AND entity_type IN ({placeholders})
+                ORDER BY rank ASC
+                LIMIT ?
+                """,
+                (fts_expr, *entity_types, clamped_limit),
+            ).fetchall()
+
+        with self._connect() as conn:
+            rows = list(_run_fts(conn, and_query))
+            if len(rows) < clamped_limit and or_query:
+                seen_keys = {(str(r["entity_type"]), str(r["entity_id"])) for r in rows}
+                for row in _run_fts(conn, or_query):
+                    key = (str(row["entity_type"]), str(row["entity_id"]))
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        rows.append(row)
+                        if len(rows) >= clamped_limit:
+                            break
+
+            hits: list[KnowledgeSearchHit] = []
+            for row in rows:
+                etype = cast(SearchEntityType, str(row["entity_type"]))
+                eid = str(row["entity_id"])
+                snippet_text = (
+                    str(row["body_snippet"] or "").strip()
+                    or str(row["alias_snippet"] or "").strip()
+                )
+                metadata = self._enrich_search_hit_in_conn(
+                    conn,
+                    entity_type=etype,
+                    entity_id=eid,
+                    tokens=tokens,
+                )
+                hits.append(
+                    {
+                        "entity_type": etype,
+                        "entity_id": eid,
+                        "title": str(row["title"]),
+                        "snippet": " ".join(snippet_text.split()),
+                        "score": round(float(row["rank"]), 4),
+                        "metadata": metadata,
+                    }
+                )
+            return hits
 
     # ------------------------------------------------------------------
     # Progressive Disclosure Context Queries

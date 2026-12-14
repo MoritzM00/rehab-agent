@@ -58,7 +58,15 @@ def test_slash_command_completer(tmp_path: Path) -> None:
     (kb_dir / "knee-osteoarthritis.md").write_text("# Knee\n", encoding="utf-8")
     (kb_dir / ".kb-hidden.md").write_text("hidden\n", encoding="utf-8")
 
-    completer = SlashCommandCompleter(sessions_dir, kb_dir)
+    db = RehabDatabase(tmp_path / "rehab.db")
+    db.upsert_exercise_card(
+        name="Side-Lying External Rotation",
+        body_area="shoulder",
+        why_it_helps="Loads posterior cuff.",
+        cues=["Keep elbow tucked"],
+    )
+
+    completer = SlashCommandCompleter(sessions_dir, kb_dir, db=db)
     event = CompleteEvent()
 
     # Non-slash text yields no completions.
@@ -92,6 +100,12 @@ def test_slash_command_completer(tmp_path: Path) -> None:
     # "/kb RO" filters KB slugs case-insensitively.
     kb_filtered = [c.text for c in completer.get_completions(Document("/kb RO"), event)]
     assert kb_filtered == ["rotator-cuff-tendinopathy"]
+
+    # "/exercises " suggests saved exercise card slugs.
+    ex_all = [c.text for c in completer.get_completions(Document("/exercises "), event)]
+    assert ex_all == ["side-lying-external-rotation"]
+    ex_filtered = [c.text for c in completer.get_completions(Document("/exercises side"), event)]
+    assert ex_filtered == ["side-lying-external-rotation"]
 
 
 def test_key_bindings_register_multiline_shortcuts() -> None:
@@ -292,6 +306,12 @@ def test_run_repl_kb_list_view_and_missing(tmp_path: Path) -> None:
         body_md="## Load Principles\n\nGradual isometric and isotonic loading.",
         cited_sources=["PMID:32456789"],
     )
+    db.upsert_exercise_card(
+        name="Side-Lying External Rotation",
+        body_area="shoulder",
+        why_it_helps="Strengthens infraspinatus safely.",
+        cues=["Keep elbow tucked with a towel"],
+    )
 
     hook = SimpleTraceHook(session_id="s-kb", traces_dir=settings.traces_dir, console=console)
     state = SessionState(session_id="s-kb", agent=lambda _: "", trace_hook=hook)
@@ -300,6 +320,11 @@ def test_run_repl_kb_list_view_and_missing(tmp_path: Path) -> None:
             "/kb",
             "/kb rotator-cuff-tendinopathy",
             "/kb does-not-exist",
+            "/exercises",
+            "/exercises side-lying-external-rotation",
+            "/exercises missing-move",
+            "/search infraspinatus",
+            "/search",
             "/quit",
         ]
     )
@@ -319,13 +344,29 @@ def test_run_repl_kb_list_view_and_missing(tmp_path: Path) -> None:
     assert "Load Principles" in output
     assert "Gradual isometric and isotonic loading." in output
     assert "Topic Knowledge Base 'does-not-exist' not found" in output
+    assert "Exercise Cards" in output
+    assert "Side-Lying External Rotation" in output
+    assert "Keep elbow tucked with a towel" in output
+    assert "Exercise Card 'missing-move' not found" in output
+    assert "Local Knowledge Search: 'infraspinatus'" in output
+    assert "Usage: /search <query>" in output
 
 
 def test_typer_help_lists_subcommands() -> None:
     runner = CliRunner()
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
-    for cmd in ("chat", "context", "kb", "channels", "sessions", "usage", "traces"):
+    for cmd in (
+        "chat",
+        "context",
+        "kb",
+        "exercises",
+        "search",
+        "channels",
+        "sessions",
+        "usage",
+        "traces",
+    ):
         assert cmd in result.output
 
 
@@ -436,6 +477,35 @@ def test_typer_offline_inspection_subcommands(
 
     kb_missing = runner.invoke(app, ["kb", "no-such-topic"])
     assert kb_missing.exit_code == 1
+
+    kb_reindex = runner.invoke(app, ["kb", "--reindex"])
+    assert kb_reindex.exit_code == 0
+    assert "Rebuilt local FTS5 index" in kb_reindex.output
+
+    db.upsert_exercise_card(
+        name="Side-Lying External Rotation",
+        body_area="shoulder",
+        why_it_helps="Builds posterior rotator cuff endurance.",
+        cues=["Pin elbow against ribs"],
+        cited_sources=["PMID:32456789"],
+    )
+    ex_list = runner.invoke(app, ["exercises", "--area", "shoulder"])
+    assert ex_list.exit_code == 0
+    assert "side-lying-external-rotation" in ex_list.output
+
+    ex_show = runner.invoke(app, ["exercises", "side-lying-external-rotation"])
+    assert ex_show.exit_code == 0
+    assert "Pin elbow against ribs" in ex_show.output
+
+    ex_missing = runner.invoke(app, ["exercises", "no-such-exercise"])
+    assert ex_missing.exit_code == 1
+
+    search_res = runner.invoke(app, ["search", "isometric loading"])
+    assert search_res.exit_code == 0
+    assert "rotator-cuff-tendinopathy" in search_res.output
+
+    search_bad_scope = runner.invoke(app, ["search", "shoulder", "--scope", "invalid"])
+    assert search_bad_scope.exit_code == 1
 
     sess_res = runner.invoke(app, ["sessions"])
     assert sess_res.exit_code == 0

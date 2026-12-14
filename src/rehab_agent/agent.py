@@ -16,6 +16,7 @@ from rehab_agent.prompts import SYSTEM_PROMPT
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
 from rehab_agent.tools import (
+    create_exercise_tools,
     create_kb_tools,
     create_memory_tools,
     create_research_tool,
@@ -67,6 +68,7 @@ def create_rehab_agent(
     tools: list[Any] = [
         *create_memory_tools(db),
         *create_kb_tools(kb, read_only=True),
+        *create_exercise_tools(db),
         *create_youtube_tools(
             db,
             api_key=settings.youtube_api_key,

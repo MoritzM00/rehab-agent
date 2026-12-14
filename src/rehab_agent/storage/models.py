@@ -14,6 +14,8 @@ EvidenceTier = Literal[
 
 PaperSource = Literal["local_cache", "pubmed", "crossref"]
 VideoSource = Literal["local_cache", "youtube_api", "oembed"]
+SearchEntityType = Literal["topic", "exercise", "video", "paper"]
+SearchScope = Literal["all", "topics", "exercises", "videos", "papers"]
 
 
 class VideoChapter(TypedDict):
@@ -269,3 +271,48 @@ class KBSaveResult(TypedDict):
     verified_videos: list[VerifiedVideoSummary]
     freshness_warning: str | None
     size_warning: str | None
+
+
+class ExerciseVideoRecord(TypedDict):
+    video_id: str
+    citation: str
+    title: str
+    channel_title: str
+    is_trusted_channel: bool
+    start_seconds: int
+    chapter_title: str
+    url: str
+
+
+class ExerciseCardSummary(TypedDict):
+    slug: str
+    name: str
+    aliases: list[str]
+    body_area: str
+    target_tissues: str
+    movement_pattern: str
+    equipment: str
+    revision: int
+    demo_video_count: int
+    paper_count: int
+    updated_at: str
+
+
+class ExerciseCardRecord(ExerciseCardSummary):
+    why_it_helps: str
+    cues: list[str]
+    regressions: list[str]
+    progressions: list[str]
+    precautions: str
+    demo_videos: list[ExerciseVideoRecord]
+    verified_sources: list[LinkedPaperRecord]
+    created_at: str
+
+
+class KnowledgeSearchHit(TypedDict):
+    entity_type: SearchEntityType
+    entity_id: str
+    title: str
+    snippet: str
+    score: float
+    metadata: dict[str, object]

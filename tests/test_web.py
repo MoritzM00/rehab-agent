@@ -866,6 +866,13 @@ def test_web_slash_commands_work_offline_without_api_key(tmp_path: Path) -> None
         pain_24h=1,
         completed_summary="Completed Phase 1",
     )
+    db.upsert_exercise_card(
+        name="Side-Lying External Rotation",
+        body_area="shoulder",
+        why_it_helps="Strengthens infraspinatus.",
+        cues=["Pin elbow with rolled towel"],
+        cited_sources=["PMID:39000001"],
+    )
 
     client = TestClient(create_web_app(settings=settings, db=db))
 
@@ -917,6 +924,26 @@ def test_web_slash_commands_work_offline_without_api_key(tmp_path: Path) -> None
         "/api/sessions/shoulder-rehab/command", json={"command": "/kb missing-slug"}
     ).json()
     assert kb_missing_res["status"] == "error"
+
+    ex_list_res = client.post(
+        "/api/sessions/shoulder-rehab/command", json={"command": "/exercises"}
+    ).json()
+    assert ex_list_res["status"] == "ok"
+    assert "side-lying-external-rotation" in ex_list_res["markdown"]
+
+    ex_card_res = client.post(
+        "/api/sessions/shoulder-rehab/command",
+        json={"command": "/exercises side-lying-external-rotation"},
+    ).json()
+    assert ex_card_res["status"] == "ok"
+    assert "Pin elbow with rolled towel" in ex_card_res["markdown"]
+
+    search_res = client.post(
+        "/api/sessions/shoulder-rehab/command",
+        json={"command": "/search infraspinatus"},
+    ).json()
+    assert search_res["status"] == "ok"
+    assert "side-lying-external-rotation" in search_res["markdown"]
 
     usage_res = client.post(
         "/api/sessions/shoulder-rehab/command", json={"command": "/usage"}

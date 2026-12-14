@@ -11,8 +11,11 @@ from rich.console import Console
 from rehab_agent.cli.render import (
     print_channels,
     print_context,
+    print_exercise_card,
+    print_exercises,
     print_kb,
     print_kb_entry,
+    print_search_results,
     print_sessions,
     print_traces,
     print_usage,
@@ -159,10 +162,27 @@ def kb(
         str | None,
         typer.Argument(help="Optional topic slug to read and render as Markdown."),
     ] = None,
+    reindex: Annotated[
+        bool,
+        typer.Option(
+            "--reindex",
+            "-r",
+            help="Rebuild the local SQLite FTS5 search index from KB files and caches.",
+        ),
+    ] = False,
 ) -> None:
-    """List saved Topic Knowledge Base entries, or display a specific topic."""
+    """List saved Topic Knowledge Base entries, display a topic, or rebuild the FTS5 index."""
     console, settings, db = _load_storage()
     topic_kb = TopicKnowledgeBase(db, settings.kb_dir)
+
+    if reindex:
+        counts = topic_kb.reindex()
+        console.print(
+            "[green]Rebuilt local FTS5 index:[/green] "
+            f"{counts['topics']} topic(s), {counts['exercises']} exercise(s), "
+            f"{counts['videos']} video(s), {counts['papers']} paper(s)."
+        )
+        return
 
     if slug is None:
         print_kb(console, topic_kb)
@@ -174,6 +194,61 @@ def kb(
         raise typer.Exit(code=1)
 
     print_kb_entry(console, entry)
+
+
+@app.command()
+def exercises(
+    slug: Annotated[
+        str | None,
+        typer.Argument(help="Optional exercise slug to inspect in full detail."),
+    ] = None,
+    area: Annotated[
+        str | None,
+        typer.Option("--area", "-a", help="Filter exercise list by body area (e.g. 'shoulder')."),
+    ] = None,
+) -> None:
+    """List saved Exercise Cards, or inspect a single exercise card by slug."""
+    console, _, db = _load_storage()
+    if slug is None:
+        print_exercises(console, db, body_area=area)
+        return
+
+    card = db.get_exercise_card(slug)
+    if card is None:
+        console.print(f"[yellow]Exercise Card '{slug}' not found.[/yellow]")
+        raise typer.Exit(code=1)
+
+    print_exercise_card(console, card)
+
+
+@app.command()
+def search(
+    query: Annotated[
+        str,
+        typer.Argument(help="Keywords to search across local KBs, exercises, videos, and papers."),
+    ],
+    scope: Annotated[
+        str,
+        typer.Option(
+            "--scope",
+            "-S",
+            help="Scope to search: all, topics, exercises, videos, or papers.",
+        ),
+    ] = "all",
+    limit: Annotated[
+        int,
+        typer.Option("--limit", "-n", help="Maximum number of results to display."),
+    ] = 10,
+) -> None:
+    """Run offline SQLite FTS5 search across all local knowledge."""
+    console, settings, db = _load_storage()
+    topic_kb = TopicKnowledgeBase(db, settings.kb_dir)
+    try:
+        hits = topic_kb.search(query, scope=scope, limit=limit)
+    except ValueError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+    print_search_results(console, query, hits, scope=scope)
 
 
 @app.command()

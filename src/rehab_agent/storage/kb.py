@@ -17,6 +17,7 @@ from rehab_agent.storage.models import (
     KBTopicListItem,
     KBTopicRow,
     KBTopicSummary,
+    KnowledgeSearchHit,
     LinkedPaperRecord,
     PaperBase,
     VerifiedSourceSummary,
@@ -30,6 +31,7 @@ from rehab_agent.utils.identifiers import (
     extract_citations_from_text,
     format_canonical_citation,
     format_youtube_citation,
+    slugify_slug,
 )
 
 DEFAULT_REVIEW_AFTER_DAYS = 180
@@ -42,7 +44,6 @@ HIGH_EVIDENCE_TIERS = frozenset(
     }
 )
 
-_NON_SLUG_RE = re.compile(r"[^a-z0-9]+")
 _VERIFIED_SOURCES_HEADING_RE = re.compile(
     r"(?im)^\s*#{1,3}\s+verified\s+sources\b.*$",
 )
@@ -51,12 +52,7 @@ _FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
 
 def slugify_topic(raw: str) -> str:
     """Convert a topic name or candidate slug into a safe lowercase kebab-case filename stem."""
-    cleaned = _NON_SLUG_RE.sub("-", raw.strip().lower()).strip("-")
-    if len(cleaned) > 80:
-        cleaned = cleaned[:80].rstrip("-")
-    if not cleaned:
-        raise ValueError(f"Could not derive a valid topic slug from '{raw}'.")
-    return cleaned
+    return slugify_slug(raw, label="topic slug")
 
 
 def classify_evidence_tier(
@@ -443,6 +439,7 @@ class TopicKnowledgeBase:
             last_verified_at=verified_date_str,
             source_keys=source_keys,
             video_ids=video_ids,
+            body_text=_strip_existing_verified_sources_section(clean_body),
         )
         freshness = evaluate_freshness(
             last_verified_at=saved_meta["last_verified_at"],
@@ -555,3 +552,39 @@ class TopicKnowledgeBase:
             "verified_videos": _format_verified_videos(meta["videos"]),
             "content_md": content_md,
         }
+
+    def reindex(self) -> dict[str, int]:
+        """Rebuild the local SQLite FTS5 search index from disk and cached tables."""
+        return self.db.rebuild_search_index()
+
+    def search(
+        self,
+        query: str,
+        *,
+        scope: str = "all",
+        limit: int = 8,
+        now: datetime | None = None,
+    ) -> list[KnowledgeSearchHit]:
+        """Search local KBs, exercises, cached videos, and papers, enriching topic freshness."""
+        hits = self.db.search_knowledge(query, scope=scope, limit=limit)
+        for hit in hits:
+            if hit["entity_type"] != "topic":
+                continue
+            meta = hit["metadata"]
+            slug = str(meta.get("slug") or hit["entity_id"])
+            db_topic = self.db.get_kb_topic(slug)
+            if db_topic is None:
+                continue
+            file_path = Path(db_topic["file_path"])
+            file_content = file_path.read_text(encoding="utf-8") if file_path.is_file() else None
+            last_verified, review_days = self._effective_metadata(db_topic, file_content)
+            freshness = evaluate_freshness(
+                last_verified_at=last_verified,
+                review_after_days=review_days,
+                evidence_tier=db_topic["evidence_tier"],
+                now=now,
+            )
+            meta["last_verified_at"] = last_verified
+            meta["is_stale"] = freshness["is_stale"]
+            meta["freshness_warning"] = freshness["freshness_warning"]
+        return hits

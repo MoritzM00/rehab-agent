@@ -93,6 +93,7 @@ def test_create_research_agent_is_stateless_and_has_isolated_tools(tmp_path: Pat
         "list_trusted_youtube_channels",
         "search_youtube",
         "get_youtube_video",
+        "search_local_knowledge",
         "list_topic_kbs",
         "read_topic_kb",
         "save_topic_kb",
