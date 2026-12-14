@@ -49,7 +49,7 @@ flowchart LR
 ```
 
 1. **Learns *you* (Progressive Clinical Memory in `data/rehab.db`):** Tracks active diagnoses, doctor precautions, available equipment, versioned rehab plans (`v1`, `v2`, ...), and workout check-ins (`pain_during`, `pain_24h`, aggravating movements). Each turn starts lean with a Tier-1 overview across *all* conditions—so shoulder programming never violates a lumbar precaution—and pulls Tier-2 plan history only when needed.
-2. **Learns *the science* (Verified Topic Knowledge Bases in `data/kb/*.md`):** Whenever you explore a new condition, the agent searches PubMed (prioritizing clinical practice guidelines & systematic reviews) and optional curated YouTube rehab channels (`E3 Rehab`, `Physiotutors`, `Jeff Nippard`), verifies description PMIDs/DOIs, and writes a concise, patient-agnostic Markdown Knowledge Base with automatic YAML frontmatter, evidence-tier tagging, and a 180-day freshness window. Future sessions reuse that verified knowledge immediately—faster, cheaper, and sharper.
+2. **Learns *the science* (Verified Topic Knowledge Bases in `data/kb/*.md`):** Whenever you explore a new condition, the agent searches PubMed (prioritizing clinical practice guidelines & systematic reviews) and optional curated YouTube rehab channels (`E3 Rehab`, `Jeff Nippard`, `Squat University`, `The Kneesovertoesguy`), verifies description PMIDs/DOIs, and writes a concise, patient-agnostic Markdown Knowledge Base with automatic YAML frontmatter, evidence-tier tagging, and a 180-day freshness window. Future sessions reuse that verified knowledge immediately—faster, cheaper, and sharper.
 
 <details>
 <summary><strong>See the difference: Session 1 vs. Week 4</strong></summary>
@@ -94,7 +94,7 @@ Every rehab plan is structured around two connected pillars so you always unders
 - **Durable Compound Memory (`data/rehab.db`):** SQLite schema with versioned migrations storing conditions, versioned plans, pain/symptom check-ins, cached papers, cached YouTube transcripts/chapters, and trusted channels.
 - **Verified Topic Knowledge Bases (`data/kb/*.md`):** Patient-agnostic Markdown briefs with deterministic Python-rendered YAML frontmatter, evidence tiers (`clinical_practice_guideline`, `systematic_review_or_meta_analysis`, etc.), staleness alerts, and verified source footers.
 - **PubMed + Crossref Verification:** Free NCBI PubMed E-utilities search prioritizing clinical guidelines & systematic reviews, with PMID/DOI verification and Crossref fallback—all cached locally.
-- **Curated YouTube Research & Exercise Demos:** Prioritizes your local allowlist of trusted rehab channels (pre-seeded with **E3 Rehab**, **Physiotutors**, and **Jeff Nippard**), extracts timestamped chapters and transcripts, and automatically cross-checks PubMed/DOI citations linked in video descriptions.
+- **Curated YouTube Research & Exercise Demos:** Prioritizes your local allowlist of trusted rehab channels (pre-seeded with **E3 Rehab**, **Jeff Nippard**, **Squat University**, and **The Kneesovertoesguy**), extracts timestamped chapters and transcripts, and automatically cross-checks PubMed/DOI citations linked in video descriptions.
 - **Polished Terminal Experience:** Built with `prompt_toolkit`, `Rich`, and `Typer`—featuring live Markdown streaming, Tab completion for slash commands and saved sessions, multi-line input (`Alt+Enter` / `Ctrl+J`), and a live status bar displaying model, context size, and cumulative token usage.
 - **Built-In Observability:** Live CLI tool-call trace stream plus local JSONL traces (`data/traces/`) and offline token/cost inspection commands.
 
@@ -165,7 +165,7 @@ Inside the REPL, press **`Tab`** to autocomplete commands or session names, and 
 | :--- | :--- |
 | `/context` | View saved conditions, latest plans, and recent check-ins |
 | `/kb` | List Topic Knowledge Base Markdown files, evidence tier, and freshness |
-| `/channels [list\|add\|remove]` | View or edit your trusted YouTube channel allowlist (e.g., `/channels add "Squat University" @SquatUniversity`) |
+| `/channels [list\|add\|remove]` | View or edit your trusted YouTube channel allowlist (e.g., `/channels add "Barbell Medicine" @BarbellMedicine`) |
 | `/usage` | Inspect per-turn and cumulative token/context usage for the current session |
 | `/traces` | View recent tool calls and durations from the current session trace |
 | `/sessions` | List saved local conversation sessions |

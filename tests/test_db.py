@@ -331,7 +331,13 @@ def test_schema_v2_to_v3_migration_preserves_data_and_seeds_channels(tmp_path: P
 
     channels = db.list_trusted_channels()
     names = {c["name"] for c in channels}
-    assert "E3 Rehab" in names
+    assert names == {
+        "E3 Rehab",
+        "Jeff Nippard",
+        "Squat University",
+        "The Kneesovertoesguy",
+    }
+    assert "Physiotutors" not in names
 
     # Removing a seeded channel is respected on subsequent DB opens (migration is idempotent).
     assert db.remove_trusted_channel("E3 Rehab") is True
@@ -344,19 +350,19 @@ def test_trusted_channels_video_cache_and_plan_video_links(tmp_path: Path) -> No
     db = RehabDatabase(tmp_path / "rehab.db")
 
     added = db.upsert_trusted_channel(
-        name="Squat University",
-        handle="SquatUniversity",
-        focus="Mobility and squat rehab",
+        name="Barbell Medicine",
+        handle="BarbellMedicine",
+        focus="Pain science and barbell rehab",
     )
-    assert added["handle"] == "@SquatUniversity"
+    assert added["handle"] == "@BarbellMedicine"
 
     # Cache a video with transcript, then refresh metadata without transcript -> transcript preserved.
     db.cache_video(
         {
             "video_id": "abc12345678",
             "title": "Shoulder External Rotation Demo",
-            "channel_id": "UC_SQUAT_01",
-            "channel_title": "Squat University",
+            "channel_id": "UC_BBM_01",
+            "channel_title": "Barbell Medicine",
             "published_at": "2025-05-01",
             "duration_seconds": 180,
             "description": "Form cues.",
@@ -377,8 +383,8 @@ def test_trusted_channels_video_cache_and_plan_video_links(tmp_path: Path) -> No
         {
             "video_id": "abc12345678",
             "title": "Shoulder External Rotation Demo (Updated)",
-            "channel_id": "UC_SQUAT_01",
-            "channel_title": "Squat University",
+            "channel_id": "UC_BBM_01",
+            "channel_title": "Barbell Medicine",
             "published_at": "2025-05-01",
             "duration_seconds": 180,
             "description": "",
@@ -424,7 +430,7 @@ def test_trusted_channels_video_cache_and_plan_video_links(tmp_path: Path) -> No
     assert plan["verified_videos"][0]["video_id"] == "abc12345678"
 
     # Removing the trusted channel flips cached video trust flag to False.
-    assert db.remove_trusted_channel("@SquatUniversity") is True
+    assert db.remove_trusted_channel("@BarbellMedicine") is True
     after_remove = db.get_cached_video("abc12345678")
     assert after_remove is not None
     assert after_remove["is_trusted_channel"] is False
