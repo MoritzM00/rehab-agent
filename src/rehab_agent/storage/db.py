@@ -46,14 +46,19 @@ DEFAULT_TRUSTED_CHANNELS: tuple[tuple[str, str, str], ...] = (
         "Evidence-based rehab, injury education, and exercise progressions",
     ),
     (
-        "Physiotutors",
-        "@Physiotutors",
-        "Clinical physiotherapy assessments, evidence summaries, and rehab drills",
-    ),
-    (
         "Jeff Nippard",
         "@JeffNippard",
         "Science-based strength training technique and programming",
+    ),
+    (
+        "Squat University",
+        "@SquatUniversity",
+        "Mobility, movement screening, and barbell injury rehabilitation",
+    ),
+    (
+        "The Kneesovertoesguy",
+        "@TheKneesovertoesguy",
+        "Joint resilience, end-range strength, and lower-body rehab progressions",
     ),
 )
 

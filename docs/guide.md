@@ -79,10 +79,11 @@ If you want the agent to re-verify a topic sooner (e.g., every 60 days) or force
 
 With an optional free `YOUTUBE_API_KEY` in `.env`, `rehab-agent` prioritizes your trusted channel allowlist for exercise demos and clinical topic guides, and verifies any PubMed/DOI citations linked in video descriptions.
 
-Three evidence-based channels are pre-seeded automatically:
+Four evidence-based channels are pre-seeded automatically:
 - **E3 Rehab** (`@E3Rehab`)
-- **Physiotutors** (`@Physiotutors`)
 - **Jeff Nippard** (`@JeffNippard`)
+- **Squat University** (`@SquatUniversity`)
+- **The Kneesovertoesguy** (`@TheKneesovertoesguy`)
 
 Manage your allowlist offline from the shell or inside chat:
 
@@ -91,18 +92,18 @@ Manage your allowlist offline from the shell or inside chat:
 uv run rehab-agent channels
 
 # Add a channel
-uv run rehab-agent channels add "Squat University" --handle @SquatUniversity --focus "Mobility and barbell rehab"
+uv run rehab-agent channels add "Barbell Medicine" --handle @BarbellMedicine --focus "Pain science and barbell rehab"
 
 # Remove a channel
-uv run rehab-agent channels remove "Squat University"
+uv run rehab-agent channels remove "Barbell Medicine"
 ```
 
 Or inside an active chat session:
 
 ```text
 /channels
-/channels add "Squat University" @SquatUniversity
-/channels remove @SquatUniversity
+/channels add "Barbell Medicine" @BarbellMedicine
+/channels remove @BarbellMedicine
 ```
 
 You can also paste any specific PubMed URL, PMID, DOI, or YouTube URL directly into chat and ask the agent to verify it and summarize how it applies to your current plan.

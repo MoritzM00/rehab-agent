@@ -157,50 +157,59 @@
         </section>
 
         <footer class="composer-shell">
-          <form id="composer-form" class="composer-form">
-            <textarea
-              id="message-input"
-              rows="1"
-              placeholder="Ask about your rehab, log a check-in, or request a progression…"
-              aria-label="Chat message"
-            ></textarea>
-            <div class="composer-buttons">
-              <button
-                id="stop-btn"
-                class="round-btn stop"
-                type="button"
-                aria-label="Stop generating"
-                title="Stop"
-                hidden
-              >
-                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <rect x="7" y="7" width="10" height="10" rx="2" />
-                </svg>
-              </button>
-              <button
-                id="send-btn"
-                class="round-btn send"
-                type="submit"
-                aria-label="Send message"
-                title="Send"
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2.2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
+          <div class="composer-wrap" id="composer-wrap">
+            <div
+              id="slash-menu"
+              class="slash-menu"
+              role="listbox"
+              aria-label="Slash commands"
+              hidden
+            ></div>
+            <form id="composer-form" class="composer-form">
+              <textarea
+                id="message-input"
+                rows="1"
+                placeholder="Ask about your rehab, log a check-in, or type /help…"
+                aria-label="Chat message"
+              ></textarea>
+              <div class="composer-buttons">
+                <button
+                  id="stop-btn"
+                  class="round-btn stop"
+                  type="button"
+                  aria-label="Stop generating"
+                  title="Stop"
+                  hidden
                 >
-                  <path d="M12 19V5M5 12l7-7 7 7" />
-                </svg>
-              </button>
-            </div>
-          </form>
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <rect x="7" y="7" width="10" height="10" rx="2" />
+                  </svg>
+                </button>
+                <button
+                  id="send-btn"
+                  class="round-btn send"
+                  type="submit"
+                  aria-label="Send message"
+                  title="Send"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 19V5M5 12l7-7 7 7" />
+                  </svg>
+                </button>
+              </div>
+            </form>
+          </div>
           <p class="composer-hint">
-            <kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for newline · Educational
-            support only — follow your clinician’s advice
+            <kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for newline ·
+            <kbd>/</kbd> for commands · Educational support only — follow your clinician’s advice
           </p>
         </footer>
       </main>

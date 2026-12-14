@@ -191,7 +191,18 @@ def test_search_youtube_resolves_trusted_channels_caches_and_falls_back(tmp_path
     assert res["videos"][0]["is_trusted_channel"] is True
     assert res["videos"][0]["duration_display"] == "16:20"
     assert res["videos"][0]["chapters_count"] == 4
+    assert [c["title"] for c in res["videos"][0]["chapters"]] == [
+        "Intro",
+        "Anatomy & Mechanism",
+        "Phase 1 Isometrics",
+        "Phase 2 Progressive Loading",
+    ]
+    assert (
+        res["videos"][0]["chapters"][2]["url"]
+        == "https://www.youtube.com/watch?v=e3Vid000001&t=345s"
+    )
     assert res["videos"][1]["citation"] == "YT:broadVid002"
+    assert res["videos"][1]["chapters"] == []
     assert res["videos"][1]["is_trusted_channel"] is False
     assert calls["channels"] == 1
     assert calls["search_broad"] == 1
@@ -341,7 +352,12 @@ def test_youtube_missing_key_oembed_fallback_and_unavailable_transcript(tmp_path
     channels_res = json.loads(tools["list_trusted_youtube_channels"]())
     assert channels_res["status"] == "ok"
     names = {c["name"] for c in channels_res["channels"]}
-    assert "E3 Rehab" in names
+    assert names == {
+        "E3 Rehab",
+        "Jeff Nippard",
+        "Squat University",
+        "The Kneesovertoesguy",
+    }
     http_client.close()
 
 
@@ -479,3 +495,46 @@ def test_parse_trailing_timestamp_chapters_and_upgrade_cached_video(tmp_path: Pa
     refreshed = db.get_cached_video(vid)
     assert refreshed is not None
     assert len(refreshed["chapters"]) == 4
+
+
+def test_search_youtube_caps_returned_chapters(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "rehab.db")
+    many_chapters_desc = "\n".join(f"0:{i:02d} Exercise {i + 1}" for i in range(25))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "/youtube/v3/search" in url:
+            return httpx.Response(200, json={"items": [{"id": {"videoId": "capVid00001"}}]})
+        if "/youtube/v3/videos" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "id": "capVid00001",
+                            "snippet": {
+                                "title": "25 Shoulder Exercises",
+                                "channelId": "UC_TEST_000000000000001",
+                                "channelTitle": "Test PT",
+                                "publishedAt": "2026-01-01T00:00:00Z",
+                                "description": many_chapters_desc,
+                            },
+                            "contentDetails": {"duration": "PT25M00S"},
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    tools = {
+        t.tool_name: t
+        for t in create_youtube_tools(db, api_key="fake-key", http_client=http_client)
+    }
+    res = json.loads(tools["search_youtube"](query="shoulder exercises", preferred_channels=[]))
+    assert res["status"] == "ok"
+    assert res["videos"][0]["chapters_count"] == 25
+    assert len(res["videos"][0]["chapters"]) == 20
+    assert res["videos"][0]["chapters"][0]["title"] == "Exercise 1"
+    assert res["videos"][0]["chapters"][-1]["title"] == "Exercise 20"
+    http_client.close()

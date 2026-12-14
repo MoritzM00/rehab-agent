@@ -29,7 +29,7 @@ Separated **personal clinical history** (`rehab.db`) from **reusable, patient-ag
 ---
 
 ## V3 — Curated YouTube Research & Citation Verification *(Implemented)*
-- **Trusted Channel Allowlist:** Local SQLite `trusted_channels` table pre-seeded with **E3 Rehab** (`@E3Rehab`), **Physiotutors** (`@Physiotutors`), and **Jeff Nippard** (`@JeffNippard`), customizable via `rehab-agent channels` and `/channels`.
+- **Trusted Channel Allowlist:** Local SQLite `trusted_channels` table pre-seeded with **E3 Rehab** (`@E3Rehab`), **Jeff Nippard** (`@JeffNippard`), **Squat University** (`@SquatUniversity`), and **The Kneesovertoesguy** (`@TheKneesovertoesguy`), customizable via `rehab-agent channels` and `/channels`.
 - **Video Search & Deep Inspection (`tools/youtube.py`):**
   - `list_trusted_youtube_channels()` — inspects the user's configured allowlist.
   - `search_youtube(query, preferred_channels, trusted_only, max_results)` — searches trusted channels first before broadening, caching metadata locally in `video_cache`.
