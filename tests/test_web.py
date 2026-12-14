@@ -519,3 +519,128 @@ def test_web_cli_subcommand_and_url_helpers(monkeypatch: pytest.MonkeyPatch) -> 
         "session": "my-knee",
         "open_browser": False,
     }
+
+
+def test_chat_sse_streams_subagent_tools_and_keeps_main_stop_reason(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    db = RehabDatabase(settings.db_path)
+
+    class FakeSubagentStreamingAgent:
+        def __init__(self, hook: SimpleTraceHook) -> None:
+            self._hook = hook
+
+        async def stream_async(
+            self,
+            prompt: Any = None,
+            *,
+            cancel_signal: threading.Event | None = None,
+            **kwargs: Any,
+        ) -> AsyncIterator[Any]:
+            assert self._hook.active_cancel_signal is cancel_signal
+            child = self._hook.create_child_hook(agent_name="researcher")
+            child.on_before_invocation(cast(Any, SimpleNamespace()))
+            child.on_before_tool(
+                cast(
+                    Any,
+                    SimpleNamespace(
+                        tool_use={
+                            "toolUseId": "tu-sub-1",
+                            "name": "search_pubmed",
+                            "input": {"query": "achilles tendinopathy"},
+                        }
+                    ),
+                )
+            )
+            child.on_after_tool(
+                cast(
+                    Any,
+                    SimpleNamespace(
+                        tool_use={"toolUseId": "tu-sub-1", "name": "search_pubmed"},
+                        duration=0.12,
+                        result={"status": "success", "content": [{"text": '{"count": 2}'}]},
+                        exception=None,
+                    ),
+                )
+            )
+            child.on_after_invocation(
+                cast(
+                    Any,
+                    SimpleNamespace(
+                        result=SimpleNamespace(
+                            stop_reason="max_tokens",
+                            metrics=SimpleNamespace(
+                                latest_agent_invocation=SimpleNamespace(
+                                    usage={
+                                        "inputTokens": 4000,
+                                        "outputTokens": 300,
+                                        "totalTokens": 4300,
+                                    },
+                                    cycles=[1],
+                                ),
+                                latest_context_size=7000,
+                            ),
+                        )
+                    ),
+                )
+            )
+            yield {"data": "Plan ready."}
+            self._hook.on_after_invocation(
+                cast(
+                    Any,
+                    SimpleNamespace(
+                        result=SimpleNamespace(
+                            stop_reason="end_turn",
+                            metrics=SimpleNamespace(
+                                latest_agent_invocation=SimpleNamespace(
+                                    usage={
+                                        "inputTokens": 800,
+                                        "outputTokens": 200,
+                                        "totalTokens": 1000,
+                                    },
+                                    cycles=[1],
+                                ),
+                                latest_context_size=800,
+                            ),
+                        )
+                    ),
+                )
+            )
+            yield {"result": SimpleNamespace(stop_reason="end_turn")}
+
+    def fake_factory(session_id: str) -> tuple[FakeSubagentStreamingAgent, SimpleTraceHook]:
+        hook = SimpleTraceHook(
+            session_id=session_id,
+            traces_dir=settings.traces_dir,
+            show_in_cli=False,
+        )
+        return FakeSubagentStreamingAgent(hook), hook
+
+    client = TestClient(create_web_app(settings=settings, db=db, agent_factory=fake_factory))
+    resp = client.post(
+        "/api/sessions/achilles-subagent/chat",
+        json={"message": "Build my Achilles rehab plan"},
+    )
+    assert resp.status_code == 200
+
+    events: list[tuple[str, dict[str, Any]]] = []
+    current_event = ""
+    for line in resp.text.splitlines():
+        if line.startswith("event: "):
+            current_event = line.removeprefix("event: ").strip()
+        elif line.startswith("data: "):
+            events.append((current_event, json.loads(line.removeprefix("data: "))))
+
+    tool_starts = [payload for name, payload in events if name == "tool_start"]
+    assert len(tool_starts) == 1
+    assert tool_starts[0]["tool_name"] == "researcher:search_pubmed"
+    assert tool_starts[0]["is_subagent"] is True
+    assert tool_starts[0]["agent"] == "researcher"
+
+    done_events = [payload for name, payload in events if name == "done"]
+    assert len(done_events) == 1
+    assert done_events[0]["stop_reason"] == "end_turn"
+    totals = done_events[0]["usage"]["totals"]
+    assert totals["turn_count"] == 1
+    assert totals["latest_context_size"] == 800
+    assert totals["subagent_tokens"] == 4300
+    assert totals["total_tokens"] == 5300
