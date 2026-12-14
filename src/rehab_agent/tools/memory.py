@@ -61,25 +61,27 @@ def create_memory_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., st
     def save_condition(
         diagnosis: str,
         body_area: str,
-        side: str = "unspecified",
-        onset_notes: str = "",
-        doctor_precautions: str = "",
-        equipment: str = "",
-        status: str = "active",
+        side: str | None = None,
+        onset_notes: str | None = None,
+        doctor_precautions: str | None = None,
+        equipment: str | None = None,
+        status: str | None = None,
         condition_id: int | None = None,
     ) -> str:
         """Save a new doctor-diagnosed condition or update an existing one in local SQLite memory.
 
         Do not include personally identifying information (name, DOB, clinician name).
+        When updating an existing `condition_id`, any optional field omitted (`None`) preserves
+        its existing stored value (e.g., `doctor_precautions` is never accidentally wiped).
 
         Args:
             diagnosis: The formal diagnosis from a medical doctor or physiotherapist (e.g., "supraspinatus tendinopathy").
             body_area: Primary anatomical region (e.g., "shoulder", "hip", "knee", "lumbar spine").
-            side: Affected side: "left", "right", "bilateral", or "unspecified".
+            side: Affected side: "left", "right", "bilateral", or "unspecified" (defaults to "unspecified" on create; preserves existing on update when omitted).
             onset_notes: Duration, triggers, or relevant clinical history (anonymized).
             doctor_precautions: Specific movements, loads, or contraindications advised by the clinician.
             equipment: Available training equipment (e.g., "resistance bands, dumbbells, gym access").
-            status: Condition status: "active", "monitoring", or "resolved".
+            status: Condition status: "active", "monitoring", or "resolved" (defaults to "active" on create; preserves existing on update when omitted).
             condition_id: Optional existing condition ID to update instead of creating a new record.
 
         Returns:

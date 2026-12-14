@@ -9,7 +9,7 @@ from strands.tools.decorator import DecoratedFunctionTool
 from rehab_agent.clients.literature import LiteratureClient
 from rehab_agent.clients.youtube import TranscriptFetcher, YouTubeClient
 from rehab_agent.storage.db import RehabDatabase
-from rehab_agent.tools.responses import tool_error, tool_json
+from rehab_agent.tools.responses import format_http_error, tool_error, tool_json
 
 
 def create_youtube_tools(
@@ -81,7 +81,7 @@ def create_youtube_tools(
         except ValueError as exc:
             return tool_error(str(exc))
         except httpx.HTTPError as exc:
-            return tool_error(f"YouTube HTTP error: {exc}")
+            return tool_error(f"YouTube HTTP error: {format_http_error(exc)}")
 
     @tool
     def get_youtube_video(
@@ -113,7 +113,7 @@ def create_youtube_tools(
         except ValueError as exc:
             return tool_error(str(exc))
         except httpx.HTTPError as exc:
-            return tool_error(f"YouTube HTTP error: {exc}")
+            return tool_error(f"YouTube HTTP error: {format_http_error(exc)}")
 
         if fetched is None:
             return tool_json("not_found", video_url_or_id=video_url_or_id)

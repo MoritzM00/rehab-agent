@@ -6,14 +6,16 @@ import asyncio
 import contextlib
 import json
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.middleware.base import RequestResponseEndpoint
 
 from rehab_agent.agent import create_rehab_agent
 from rehab_agent.cli.sessions import default_session_id, sanitize_session_id
@@ -41,9 +43,34 @@ _CSP_HEADER = (
     "connect-src 'self'; "
     "font-src 'self'; "
     "object-src 'none'; "
-    "base-uri 'self'; "
+    "base-uri 'none'; "
+    "form-action 'none'; "
     "frame-ancestors 'none'"
 )
+
+_DEFAULT_ALLOWED_HOSTS: tuple[str, ...] = ("127.0.0.1", "localhost", "::1", "testserver")
+
+
+def _extract_host_name(raw_host: str) -> str:
+    cleaned = raw_host.strip()
+    if not cleaned:
+        return ""
+    parsed = urlparse(f"http://{cleaned}")
+    return (parsed.hostname or "").lower()
+
+
+def _normalize_allowed_hosts(allowed_hosts: Sequence[str] | None) -> frozenset[str]:
+    hosts = allowed_hosts if allowed_hosts is not None else _DEFAULT_ALLOWED_HOSTS
+    normalized: set[str] = set()
+    for host in hosts:
+        cleaned = host.strip().lower()
+        if not cleaned:
+            continue
+        if cleaned == "*":
+            normalized.add("*")
+        else:
+            normalized.add(cleaned.strip("[]"))
+    return frozenset(normalized)
 
 
 class CreateSessionRequest(BaseModel):
@@ -75,9 +102,12 @@ def create_web_app(
     settings: Settings,
     db: RehabDatabase,
     agent_factory: WebAgentFactory | None = None,
+    allowed_hosts: Sequence[str] | None = None,
 ) -> FastAPI:
     """Create the local-first FastAPI web application."""
     settings.ensure_dirs()
+    allowed_host_set = _normalize_allowed_hosts(allowed_hosts)
+    allow_any_host = "*" in allowed_host_set
 
     def _default_agent_factory(session_id: str) -> tuple[WebAgentProtocol, SimpleTraceHook]:
         return create_rehab_agent(
@@ -101,14 +131,45 @@ def create_web_app(
     )
 
     @app.middleware("http")
-    async def _security_headers(request: Request, call_next: Any) -> Any:
+    async def _security_headers(request: Request, call_next: RequestResponseEndpoint) -> Response:
+        raw_host = request.headers.get("host", "")
+        request_hostname = _extract_host_name(raw_host)
+        if not allow_any_host and request_hostname not in allowed_host_set:
+            return JSONResponse(status_code=403, content={"detail": "Forbidden host."})
+
+        if request.url.path.startswith("/api/"):
+            sec_fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+            if sec_fetch_site == "cross-site":
+                return JSONResponse(
+                    status_code=403, content={"detail": "Cross-site requests are not allowed."}
+                )
+
+            origin = request.headers.get("origin", "").strip()
+            if origin:
+                parsed_origin = urlparse(origin)
+                origin_host = (parsed_origin.hostname or "").lower()
+                if (
+                    parsed_origin.scheme not in {"http", "https"}
+                    or not origin_host
+                    or (not allow_any_host and origin_host not in allowed_host_set)
+                    or parsed_origin.netloc.lower() != raw_host.strip().lower()
+                ):
+                    return JSONResponse(
+                        status_code=403,
+                        content={"detail": "Cross-origin requests are not allowed."},
+                    )
+
         response = await call_next(request)
         response.headers["Content-Security-Policy"] = _CSP_HEADER
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
         if request.url.path.startswith("/api/"):
-            response.headers.setdefault("Cache-Control", "no-store")
+            existing_cc = response.headers.get("Cache-Control", "")
+            if not existing_cc:
+                response.headers["Cache-Control"] = "no-store"
+            elif "no-store" not in existing_cc.lower():
+                response.headers["Cache-Control"] = f"{existing_cc}, no-store"
         return response
 
     if STATIC_DIR.is_dir():
@@ -201,9 +262,7 @@ def create_web_app(
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         except Exception as exc:
             lock.release()
-            raise HTTPException(
-                status_code=500, detail=f"Failed to initialize agent: {exc}"
-            ) from exc
+            raise HTTPException(status_code=500, detail="Failed to initialize agent.") from exc
 
         async def _event_stream() -> AsyncIterator[str]:
             loop = asyncio.get_running_loop()
@@ -343,7 +402,7 @@ def create_web_app(
             _event_stream(),
             media_type="text/event-stream",
             headers={
-                "Cache-Control": "no-cache",
+                "Cache-Control": "no-cache, no-store",
                 "Connection": "keep-alive",
                 "X-Accel-Buffering": "no",
             },

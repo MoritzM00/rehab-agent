@@ -64,12 +64,12 @@ def create_exercise_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., 
         cues: list[str],
         slug: str | None = None,
         aliases: list[str] | None = None,
-        target_tissues: str = "",
-        movement_pattern: str = "",
-        equipment: str = "",
+        target_tissues: str | None = None,
+        movement_pattern: str | None = None,
+        equipment: str | None = None,
         regressions: list[str] | None = None,
         progressions: list[str] | None = None,
-        precautions: str = "",
+        precautions: str | None = None,
         demo_videos: list[str] | None = None,
         cited_sources: list[str] | None = None,
     ) -> str:
@@ -78,6 +78,7 @@ def create_exercise_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., 
         Always search local exercise cards first (`search_local_knowledge(..., scope="exercises")`)
         and update an existing card rather than creating near-duplicates. Never include
         patient-specific sets, reps, loads, or personal health details—those belong in `plans`.
+        When updating an existing slug, optional fields omitted (`None`) preserve their stored values.
 
         Every video in `demo_videos` must exist in `video_cache` (supports timestamped YouTube URLs
         like `https://www.youtube.com/watch?v=<id>&t=345s` or `YT:<id>@345`, verified against video
