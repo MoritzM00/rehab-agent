@@ -341,7 +341,12 @@ def test_youtube_missing_key_oembed_fallback_and_unavailable_transcript(tmp_path
     channels_res = json.loads(tools["list_trusted_youtube_channels"]())
     assert channels_res["status"] == "ok"
     names = {c["name"] for c in channels_res["channels"]}
-    assert "E3 Rehab" in names
+    assert names == {
+        "E3 Rehab",
+        "Jeff Nippard",
+        "Squat University",
+        "The Kneesovertoesguy",
+    }
     http_client.close()
 
 

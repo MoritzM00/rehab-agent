@@ -55,11 +55,11 @@ def create_youtube_tools(
     ) -> str:
         """Search YouTube for exercise demonstration videos or evidence-based rehab topic guides.
 
-        Prioritizes configured trusted channels (e.g., E3 Rehab, Physiotutors, Jeff Nippard)
-        first, then broadens to general YouTube results if fewer than `max_results` videos are
-        found (unless `trusted_only=True`). Caches returned video metadata locally so every
-        returned `YT:<video_id>` can be verified in plans or Topic KBs. Keep queries clinical
-        and anonymized (no personal user information).
+        Prioritizes configured trusted channels (e.g., E3 Rehab, Jeff Nippard, Squat University,
+        The Kneesovertoesguy) first, then broadens to general YouTube results if fewer than
+        `max_results` videos are found (unless `trusted_only=True`). Caches returned video metadata
+        locally so every returned `YT:<video_id>` can be verified in plans or Topic KBs. Keep
+        queries clinical and anonymized (no personal user information).
 
         Args:
             query: Exercise name or rehab topic (e.g., "side lying external rotation exercise" or "shoulder impingement rehab").
