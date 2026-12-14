@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 from typing import Annotated
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 
 from rehab_agent.cli.render import (
     print_channels,
@@ -79,8 +81,8 @@ def _resolve_trace_or_exit(
 ) -> tuple[str, Path] | None:
     resolved = resolve_trace_file(traces_dir, session)
     if resolved is None:
-        if session:
-            console.print(f"[yellow]No trace file found for session '{session}'.[/yellow]")
+        if session and session.strip():
+            console.print(f"[yellow]No trace file found for session '{escape(session)}'.[/yellow]")
             raise typer.Exit(code=1)
         console.print("[dim]No session trace files recorded yet.[/dim]")
         return None
@@ -94,7 +96,7 @@ def start_chat(*, session: str | None, no_trace_output: bool) -> None:
     try:
         run_chat(session=session, no_trace_output=no_trace_output)
     except ValueError as exc:
-        Console().print(f"[bold red]Configuration error:[/bold red] {exc}")
+        Console().print(f"[bold red]Configuration error:[/bold red] {escape(str(exc))}")
         raise typer.Exit(code=1) from exc
 
 
@@ -125,6 +127,13 @@ def _root(
     """Launch the interactive rehab-agent chat (default when no subcommand is given)."""
     if ctx.invoked_subcommand is None:
         start_chat(session=session, no_trace_output=no_trace_output)
+        return
+    if session is not None or no_trace_output:
+        Console().print(
+            "[bold red]Error:[/bold red] Place --session / --no-trace-output after the "
+            f"subcommand (e.g. `rehab-agent {escape(ctx.invoked_subcommand)} --session ...`)."
+        )
+        raise typer.Exit(code=2)
 
 
 @app.command()
@@ -197,7 +206,7 @@ def kb(
 
     entry = topic_kb.read_topic(slug)
     if entry is None:
-        console.print(f"[yellow]Topic Knowledge Base '{slug}' not found.[/yellow]")
+        console.print(f"[yellow]Topic Knowledge Base '{escape(slug)}' not found.[/yellow]")
         raise typer.Exit(code=1)
 
     print_kb_entry(console, entry)
@@ -222,7 +231,7 @@ def exercises(
 
     card = db.get_exercise_card(slug)
     if card is None:
-        console.print(f"[yellow]Exercise Card '{slug}' not found.[/yellow]")
+        console.print(f"[yellow]Exercise Card '{escape(slug)}' not found.[/yellow]")
         raise typer.Exit(code=1)
 
     print_exercise_card(console, card)
@@ -253,7 +262,7 @@ def search(
     try:
         hits = topic_kb.search(query, scope=scope, limit=limit)
     except ValueError as exc:
-        console.print(f"[bold red]Error:[/bold red] {exc}")
+        console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
         raise typer.Exit(code=1) from exc
     print_search_results(console, query, hits, scope=scope)
 
@@ -322,9 +331,16 @@ def reset(
     settings = load_settings()
     scope: ResetScope = "all" if all_data else ("kb" if include_kb else "personal")
 
-    counts = inspect_reset_scope(settings)
+    try:
+        counts = inspect_reset_scope(settings)
+    except (sqlite3.OperationalError, RuntimeError) as exc:
+        console.print(f"[bold red]Reset failed:[/bold red] {escape(str(exc))}")
+        raise typer.Exit(code=1) from exc
+
     if not has_anything_to_reset(counts, scope):
-        console.print(f"[dim]Nothing to reset for scope '{scope}' in {settings.data_dir}.[/dim]")
+        console.print(
+            f"[dim]Nothing to reset for scope '{escape(scope)}' in {escape(str(settings.data_dir))}.[/dim]"
+        )
         return
 
     print_reset_preview(console, settings.data_dir, counts, scope)
@@ -332,7 +348,11 @@ def reset(
         console.print("[dim]Reset cancelled.[/dim]")
         return
 
-    reset_local_data(settings, scope=scope)
+    try:
+        reset_local_data(settings, scope=scope)
+    except (sqlite3.OperationalError, RuntimeError) as exc:
+        console.print(f"[bold red]Reset failed:[/bold red] {escape(str(exc))}")
+        raise typer.Exit(code=1) from exc
     if scope == "personal":
         console.print(
             "[green]Reset complete.[/green] Cleared personal memory, sessions, traces, "
@@ -393,10 +413,12 @@ def channels_add(
             focus=focus,
         )
     except ValueError as exc:
-        console.print(f"[bold red]Error:[/bold red] {exc}")
+        console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
         raise typer.Exit(code=1) from exc
-    handle_str = f" ({saved['handle']})" if saved["handle"] else ""
-    console.print(f"[green]Saved trusted channel:[/green] [bold]{saved['name']}[/bold]{handle_str}")
+    handle_str = f" ({escape(saved['handle'])})" if saved["handle"] else ""
+    console.print(
+        f"[green]Saved trusted channel:[/green] [bold]{escape(saved['name'])}[/bold]{handle_str}"
+    )
 
 
 @channels_app.command("remove")
@@ -409,9 +431,9 @@ def channels_remove(
     """Remove a trusted YouTube channel."""
     console, _, db = _load_storage()
     if not db.remove_trusted_channel(identifier):
-        console.print(f"[yellow]Trusted channel '{identifier}' not found.[/yellow]")
+        console.print(f"[yellow]Trusted channel '{escape(identifier)}' not found.[/yellow]")
         raise typer.Exit(code=1)
-    console.print(f"[green]Removed trusted channel:[/green] [bold]{identifier}[/bold]")
+    console.print(f"[green]Removed trusted channel:[/green] [bold]{escape(identifier)}[/bold]")
 
 
 def main() -> None:

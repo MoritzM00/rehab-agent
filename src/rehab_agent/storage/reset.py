@@ -9,7 +9,7 @@ from typing import Literal, TypedDict
 
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import DEFAULT_TRUSTED_CHANNELS, RehabDatabase
-from rehab_agent.utils.fs import ensure_private_dir, ensure_private_file
+from rehab_agent.utils.fs import ensure_private_dir, ensure_private_sqlite_files
 from rehab_agent.utils.time import utc_now
 
 ResetScope = Literal["personal", "kb", "all"]
@@ -75,8 +75,19 @@ def _reset_sqlite_sequences(conn: sqlite3.Connection, tables: tuple[str, ...]) -
     conn.execute(f"DELETE FROM sqlite_sequence WHERE name IN ({placeholders})", tables)
 
 
+def _existing_tables(conn: sqlite3.Connection) -> set[str]:
+    rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+    return {str(row[0]) for row in rows}
+
+
+def _count_table_if_exists(conn: sqlite3.Connection, tables: set[str], table: str) -> int:
+    if table not in tables:
+        return 0
+    return _count_table(conn, table)
+
+
 def inspect_reset_scope(settings: Settings) -> ResetCounts:
-    """Count local records and files without modifying disk or creating a missing DB."""
+    """Count local records and files strictly read-only without mutating disk or DB schema."""
     counts: ResetCounts = {
         "conditions": 0,
         "plans": 0,
@@ -96,21 +107,21 @@ def inspect_reset_scope(settings: Settings) -> ResetCounts:
     if not settings.db_path.is_file():
         return counts
 
-    # Ensure schema migrations are applied before counting tables.
-    RehabDatabase(settings.db_path)
-
-    conn = sqlite3.connect(settings.db_path)
+    db_uri = f"{settings.db_path.resolve().as_uri()}?mode=ro"
+    conn = sqlite3.connect(db_uri, uri=True)
     conn.row_factory = sqlite3.Row
     try:
-        counts["conditions"] = _count_table(conn, "conditions")
-        counts["plans"] = _count_table(conn, "plans")
-        counts["checkins"] = _count_table(conn, "checkins")
-        counts["kb_topics"] = _count_table(conn, "kb_topics")
-        counts["exercise_cards"] = _count_table(conn, "exercise_cards")
-        counts["papers"] = _count_table(conn, "paper_cache")
-        counts["videos"] = _count_table(conn, "video_cache")
-        counts["trusted_channels"] = _count_table(conn, "trusted_channels")
-        counts["channels_differ_from_defaults"] = _channels_differ_from_defaults(conn)
+        tables = _existing_tables(conn)
+        counts["conditions"] = _count_table_if_exists(conn, tables, "conditions")
+        counts["plans"] = _count_table_if_exists(conn, tables, "plans")
+        counts["checkins"] = _count_table_if_exists(conn, tables, "checkins")
+        counts["kb_topics"] = _count_table_if_exists(conn, tables, "kb_topics")
+        counts["exercise_cards"] = _count_table_if_exists(conn, tables, "exercise_cards")
+        counts["papers"] = _count_table_if_exists(conn, tables, "paper_cache")
+        counts["videos"] = _count_table_if_exists(conn, tables, "video_cache")
+        counts["trusted_channels"] = _count_table_if_exists(conn, tables, "trusted_channels")
+        if "trusted_channels" in tables:
+            counts["channels_differ_from_defaults"] = _channels_differ_from_defaults(conn)
     finally:
         conn.close()
 
@@ -189,11 +200,15 @@ def _reset_database(db_path: Path, scope: ResetScope) -> None:
     vac_conn = sqlite3.connect(db_path, isolation_level=None)
     try:
         vac_conn.execute("VACUUM;")
-        vac_conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        row = vac_conn.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchone()
+        if row is not None and int(row[0]) != 0:
+            raise RuntimeError(
+                "Database is currently in use by another process (e.g., rehab-agent web); "
+                "stop it and retry reset."
+            )
     finally:
         vac_conn.close()
-
-    ensure_private_file(db_path)
+        ensure_private_sqlite_files(db_path)
 
 
 def reset_local_data(settings: Settings, *, scope: ResetScope = "personal") -> ResetCounts:

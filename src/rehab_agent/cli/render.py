@@ -6,6 +6,7 @@ from pathlib import Path
 
 from rich.console import Console
 from rich.markdown import Markdown
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -33,6 +34,10 @@ SLASH_COMMANDS: tuple[tuple[str, str, str], ...] = (
 )
 
 
+def _esc(value: object) -> str:
+    return escape(str(value))
+
+
 def _styled_table(title: str) -> Table:
     return Table(title=title, show_header=True, header_style="bold cyan")
 
@@ -40,9 +45,9 @@ def _styled_table(title: str) -> Table:
 def print_banner(console: Console, settings: Settings, session_id: str) -> None:
     console.print(
         Panel.fit(
-            f"[bold cyan]Rehab Agent[/bold cyan] [dim](Strands Agents + {settings.gemini_model_id})[/dim]\n"
-            f"[dim]Session:[/dim] [bold]{session_id}[/bold]   "
-            f"[dim]Local DB:[/dim] {settings.db_path}\n"
+            f"[bold cyan]Rehab Agent[/bold cyan] [dim](Strands Agents + {_esc(settings.gemini_model_id)})[/dim]\n"
+            f"[dim]Session:[/dim] [bold]{_esc(session_id)}[/bold]   "
+            f"[dim]Local DB:[/dim] {_esc(settings.db_path)}\n"
             f"[yellow]Note:[/yellow] Bring a doctor's diagnosis (not a diagnostic tool). "
             f"Keep inputs anonymized on the Gemini Free Tier.\n"
             f"[dim]Type /help for commands, Tab to autocomplete, Alt+Enter or Ctrl+J for newline, /quit to exit.[/dim]",
@@ -64,7 +69,7 @@ def print_help(console: Console) -> None:
 def print_sessions(console: Console, sessions_dir: Path) -> None:
     saved = list_saved_sessions(sessions_dir)
     if saved:
-        console.print("[bold]Saved sessions:[/bold] " + ", ".join(saved))
+        console.print("[bold]Saved sessions:[/bold] " + ", ".join(_esc(s) for s in saved))
     else:
         console.print("[dim]No saved sessions yet.[/dim]")
 
@@ -81,31 +86,32 @@ def print_context(console: Console, db: RehabDatabase) -> None:
         checkins = item["recent_checkins"]
 
         lines = [
-            f"[bold]Diagnosis:[/bold] {c['diagnosis']} (ID #{c['id']})",
-            f"[bold]Area / Side:[/bold] {c['body_area']} ({c['side']})  |  [bold]Status:[/bold] {c['status']}",
+            f"[bold]Diagnosis:[/bold] {_esc(c['diagnosis'])} (ID #{c['id']})",
+            f"[bold]Area / Side:[/bold] {_esc(c['body_area'])} ({_esc(c['side'])})  |  [bold]Status:[/bold] {_esc(c['status'])}",
         ]
         if c["onset_notes"]:
-            lines.append(f"[bold]History:[/bold] {c['onset_notes']}")
+            lines.append(f"[bold]History:[/bold] {_esc(c['onset_notes'])}")
         if c["doctor_precautions"]:
-            lines.append(f"[bold]Doctor Precautions:[/bold] {c['doctor_precautions']}")
+            lines.append(f"[bold]Doctor Precautions:[/bold] {_esc(c['doctor_precautions'])}")
         if c["equipment"]:
-            lines.append(f"[bold]Equipment:[/bold] {c['equipment']}")
+            lines.append(f"[bold]Equipment:[/bold] {_esc(c['equipment'])}")
 
         if plan:
             sources = ", ".join(plan.get("cited_sources") or []) or "none recorded"
             lines.append(
-                f"[bold]Latest Plan:[/bold] v{plan['version']} — {plan['title']} "
-                f"[dim](sources: {sources})[/dim]"
+                f"[bold]Latest Plan:[/bold] v{plan['version']} — {_esc(plan['title'])} "
+                f"[dim](sources: {_esc(sources)})[/dim]"
             )
         else:
             lines.append("[bold]Latest Plan:[/bold] [dim]none saved yet[/dim]")
 
         if checkins:
             latest = checkins[0]
+            note_text = latest["notes"] or latest["completed_summary"] or "logged"
             lines.append(
-                f"[bold]Last Check-in ({latest['created_at']}):[/bold] "
+                f"[bold]Last Check-in ({_esc(latest['created_at'])}):[/bold] "
                 f"pain during={latest['pain_during']}, pain 24h={latest['pain_24h']} — "
-                f"{latest['notes'] or latest['completed_summary'] or 'logged'}"
+                f"{_esc(note_text)}"
             )
 
         console.print(Panel("\n".join(lines), border_style="green"))
@@ -114,10 +120,10 @@ def print_context(console: Console, db: RehabDatabase) -> None:
 def print_kb(console: Console, kb: TopicKnowledgeBase) -> None:
     topics = kb.list_topics()
     if not topics:
-        console.print(f"[dim]No Topic Knowledge Bases saved yet in {kb.kb_dir}.[/dim]")
+        console.print(f"[dim]No Topic Knowledge Bases saved yet in {_esc(kb.kb_dir)}.[/dim]")
         return
 
-    table = _styled_table(f"Topic Knowledge Bases ({kb.kb_dir})")
+    table = _styled_table(f"Topic Knowledge Bases ({_esc(kb.kb_dir)})")
     table.add_column("Slug", style="bold", no_wrap=True)
     table.add_column("Topic")
     table.add_column("Rev", justify="right", style="dim")
@@ -137,12 +143,12 @@ def print_kb(console: Console, kb: TopicKnowledgeBase) -> None:
             status = f"[green]fresh ({item['age_days']}d)[/green]"
 
         table.add_row(
-            str(item["slug"]),
-            str(item["topic"]),
+            _esc(item["slug"]),
+            _esc(item["topic"]),
             f"r{item['revision']}",
-            str(item["evidence_tier"]),
+            _esc(item["evidence_tier"]),
             str(item["source_count"]),
-            str(item["last_verified_at"]),
+            _esc(item["last_verified_at"]),
             status,
         )
 
@@ -151,7 +157,7 @@ def print_kb(console: Console, kb: TopicKnowledgeBase) -> None:
 
 def print_kb_entry(console: Console, entry: KBTopicDetail) -> None:
     if entry.get("freshness_warning"):
-        console.print(Panel(str(entry["freshness_warning"]), border_style="yellow"))
+        console.print(Panel(_esc(entry["freshness_warning"]), border_style="yellow"))
     console.print(Markdown(str(entry["content_md"])))
 
 
@@ -163,11 +169,11 @@ def print_exercises(
 ) -> None:
     cards = db.list_exercise_cards(body_area=body_area)
     if not cards:
-        suffix = f" for '{body_area}'" if body_area else ""
+        suffix = f" for '{_esc(body_area)}'" if body_area else ""
         console.print(f"[dim]No Exercise Cards saved yet{suffix}.[/dim]")
         return
 
-    title = f"Exercise Cards ({body_area})" if body_area else "Exercise Cards"
+    title = f"Exercise Cards ({_esc(body_area)})" if body_area else "Exercise Cards"
     table = _styled_table(title)
     table.add_column("Slug", style="bold", no_wrap=True)
     table.add_column("Exercise")
@@ -179,10 +185,10 @@ def print_exercises(
 
     for item in cards:
         table.add_row(
-            item["slug"],
-            item["name"],
-            item["body_area"],
-            item["equipment"] or "-",
+            _esc(item["slug"]),
+            _esc(item["name"]),
+            _esc(item["body_area"]),
+            _esc(item["equipment"] or "-"),
             str(item["demo_video_count"]),
             str(item["paper_count"]),
             f"r{item['revision']}",
@@ -193,49 +199,50 @@ def print_exercises(
 
 def print_exercise_card(console: Console, card: ExerciseCardRecord) -> None:
     lines = [
-        f"[bold cyan]{card['name']}[/bold cyan] [dim]({card['slug']} · r{card['revision']})[/dim]",
-        f"[bold]Body Area:[/bold] {card['body_area']}"
+        f"[bold cyan]{_esc(card['name'])}[/bold cyan] [dim]({_esc(card['slug'])} · r{card['revision']})[/dim]",
+        f"[bold]Body Area:[/bold] {_esc(card['body_area'])}"
         + (
-            f"  |  [bold]Pattern:[/bold] {card['movement_pattern']}"
+            f"  |  [bold]Pattern:[/bold] {_esc(card['movement_pattern'])}"
             if card["movement_pattern"]
             else ""
         ),
     ]
     if card["aliases"]:
-        lines.append(f"[bold]Aliases:[/bold] {', '.join(card['aliases'])}")
+        lines.append(f"[bold]Aliases:[/bold] {_esc(', '.join(card['aliases']))}")
     if card["target_tissues"]:
-        lines.append(f"[bold]Target Tissues:[/bold] {card['target_tissues']}")
+        lines.append(f"[bold]Target Tissues:[/bold] {_esc(card['target_tissues'])}")
     if card["equipment"]:
-        lines.append(f"[bold]Equipment:[/bold] {card['equipment']}")
+        lines.append(f"[bold]Equipment:[/bold] {_esc(card['equipment'])}")
     lines.append("")
-    lines.append(f"[bold]Why it helps:[/bold] {card['why_it_helps']}")
+    lines.append(f"[bold]Why it helps:[/bold] {_esc(card['why_it_helps'])}")
 
     if card["cues"]:
         lines.append("\n[bold]Execution Cues:[/bold]")
-        lines.extend(f"  • {cue}" for cue in card["cues"])
+        lines.extend(f"  • {_esc(cue)}" for cue in card["cues"])
     if card["regressions"]:
         lines.append("\n[bold]Regressions:[/bold]")
-        lines.extend(f"  • {item}" for item in card["regressions"])
+        lines.extend(f"  • {_esc(item)}" for item in card["regressions"])
     if card["progressions"]:
         lines.append("\n[bold]Progressions:[/bold]")
-        lines.extend(f"  • {item}" for item in card["progressions"])
+        lines.extend(f"  • {_esc(item)}" for item in card["progressions"])
     if card["precautions"]:
-        lines.append(f"\n[bold yellow]Precautions:[/bold yellow] {card['precautions']}")
+        lines.append(f"\n[bold yellow]Precautions:[/bold yellow] {_esc(card['precautions'])}")
 
     if card["demo_videos"]:
         lines.append("\n[bold]Verified Video Demos:[/bold]")
         for vid in card["demo_videos"]:
             trusted = " · Trusted" if vid["is_trusted_channel"] else ""
-            chapter = f" — {vid['chapter_title']}" if vid["chapter_title"] else ""
+            chapter = f" — {_esc(vid['chapter_title'])}" if vid["chapter_title"] else ""
             lines.append(
-                f"  • {vid['title']}{chapter} ({vid['channel_title']}{trusted})\n    {vid['url']}"
+                f"  • {_esc(vid['title'])}{chapter} ({_esc(vid['channel_title'])}{trusted})\n"
+                f"    {_esc(vid['url'])}"
             )
 
     if card["verified_sources"]:
         lines.append("\n[bold]Verified Papers:[/bold]")
         for src in card["verified_sources"]:
-            year = f" ({src['pub_year']})" if src["pub_year"] else ""
-            lines.append(f"  • {src['title']}{year} — {src['url']}")
+            year = f" ({_esc(src['pub_year'])})" if src["pub_year"] else ""
+            lines.append(f"  • {_esc(src['title'])}{year} — {_esc(src['url'])}")
 
     console.print(Panel("\n".join(lines), border_style="cyan"))
 
@@ -248,10 +255,12 @@ def print_search_results(
     scope: str = "all",
 ) -> None:
     if not hits:
-        console.print(f"[dim]No local knowledge matches for '{query}' (scope={scope}).[/dim]")
+        console.print(
+            f"[dim]No local knowledge matches for '{_esc(query)}' (scope={_esc(scope)}).[/dim]"
+        )
         return
 
-    table = _styled_table(f"Local Knowledge Search: '{query}' (scope={scope})")
+    table = _styled_table(f"Local Knowledge Search: '{_esc(query)}' (scope={_esc(scope)})")
     table.add_column("Type", style="bold cyan", no_wrap=True)
     table.add_column("ID / Slug", style="bold")
     table.add_column("Title")
@@ -286,10 +295,10 @@ def print_search_results(
             details = f"[{cit} {year}] {details}".strip()
 
         table.add_row(
-            hit["entity_type"],
-            str(meta.get("citation") or meta.get("slug") or hit["entity_id"]),
-            hit["title"],
-            details[:140],
+            _esc(hit["entity_type"]),
+            _esc(meta.get("citation") or meta.get("slug") or hit["entity_id"]),
+            _esc(hit["title"]),
+            _esc(details[:140]),
         )
 
     console.print(table)
@@ -312,10 +321,10 @@ def print_channels(console: Console, db: RehabDatabase) -> None:
 
     for ch in channels:
         table.add_row(
-            ch["name"],
-            ch["handle"] or "-",
-            ch["focus"] or "-",
-            ch["channel_id"] or "(auto-resolve)",
+            _esc(ch["name"]),
+            _esc(ch["handle"] or "-"),
+            _esc(ch["focus"] or "-"),
+            _esc(ch["channel_id"] or "(auto-resolve)"),
         )
 
     console.print(table)
@@ -325,10 +334,10 @@ def print_traces(console: Console, trace_file: Path) -> None:
     events = read_trace_events(trace_file, limit=None)
     tool_events = [e for e in events if e.get("event") in ("tool_start", "tool_end")][-25:]
     if not tool_events:
-        console.print(f"[dim]No tool traces recorded yet ({trace_file}).[/dim]")
+        console.print(f"[dim]No tool traces recorded yet ({_esc(trace_file)}).[/dim]")
         return
 
-    table = _styled_table(f"Recent Tool Traces ({trace_file.name})")
+    table = _styled_table(f"Recent Tool Traces ({_esc(trace_file.name)})")
     table.add_column("Time", style="dim")
     table.add_column("Event")
     table.add_column("Tool", style="bold")
@@ -347,7 +356,7 @@ def print_traces(console: Console, trace_file: Path) -> None:
             details = f"status={status}" + (f", {dur}ms" if dur is not None else "")
             if ev.get("error"):
                 details += f" | error={ev['error']}"
-        table.add_row(ts, etype, tname, details)
+        table.add_row(_esc(ts), _esc(etype), _esc(tname), _esc(details))
 
     console.print(table)
 
@@ -360,7 +369,7 @@ def print_usage(console: Console, trace_file: Path, session_id: str) -> None:
         console.print("[dim]No token usage recorded for this session yet.[/dim]")
         return
 
-    table = _styled_table(f"Token Usage — {session_id}")
+    table = _styled_table(f"Token Usage — {_esc(session_id)}")
     table.add_column("Turn", justify="right", style="dim")
     table.add_column("Time", style="dim")
     table.add_column("Cycles", justify="right")
@@ -460,7 +469,7 @@ def print_reset_preview(
         keep_lines.append("  • Nothing (default trusted YouTube channels will be re-seeded)")
 
     lines = [
-        f"[bold]Data directory:[/bold] {data_dir}",
+        f"[bold]Data directory:[/bold] {_esc(data_dir)}",
         "",
         "[bold red]Will delete:[/bold red]",
         *delete_lines,

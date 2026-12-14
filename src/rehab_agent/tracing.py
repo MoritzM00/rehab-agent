@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, TypedDict
 
 from rich.console import Console
+from rich.markup import escape
 from strands.hooks.events import (
     AfterInvocationEvent,
     AfterToolCallEvent,
@@ -108,16 +109,26 @@ class SimpleTraceHook(HookProvider):
         agent_name: str = "rehab_agent",
         is_subagent: bool = False,
         parent_hook: SimpleTraceHook | None = None,
+        bound_listener: Callable[[dict[str, Any]], None] | None = None,
+        bound_cancel_signal: threading.Event | None = None,
     ) -> None:
-        self.session_id = session_id
+        cleaned_sid = session_id.strip()
+        if not cleaned_sid or "/" in cleaned_sid or "\\" in cleaned_sid or ".." in cleaned_sid:
+            raise ValueError(
+                "Invalid session_id: must not be empty or contain path separators or '..'."
+            )
+        self.session_id = cleaned_sid
         self.traces_dir = ensure_private_dir(Path(traces_dir))
-        self.trace_file = self.traces_dir / f"trace_{session_id}.jsonl"
+        self.trace_file = self.traces_dir / f"trace_{cleaned_sid}.jsonl"
         self.console = console or Console()
         self.show_in_cli = show_in_cli
         self.event_listener = event_listener
         self.agent_name = agent_name
         self.is_subagent = is_subagent
         self._parent_hook = parent_hook
+        self._bound_listener = bound_listener
+        self._bound_cancel_signal = bound_cancel_signal
+        self._lock = parent_hook._lock if parent_hook is not None else threading.Lock()
         self.active_cancel_signal: threading.Event | None = None
         self._tool_call_count = 0
 
@@ -131,6 +142,8 @@ class SimpleTraceHook(HookProvider):
             agent_name=agent_name,
             is_subagent=True,
             parent_hook=self,
+            bound_listener=self.event_listener,
+            bound_cancel_signal=self.active_cancel_signal,
         )
 
     def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
@@ -138,6 +151,19 @@ class SimpleTraceHook(HookProvider):
         registry.add_callback(BeforeToolCallEvent, self.on_before_tool)
         registry.add_callback(AfterToolCallEvent, self.on_after_tool)
         registry.add_callback(AfterInvocationEvent, self.on_after_invocation)
+
+    def _resolve_listener(self) -> Callable[[dict[str, Any]], None] | None:
+        if self._parent_hook is not None:
+            if self._bound_cancel_signal is not None and self._bound_cancel_signal.is_set():
+                return None
+            if self._bound_listener is not None:
+                return (
+                    self._bound_listener
+                    if self._parent_hook.event_listener is self._bound_listener
+                    else None
+                )
+            return self.event_listener or self._parent_hook.event_listener
+        return self.event_listener
 
     def _write_event(self, record: dict[str, Any]) -> None:
         payload: dict[str, Any] = {
@@ -148,15 +174,10 @@ class SimpleTraceHook(HookProvider):
         }
         if self.is_subagent:
             payload["is_subagent"] = True
-        append_private_line(
-            self.trace_file,
-            json.dumps(payload, ensure_ascii=False, default=str),
-        )
-        listener = (
-            self._parent_hook.event_listener
-            if self._parent_hook is not None
-            else self.event_listener
-        )
+        serialized = json.dumps(payload, ensure_ascii=False, default=str)
+        with self._lock:
+            append_private_line(self.trace_file, serialized)
+            listener = self._resolve_listener()
         if listener is not None:
             try:
                 listener(payload)
@@ -169,16 +190,18 @@ class SimpleTraceHook(HookProvider):
         self._write_event({"event": event_name})
 
     def on_before_tool(self, event: BeforeToolCallEvent) -> None:
-        self._tool_call_count += 1
+        with self._lock:
+            self._tool_call_count += 1
+            step = self._tool_call_count
         tool_use = event.tool_use or {}
-        tool_name = tool_use.get("name", "unknown_tool")
+        tool_name = str(tool_use.get("name", "unknown_tool"))
         tool_input = tool_use.get("input", {})
         tool_use_id = tool_use.get("toolUseId", "")
 
         self._write_event(
             {
                 "event": "tool_start",
-                "step": self._tool_call_count,
+                "step": step,
                 "tool_use_id": tool_use_id,
                 "tool_name": tool_name,
                 "tool_input": tool_input,
@@ -186,22 +209,24 @@ class SimpleTraceHook(HookProvider):
         )
 
         if self.show_in_cli:
-            args_preview = _preview_text(tool_input, max_chars=120)
+            args_preview = escape(_preview_text(tool_input, max_chars=120))
+            safe_tool_name = escape(tool_name)
             if self.is_subagent:
+                safe_agent_name = escape(self.agent_name)
                 self.console.print(
-                    f"    [dim magenta]{self.agent_name}[/dim magenta] "
-                    f"[dim cyan]tool #{self._tool_call_count}[/dim cyan] "
-                    f"[bold cyan]{tool_name}[/bold cyan] [dim]{args_preview}[/dim]"
+                    f"    [dim magenta]{safe_agent_name}[/dim magenta] "
+                    f"[dim cyan]tool #{step}[/dim cyan] "
+                    f"[bold cyan]{safe_tool_name}[/bold cyan] [dim]{args_preview}[/dim]"
                 )
             else:
                 self.console.print(
-                    f"  [dim cyan]tool #{self._tool_call_count}[/dim cyan] "
-                    f"[bold cyan]{tool_name}[/bold cyan] [dim]{args_preview}[/dim]"
+                    f"  [dim cyan]tool #{step}[/dim cyan] "
+                    f"[bold cyan]{safe_tool_name}[/bold cyan] [dim]{args_preview}[/dim]"
                 )
 
     def on_after_tool(self, event: AfterToolCallEvent) -> None:
         tool_use = event.tool_use or {}
-        tool_name = tool_use.get("name", "unknown_tool")
+        tool_name = str(tool_use.get("name", "unknown_tool"))
         tool_use_id = tool_use.get("toolUseId", "")
         duration_ms = round(float(event.duration) * 1000, 1) if event.duration is not None else None
         result_text = _extract_tool_result_text(event.result)
@@ -228,14 +253,15 @@ class SimpleTraceHook(HookProvider):
         if self.show_in_cli:
             dur_str = f"{duration_ms:.0f}ms" if duration_ms is not None else ""
             indent = "      " if self.is_subagent else "    "
+            safe_tool_name = escape(tool_name)
             if error_msg is not None:
-                err_preview = _preview_text(error_msg, max_chars=160)
+                err_preview = escape(_preview_text(error_msg, max_chars=160))
                 self.console.print(
-                    f"{indent}[red]x {tool_name} failed ({dur_str}): {err_preview}[/red]"
+                    f"{indent}[red]x {safe_tool_name} failed ({dur_str}): {err_preview}[/red]"
                 )
             else:
                 self.console.print(
-                    f"{indent}[dim green]ok[/dim green] [dim]{tool_name} ({dur_str})[/dim]"
+                    f"{indent}[dim green]ok[/dim green] [dim]{safe_tool_name} ({dur_str})[/dim]"
                 )
 
     def on_after_invocation(self, event: AfterInvocationEvent) -> None:
@@ -301,9 +327,8 @@ def read_trace_events(trace_file: Path, *, limit: int | None = 20) -> list[dict[
     return events[-limit:]
 
 
-def summarize_session_usage(trace_file: Path) -> SessionUsageSummary:
-    """Aggregate per-turn and cumulative token usage across an entire session trace file."""
-    events = read_trace_events(trace_file, limit=None)
+def summarize_usage_events(events: Sequence[Mapping[str, Any]]) -> SessionUsageSummary:
+    """Aggregate per-turn and cumulative token usage from already-loaded trace events."""
     turns: list[TurnUsage] = []
     totals: UsageTotals = {
         "turn_count": 0,
@@ -323,6 +348,12 @@ def summarize_session_usage(trace_file: Path) -> SessionUsageSummary:
 
     for ev in events:
         event_type = ev.get("event")
+        if event_type == "invocation_start":
+            pending_sub_inp = 0
+            pending_sub_out = 0
+            pending_sub_tot = 0
+            pending_sub_cache_r = 0
+            continue
         if event_type not in ("invocation_end", "subagent_invocation_end"):
             continue
         usage = ev.get("usage")
@@ -350,19 +381,24 @@ def summarize_session_usage(trace_file: Path) -> SessionUsageSummary:
             continue
 
         totals["turn_count"] += 1
-        if ev.get("context_size") is not None:
-            totals["latest_context_size"] = ev["context_size"]
+        raw_ctx = ev.get("context_size")
+        ctx_int = int(raw_ctx) if isinstance(raw_ctx, int) else None
+        if ctx_int is not None:
+            totals["latest_context_size"] = ctx_int
+
+        raw_cycles = ev.get("cycles")
+        cycles_int = int(raw_cycles) if isinstance(raw_cycles, int) else None
 
         turns.append(
             {
                 "turn": totals["turn_count"],
-                "timestamp": ev.get("timestamp", ""),
-                "cycles": ev.get("cycles"),
+                "timestamp": str(ev.get("timestamp", "")),
+                "cycles": cycles_int,
                 "input_tokens": inp + pending_sub_inp,
                 "output_tokens": out + pending_sub_out,
                 "total_tokens": tot + pending_sub_tot,
                 "cache_read_tokens": cache_r + pending_sub_cache_r,
-                "context_size": ev.get("context_size"),
+                "context_size": ctx_int,
             }
         )
         pending_sub_inp = 0
@@ -371,3 +407,8 @@ def summarize_session_usage(trace_file: Path) -> SessionUsageSummary:
         pending_sub_cache_r = 0
 
     return {"totals": totals, "turns": turns}
+
+
+def summarize_session_usage(trace_file: Path) -> SessionUsageSummary:
+    """Aggregate per-turn and cumulative token usage across an entire session trace file."""
+    return summarize_usage_events(read_trace_events(trace_file, limit=None))
