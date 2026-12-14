@@ -1,4 +1,4 @@
-"""Strands tools for PubMed literature search and PMID/DOI verification."""
+"""Strands tools for PubMed literature search, PMID/DOI verification, and PMC full-text reading."""
 
 from __future__ import annotations
 
@@ -33,7 +33,11 @@ def create_literature_tools(
 
         Prioritizes clinical practice guidelines, systematic reviews, and meta-analyses by default,
         and automatically falls back to a broader PubMed search if too few review articles are found.
-        Keep queries strictly clinical and anonymized (no personal user information).
+        Returns complete, untruncated abstracts along with `pmcid` and `has_pmc_full_text` flags.
+        When an abstract closely matches the clinical question and `has_pmc_full_text` is True,
+        call `fetch_paper_full_text` to read the complete open-access paper (including rehab
+        protocols, dosing, progression criteria, and tables). Keep queries strictly clinical and
+        anonymized (no personal user information).
 
         Args:
             query: Clinical search terms (e.g., "rotator cuff tendinopathy exercise rehabilitation").
@@ -41,7 +45,8 @@ def create_literature_tools(
             prioritize_reviews: If True, filter for clinical guidelines, systematic reviews, and meta-analyses first.
 
         Returns:
-            JSON string with retrieved papers (PMID, DOI, title, journal, year, publication type, abstract, URL).
+            JSON string with retrieved papers (PMID, DOI, PMCID, has_pmc_full_text, title, journal,
+            year, publication type, full abstract, URL).
         """
         try:
             result = lit_client.search_pubmed(
@@ -84,4 +89,33 @@ def create_literature_tools(
         source, paper = fetched
         return tool_json("ok", source=source, paper=paper)
 
-    return [search_pubmed, fetch_paper_details]
+    @tool
+    def fetch_paper_full_text(identifier: str) -> str:
+        """Read the full text of an open-access PubMed Central (PMC) paper by PMID, DOI, or PMCID.
+
+        Call this when a paper's abstract from `search_pubmed` or `fetch_paper_details` closely
+        fits the clinical topic and `has_pmc_full_text` is True, so you can extract exact rehab
+        protocols, exercise dosing, progression criteria, timelines, and tables.
+        Checks local SQLite `paper_cache` first before making network requests, and returns
+        `status: "unavailable"` cleanly if the paper is not open-access in PMC XML.
+
+        Args:
+            identifier: A PMID (e.g., "32456789", "PMID:32456789"), DOI, or PMCID/PMC URL (e.g., "PMC7654321").
+
+        Returns:
+            JSON string with section-headed Markdown full text (or an unavailable notice with the
+            paper's full abstract).
+        """
+        try:
+            result = lit_client.fetch_full_text(identifier)
+        except ValueError as exc:
+            return tool_error(str(exc))
+        except httpx.HTTPError as exc:
+            return tool_error(f"PMC full-text HTTP error: {exc}")
+        except ET.ParseError as exc:
+            return tool_error(f"Failed to parse PMC XML: {exc}")
+
+        status = str(result.pop("status", "ok"))
+        return tool_json(status, **result)
+
+    return [search_pubmed, fetch_paper_details, fetch_paper_full_text]
