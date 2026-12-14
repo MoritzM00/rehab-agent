@@ -85,8 +85,142 @@ def test_simple_trace_hook_writes_jsonl_and_summarizes_usage(tmp_path: Path) -> 
     assert summary["totals"]["input_tokens"] == 1200
     assert summary["totals"]["output_tokens"] == 350
     assert summary["totals"]["total_tokens"] == 1550
+    assert summary["totals"]["subagent_tokens"] == 0
     assert summary["totals"]["cache_read_tokens"] == 400
     assert summary["totals"]["latest_context_size"] == 1200
+
+
+def test_child_trace_hook_tracks_subagent_tokens_without_clobbering_main_context(
+    tmp_path: Path,
+) -> None:
+    console = Console(record=True)
+    parent = SimpleTraceHook(
+        session_id="subagent-session",
+        traces_dir=tmp_path / "traces",
+        console=console,
+        show_in_cli=True,
+    )
+    received: list[dict[str, Any]] = []
+    parent.event_listener = received.append
+
+    child = parent.create_child_hook(agent_name="researcher")
+
+    # Main turn starts and invokes research_topic
+    parent.on_before_invocation(cast(Any, SimpleNamespace()))
+    parent.on_before_tool(
+        cast(
+            Any,
+            SimpleNamespace(
+                tool_use={
+                    "toolUseId": "tu-parent-1",
+                    "name": "research_topic",
+                    "input": {"topic": "achilles tendinopathy"},
+                }
+            ),
+        )
+    )
+
+    # Researcher sub-agent runs inside research_topic
+    child.on_before_invocation(cast(Any, SimpleNamespace()))
+    child.on_before_tool(
+        cast(
+            Any,
+            SimpleNamespace(
+                tool_use={
+                    "toolUseId": "tu-child-1",
+                    "name": "search_pubmed",
+                    "input": {"query": "achilles tendinopathy guideline"},
+                }
+            ),
+        )
+    )
+    child.on_after_tool(
+        cast(
+            Any,
+            SimpleNamespace(
+                tool_use={"toolUseId": "tu-child-1", "name": "search_pubmed"},
+                result={"status": "success", "content": [{"text": '{"count": 4}'}]},
+                exception=None,
+                duration=0.2,
+            ),
+        )
+    )
+    child_metrics = SimpleNamespace(
+        latest_agent_invocation=SimpleNamespace(
+            usage={
+                "inputTokens": 6000,
+                "outputTokens": 500,
+                "totalTokens": 6500,
+                "cacheReadInputTokens": 0,
+            },
+            cycles=[1, 2],
+        ),
+        latest_context_size=9500,
+    )
+    child.on_after_invocation(
+        cast(
+            Any,
+            SimpleNamespace(result=SimpleNamespace(stop_reason="end_turn", metrics=child_metrics)),
+        )
+    )
+
+    # Main tool and turn finish with much smaller main context size
+    parent.on_after_tool(
+        cast(
+            Any,
+            SimpleNamespace(
+                tool_use={"toolUseId": "tu-parent-1", "name": "research_topic"},
+                result={"status": "success", "content": [{"text": '{"status": "ok"}'}]},
+                exception=None,
+                duration=1.1,
+            ),
+        )
+    )
+    parent_metrics = SimpleNamespace(
+        latest_agent_invocation=SimpleNamespace(
+            usage={
+                "inputTokens": 1500,
+                "outputTokens": 400,
+                "totalTokens": 1900,
+                "cacheReadInputTokens": 200,
+            },
+            cycles=[1, 2],
+        ),
+        latest_context_size=1500,
+    )
+    parent.on_after_invocation(
+        cast(
+            Any,
+            SimpleNamespace(result=SimpleNamespace(stop_reason="end_turn", metrics=parent_metrics)),
+        )
+    )
+
+    events = read_trace_events(parent.trace_file, limit=None)
+    assert [e["event"] for e in events] == [
+        "invocation_start",
+        "tool_start",
+        "subagent_invocation_start",
+        "tool_start",
+        "tool_end",
+        "subagent_invocation_end",
+        "tool_end",
+        "invocation_end",
+    ]
+    assert events[3]["agent"] == "researcher"
+    assert events[3]["is_subagent"] is True
+    assert len(received) == len(events)
+    assert "researcher" in console.export_text()
+
+    summary = summarize_session_usage(parent.trace_file)
+    assert summary["totals"]["turn_count"] == 1
+    assert summary["totals"]["latest_context_size"] == 1500
+    assert summary["totals"]["subagent_tokens"] == 6500
+    assert summary["totals"]["total_tokens"] == 8400
+    assert summary["totals"]["input_tokens"] == 7500
+    assert summary["totals"]["output_tokens"] == 900
+    assert len(summary["turns"]) == 1
+    assert summary["turns"][0]["total_tokens"] == 8400
+    assert summary["turns"][0]["context_size"] == 1500
 
 
 def test_create_rehab_agent_wires_tools_and_hooks(tmp_path: Path) -> None:
@@ -115,10 +249,6 @@ def test_create_rehab_agent_wires_tools_and_hooks(tmp_path: Path) -> None:
         "log_checkin",
         "list_topic_kbs",
         "read_topic_kb",
-        "save_topic_kb",
-        "search_pubmed",
-        "fetch_paper_details",
-        "list_trusted_youtube_channels",
         "search_youtube",
-        "get_youtube_video",
+        "research_topic",
     }

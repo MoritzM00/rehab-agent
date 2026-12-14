@@ -19,6 +19,7 @@ def create_youtube_tools(
     literature_client: LiteratureClient | None = None,
     http_client: httpx.Client | None = None,
     transcript_fetcher: TranscriptFetcher | None = None,
+    search_only: bool = False,
 ) -> list[DecoratedFunctionTool[..., str]]:
     """Build Strands @tool functions for trusted-channel YouTube search and video inspection."""
     client = YouTubeClient(
@@ -118,4 +119,6 @@ def create_youtube_tools(
             return tool_json("not_found", video_url_or_id=video_url_or_id)
         return tool_json("ok", **fetched)
 
+    if search_only:
+        return [search_youtube]
     return [list_trusted_youtube_channels, search_youtube, get_youtube_video]

@@ -193,34 +193,45 @@ def create_web_app(
             def _on_trace_event(payload: dict[str, Any]) -> None:
                 nonlocal stop_reason
                 ev_type = payload.get("event")
+                is_subagent = bool(payload.get("is_subagent", False))
+                agent_label = str(payload.get("agent", "rehab_agent"))
                 if ev_type == "tool_start":
+                    raw_name = str(payload.get("tool_name", "unknown_tool"))
+                    display_name = f"{agent_label}:{raw_name}" if is_subagent else raw_name
                     _push(
                         "tool_start",
                         {
                             "step": payload.get("step"),
                             "tool_use_id": payload.get("tool_use_id", ""),
-                            "tool_name": payload.get("tool_name", "unknown_tool"),
+                            "tool_name": display_name,
                             "tool_input": payload.get("tool_input", {}),
+                            "agent": agent_label,
+                            "is_subagent": is_subagent,
                         },
                     )
                 elif ev_type == "tool_end":
+                    raw_name = str(payload.get("tool_name", "unknown_tool"))
+                    display_name = f"{agent_label}:{raw_name}" if is_subagent else raw_name
                     _push(
                         "tool_end",
                         {
                             "tool_use_id": payload.get("tool_use_id", ""),
-                            "tool_name": payload.get("tool_name", "unknown_tool"),
+                            "tool_name": display_name,
                             "status": payload.get("status", "ok"),
                             "duration_ms": payload.get("duration_ms"),
                             "error": payload.get("error"),
                             "result_preview": payload.get("result_preview", ""),
+                            "agent": agent_label,
+                            "is_subagent": is_subagent,
                         },
                     )
-                elif ev_type == "invocation_end":
+                elif ev_type == "invocation_end" and not is_subagent:
                     raw_stop = payload.get("stop_reason")
                     if raw_stop:
                         stop_reason = str(raw_stop)
 
             trace_hook.event_listener = _on_trace_event
+            trace_hook.active_cancel_signal = cancel_signal
 
             async def _produce() -> None:
                 nonlocal stop_reason
@@ -290,6 +301,7 @@ def create_web_app(
                 raise
             finally:
                 trace_hook.event_listener = None
+                trace_hook.active_cancel_signal = None
                 if not producer.done():
                     cancel_signal.set()
                     producer.cancel()

@@ -194,7 +194,8 @@ def print_traces(console: Console, trace_file: Path) -> None:
     for ev in tool_events:
         ts = str(ev.get("timestamp", ""))[11:19]
         etype = str(ev.get("event", ""))
-        tname = str(ev.get("tool_name", ""))
+        raw_tname = str(ev.get("tool_name", ""))
+        tname = f"{ev.get('agent', 'subagent')}:{raw_tname}" if ev.get("is_subagent") else raw_tname
         if etype == "tool_start":
             details = str(ev.get("tool_input", ""))[:120]
         else:
@@ -251,4 +252,15 @@ def print_usage(console: Console, trace_file: Path, session_id: str) -> None:
     )
     console.print(table)
     if totals["latest_context_size"] is not None:
-        console.print(f"[dim]Latest context size: {totals['latest_context_size']:,} tokens[/dim]")
+        sub_note = (
+            f" · includes {totals['subagent_tokens']:,} researcher sub-agent tokens"
+            if totals.get("subagent_tokens", 0) > 0
+            else ""
+        )
+        console.print(
+            f"[dim]Latest context size: {totals['latest_context_size']:,} tokens{sub_note}[/dim]"
+        )
+    elif totals.get("subagent_tokens", 0) > 0:
+        console.print(
+            f"[dim]Includes {totals['subagent_tokens']:,} researcher sub-agent tokens[/dim]"
+        )
