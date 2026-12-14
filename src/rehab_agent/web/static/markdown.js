@@ -4,6 +4,10 @@
  * http:, https:, and mailto: URLs.
  */
 
+const MAX_MARKDOWN_DEPTH = 12;
+const FENCE_OPEN_RE = /^```([^`]*)$/;
+const LIST_ITEM_RE = /^([ \t]*)(?:([-*+])|(\d+)[.)])\s+(.*)$/;
+
 function escapeHtml(text) {
   return String(text)
     .replace(/&/g, "&amp;")
@@ -13,46 +17,79 @@ function escapeHtml(text) {
     .replace(/'/g, "&#39;");
 }
 
+function unescapeHtmlEntities(text) {
+  return String(text)
+    .replace(/&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
 function sanitizeUrl(rawUrl) {
   const trimmed = String(rawUrl || "").trim();
+  if (!trimmed || /[\u0000-\u001f\u007f\s]/.test(trimmed)) {
+    return null;
+  }
   if (/^(https?:\/\/|mailto:)/i.test(trimmed)) {
     return trimmed;
   }
   return null;
 }
 
+function makeSentinel(text) {
+  let token = "\uE000";
+  while (text.includes(token)) {
+    token += "X";
+  }
+  return token;
+}
+
+function formatInlineEmphasis(escapedText) {
+  let text = escapedText;
+  text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  text = text.replace(/__([^_]+)__/g, "<strong>$1</strong>");
+  text = text.replace(/(^|[^\w*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+  text = text.replace(/(^|[^\w_])_([^_\n]+)_(?!_)/g, "$1<em>$2</em>");
+  text = text.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+  return text;
+}
+
 function renderInline(raw) {
   const codeSpans = [];
   let text = escapeHtml(raw);
+  const sentinel = makeSentinel(text);
 
   // Extract inline code first so formatting inside backticks is preserved literally.
   text = text.replace(/`([^`]+)`/g, (_match, code) => {
     const idx = codeSpans.length;
     codeSpans.push(`<code>${code}</code>`);
-    return `\u0000CODE${idx}\u0000`;
+    return `${sentinel}CODE${idx}${sentinel}`;
   });
 
-  // Markdown links: [label](url)
+  // Markdown links: [label](url), supporting escaped brackets and nested emphasis in label.
   const links = [];
-  text = text.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_match, label, href) => {
-    const unescapedHref = href.replace(/&amp;/g, "&");
-    const safe = sanitizeUrl(unescapedHref);
+  text = text.replace(/\[((?:\\[\[\]]|[^\]])+)\]\(([^)\s]+)\)/g, (_match, rawLabel, href) => {
+    const cleanLabel = rawLabel.replace(/\\([\[\]])/g, "$1");
+    const formattedLabel = formatInlineEmphasis(cleanLabel);
+    const decodedHref = unescapeHtmlEntities(href);
+    const safe = sanitizeUrl(decodedHref);
     if (!safe) {
-      return label;
+      return formattedLabel;
     }
     const idx = links.length;
     links.push(
-      `<a href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+      `<a href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${formattedLabel}</a>`
     );
-    return `\u0000LINK${idx}\u0000`;
+    return `${sentinel}LINK${idx}${sentinel}`;
   });
 
   // Bare http(s) autolinks
   text = text.replace(
     /(^|[\s(])((?:https?:\/\/)[^\s<)]+[^\s<).,;:!?"'])/g,
     (_match, prefix, href) => {
-      const unescapedHref = href.replace(/&amp;/g, "&");
-      const safe = sanitizeUrl(unescapedHref);
+      const decodedHref = unescapeHtmlEntities(href);
+      const safe = sanitizeUrl(decodedHref);
       if (!safe) {
         return `${prefix}${href}`;
       }
@@ -60,36 +97,57 @@ function renderInline(raw) {
       links.push(
         `<a href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${href}</a>`
       );
-      return `${prefix}\u0000LINK${idx}\u0000`;
+      return `${prefix}${sentinel}LINK${idx}${sentinel}`;
     }
   );
 
   // Bold, italic, strikethrough
-  text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  text = text.replace(/__([^_]+)__/g, "<strong>$1</strong>");
-  text = text.replace(/(^|[^\w*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
-  text = text.replace(/(^|[^\w_])_([^_\n]+)_(?!_)/g, "$1<em>$2</em>");
-  text = text.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+  text = formatInlineEmphasis(text);
 
-  // Restore links and inline code spans
-  text = text.replace(/\u0000LINK(\d+)\u0000/g, (_m, i) => links[Number(i)] || "");
-  text = text.replace(/\u0000CODE(\d+)\u0000/g, (_m, i) => codeSpans[Number(i)] || "");
+  // Restore links first, then inline code spans (so code inside link labels works too).
+  const linkRe = new RegExp(`${sentinel}LINK(\\d+)${sentinel}`, "g");
+  const codeRe = new RegExp(`${sentinel}CODE(\\d+)${sentinel}`, "g");
+  text = text.replace(linkRe, (_m, i) => links[Number(i)] || "");
+  text = text.replace(codeRe, (_m, i) => codeSpans[Number(i)] || "");
   return text;
 }
 
 function splitTableRow(line) {
   let trimmed = line.trim();
   if (trimmed.startsWith("|")) trimmed = trimmed.slice(1);
-  if (trimmed.endsWith("|")) trimmed = trimmed.slice(0, -1);
-  return trimmed.split("|").map((cell) => cell.trim());
+  if (trimmed.endsWith("|") && !trimmed.endsWith("\\|")) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  const cells = [];
+  let current = "";
+  let inCode = false;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === "\\" && !inCode && i + 1 < trimmed.length && trimmed[i + 1] === "|") {
+      current += "|";
+      i += 1;
+      continue;
+    }
+    if (ch === "`") {
+      inCode = !inCode;
+      current += ch;
+      continue;
+    }
+    if (ch === "|" && !inCode) {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current.trim());
+  return cells;
 }
 
 function isTableSeparator(line) {
   const cells = splitTableRow(line);
   return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c));
 }
-
-const LIST_ITEM_RE = /^([ \t]*)(?:([-*+])|(\d+)[.)])\s+(.*)$/;
 
 function getLineIndent(line) {
   const m = line.match(/^([ \t]*)/);
@@ -134,7 +192,7 @@ function dedentLines(rawLines) {
   });
 }
 
-function parseList(lines, startIndex) {
+function parseList(lines, startIndex, depth) {
   const first = matchListItem(lines[startIndex]);
   const tag = first.type;
   const baseIndent = first.indent;
@@ -199,7 +257,7 @@ function parseList(lines, startIndex) {
 
     const leadHtml = renderInline(leadLines.join(" "));
     if (nestedLines.length > 0) {
-      const nestedHtml = renderMarkdown(dedentLines(nestedLines).join("\n"));
+      const nestedHtml = renderMarkdown(dedentLines(nestedLines).join("\n"), depth + 1);
       items.push(`<li>${leadHtml}${nestedHtml}</li>`);
     } else {
       items.push(`<li>${leadHtml}</li>`);
@@ -214,7 +272,7 @@ function parseList(lines, startIndex) {
 function isBlockStart(line, nextLine) {
   const trimmed = line.trim();
   if (!trimmed) return true;
-  if (/^```/.test(trimmed)) return true;
+  if (FENCE_OPEN_RE.test(trimmed)) return true;
   if (/^#{1,6}\s+/.test(trimmed)) return true;
   if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) return true;
   if (/^>\s?/.test(trimmed)) return true;
@@ -224,9 +282,15 @@ function isBlockStart(line, nextLine) {
   return false;
 }
 
-export function renderMarkdown(source) {
+export function renderMarkdown(source, depth = 0) {
   if (!source) return "";
-  const lines = String(source).replace(/\r\n?/g, "\n").split("\n");
+  const normalized = String(source).replace(/\r\n?/g, "\n");
+  if (depth >= MAX_MARKDOWN_DEPTH) {
+    const plain = normalized.trim();
+    return plain ? `<p>${renderInline(plain).replace(/\n/g, "<br />")}</p>` : "";
+  }
+
+  const lines = normalized.split("\n");
   const out = [];
   let i = 0;
 
@@ -240,7 +304,7 @@ export function renderMarkdown(source) {
     }
 
     // Fenced code blocks
-    const fenceMatch = trimmed.match(/^```([\w-]*)\s*$/);
+    const fenceMatch = trimmed.match(FENCE_OPEN_RE);
     if (fenceMatch) {
       const codeLines = [];
       i += 1;
@@ -276,7 +340,7 @@ export function renderMarkdown(source) {
         quoteLines.push(lines[i].trim().replace(/^>\s?/, ""));
         i += 1;
       }
-      out.push(`<blockquote>${renderMarkdown(quoteLines.join("\n"))}</blockquote>`);
+      out.push(`<blockquote>${renderMarkdown(quoteLines.join("\n"), depth + 1)}</blockquote>`);
       continue;
     }
 
@@ -308,7 +372,7 @@ export function renderMarkdown(source) {
 
     // Unordered or ordered lists (including nested and loose lists)
     if (matchListItem(line)) {
-      const { html, nextIndex } = parseList(lines, i);
+      const { html, nextIndex } = parseList(lines, i, depth);
       out.push(html);
       i = nextIndex;
       continue;

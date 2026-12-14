@@ -152,7 +152,7 @@
 
         <div id="status-banner" class="status-banner" role="alert" hidden></div>
 
-        <section id="messages-container" class="messages-container" aria-live="polite">
+        <section id="messages-container" class="messages-container" aria-busy="false">
           <div id="messages-inner" class="messages-inner"></div>
         </section>
 
@@ -171,6 +171,8 @@
                 rows="1"
                 placeholder="Ask about your rehab, log a check-in, or type /help…"
                 aria-label="Chat message"
+                aria-controls="slash-menu"
+                aria-expanded="false"
               ></textarea>
               <div class="composer-buttons">
                 <button
