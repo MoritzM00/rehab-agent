@@ -6,9 +6,8 @@ import asyncio
 import contextlib
 import json
 import threading
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Request
@@ -22,7 +21,12 @@ from rehab_agent.cli.sessions import default_session_id, sanitize_session_id
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
-from rehab_agent.tracing import SimpleTraceHook, summarize_session_usage
+from rehab_agent.tracing import (
+    SimpleTraceHook,
+    read_trace_events,
+    summarize_session_usage,
+    summarize_usage_events,
+)
 from rehab_agent.web.commands import execute_web_slash_command, list_web_slash_commands
 from rehab_agent.web.sessions import (
     WebAgentFactory,
@@ -34,6 +38,10 @@ from rehab_agent.web.sessions import (
 )
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+_SSE_POLL_INTERVAL_SECONDS = 0.25
+_SSE_KEEPALIVE_TICKS = 60  # 60 * 0.25s = 15s keep-alive interval
+_PRODUCER_CANCEL_GRACE_SECONDS = 1.5
 
 _CSP_HEADER = (
     "default-src 'self'; "
@@ -85,7 +93,7 @@ class CommandRequest(BaseModel):
     command: str = Field(..., min_length=1, max_length=2_000)
 
 
-def _format_sse(event_name: str, payload: dict[str, Any]) -> str:
+def _format_sse(event_name: str, payload: Mapping[str, object]) -> str:
     encoded = json.dumps(payload, ensure_ascii=False, default=str)
     return f"event: {event_name}\ndata: {encoded}\n\n"
 
@@ -129,6 +137,7 @@ def create_web_app(
         redoc_url=None,
         openapi_url=None,
     )
+    app.state.runtime = runtime
 
     @app.middleware("http")
     async def _security_headers(request: Request, call_next: RequestResponseEndpoint) -> Response:
@@ -183,7 +192,7 @@ def create_web_app(
         return FileResponse(index_path, media_type="text/html; charset=utf-8")
 
     @app.get("/api/health")
-    async def health() -> dict[str, Any]:
+    async def health() -> dict[str, object]:
         return {
             "status": "ok",
             "model_id": settings.gemini_model_id,
@@ -191,50 +200,67 @@ def create_web_app(
         }
 
     @app.get("/api/commands")
-    async def get_commands() -> dict[str, Any]:
-        kb = TopicKnowledgeBase(db, settings.kb_dir)
-        return {
-            "commands": list_web_slash_commands(),
-            "kb_slugs": [item["slug"] for item in kb.list_topics()],
-        }
+    async def get_commands() -> dict[str, object]:
+        def _load_commands() -> dict[str, object]:
+            kb = TopicKnowledgeBase(db, settings.kb_dir)
+            return {
+                "commands": list_web_slash_commands(),
+                "kb_slugs": [item["slug"] for item in kb.list_topics()],
+                "exercise_slugs": [card["slug"] for card in db.list_exercise_cards()],
+            }
+
+        return await asyncio.to_thread(_load_commands)
 
     @app.post("/api/sessions/{session_id}/command")
-    async def run_slash_command(session_id: str, body: CommandRequest) -> dict[str, Any]:
+    async def run_slash_command(session_id: str, body: CommandRequest) -> dict[str, object]:
         validated_id = _require_valid_session_id(session_id)
         raw = body.command.strip()
         if not raw.startswith("/"):
             raise HTTPException(status_code=400, detail="Slash commands must start with '/'.")
-        return dict(
-            execute_web_slash_command(
-                raw,
-                session_id=validated_id,
-                settings=settings,
-                db=db,
-            )
+        result = await asyncio.to_thread(
+            execute_web_slash_command,
+            raw,
+            session_id=validated_id,
+            settings=settings,
+            db=db,
         )
+        return dict(result)
 
     @app.get("/api/sessions")
-    async def list_sessions() -> dict[str, Any]:
-        return {
-            "sessions": list_session_summaries(settings.sessions_dir, settings.traces_dir),
-        }
+    async def list_sessions() -> dict[str, object]:
+        sessions = await asyncio.to_thread(
+            list_session_summaries, settings.sessions_dir, settings.traces_dir
+        )
+        return {"sessions": sessions}
 
     @app.post("/api/sessions")
-    async def create_session(body: CreateSessionRequest | None = None) -> dict[str, Any]:
+    async def create_session(body: CreateSessionRequest | None = None) -> dict[str, object]:
         raw_name = (body.session_id or "").strip() if body else ""
         session_id = sanitize_session_id(raw_name) if raw_name else default_session_id()
         return {"session_id": session_id}
 
     @app.get("/api/sessions/{session_id}/messages")
-    async def get_session_messages(session_id: str) -> dict[str, Any]:
+    async def get_session_messages(session_id: str) -> dict[str, object]:
         validated_id = _require_valid_session_id(session_id)
-        messages = load_session_history(settings.sessions_dir, settings.traces_dir, validated_id)
-        usage = summarize_session_usage(settings.traces_dir / f"trace_{validated_id}.jsonl")
-        return {
-            "session_id": validated_id,
-            "messages": messages,
-            "usage": usage,
-        }
+
+        def _load_messages() -> dict[str, object]:
+            trace_events = read_trace_events(
+                settings.traces_dir / f"trace_{validated_id}.jsonl", limit=None
+            )
+            messages = load_session_history(
+                settings.sessions_dir,
+                settings.traces_dir,
+                validated_id,
+                trace_events=trace_events,
+            )
+            usage = summarize_usage_events(trace_events)
+            return {
+                "session_id": validated_id,
+                "messages": messages,
+                "usage": usage,
+            }
+
+        return await asyncio.to_thread(_load_messages)
 
     @app.post("/api/sessions/{session_id}/chat")
     async def chat_stream(
@@ -254,32 +280,49 @@ def create_web_app(
                 detail="A response is already streaming for this session.",
             )
 
-        await lock.acquire()
         try:
-            agent, trace_hook = runtime.get_or_create(validated_id)
+            agent, trace_hook = await asyncio.to_thread(runtime.get_or_create, validated_id)
         except ValueError as exc:
-            lock.release()
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         except Exception as exc:
-            lock.release()
             raise HTTPException(status_code=500, detail="Failed to initialize agent.") from exc
 
         async def _event_stream() -> AsyncIterator[str]:
+            if lock.locked():
+                yield _format_sse(
+                    "error",
+                    {"message": "A response is already streaming for this session."},
+                )
+                return
+
+            await lock.acquire()
             loop = asyncio.get_running_loop()
             loop_thread_id = threading.get_ident()
-            queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
+            queue: asyncio.Queue[tuple[str, dict[str, object]] | None] = asyncio.Queue()
             cancel_signal = threading.Event()
             stop_reason: str | None = None
+            turn_cancelled = False
+            turn_failed = False
+            stream_closed = False
 
-            def _push(event_name: str, payload: dict[str, Any]) -> None:
+            def _push(event_name: str, payload: dict[str, object]) -> None:
+                if stream_closed or cancel_signal.is_set():
+                    return
                 item = (event_name, payload)
                 if threading.get_ident() == loop_thread_id:
                     queue.put_nowait(item)
                 else:
-                    loop.call_soon_threadsafe(queue.put_nowait, item)
+                    with contextlib.suppress(RuntimeError):
+                        loop.call_soon_threadsafe(queue.put_nowait, item)
 
-            def _on_trace_event(payload: dict[str, Any]) -> None:
+            def _on_trace_event(payload: dict[str, object]) -> None:
                 nonlocal stop_reason
+                if (
+                    stream_closed
+                    or cancel_signal.is_set()
+                    or trace_hook.event_listener is not _on_trace_event
+                ):
+                    return
                 ev_type = payload.get("event")
                 is_subagent = bool(payload.get("is_subagent", False))
                 agent_label = str(payload.get("agent", "rehab_agent"))
@@ -322,7 +365,7 @@ def create_web_app(
             trace_hook.active_cancel_signal = cancel_signal
 
             async def _produce() -> None:
-                nonlocal stop_reason
+                nonlocal stop_reason, turn_cancelled, turn_failed
                 streamed_text = False
                 final_text = ""
                 try:
@@ -347,8 +390,8 @@ def create_web_app(
                     # to flush into the queue before emitting the terminal done event.
                     await asyncio.sleep(0)
 
-                    runtime.mark_updated(validated_id)
-                    usage = summarize_session_usage(trace_hook.trace_file)
+                    await asyncio.to_thread(runtime.mark_updated, validated_id)
+                    usage = await asyncio.to_thread(summarize_session_usage, trace_hook.trace_file)
                     await queue.put(
                         (
                             "done",
@@ -361,41 +404,72 @@ def create_web_app(
                         )
                     )
                 except asyncio.CancelledError:
+                    turn_cancelled = True
                     cancel_signal.set()
                     raise
                 except Exception as exc:
+                    turn_failed = True
                     await queue.put(("error", {"message": str(exc)}))
                 finally:
                     await queue.put(None)
 
             producer = asyncio.create_task(_produce())
             try:
-                while True:
-                    if await request.is_disconnected():
-                        cancel_signal.set()
-                        producer.cancel()
-                        break
-                    try:
-                        item = await asyncio.wait_for(queue.get(), timeout=0.25)
-                    except TimeoutError:
-                        continue
-                    if item is None:
-                        break
-                    event_name, payload = item
-                    yield _format_sse(event_name, payload)
-            except (asyncio.CancelledError, GeneratorExit):
-                cancel_signal.set()
-                producer.cancel()
-                raise
-            finally:
-                trace_hook.event_listener = None
-                trace_hook.active_cancel_signal = None
-                if not producer.done():
+                try:
+                    idle_ticks = 0
+                    while True:
+                        if await request.is_disconnected():
+                            turn_cancelled = True
+                            cancel_signal.set()
+                            break
+                        try:
+                            item = await asyncio.wait_for(
+                                queue.get(),
+                                timeout=_SSE_POLL_INTERVAL_SECONDS,
+                            )
+                        except TimeoutError:
+                            idle_ticks += 1
+                            if idle_ticks >= _SSE_KEEPALIVE_TICKS:
+                                idle_ticks = 0
+                                yield ": keepalive\n\n"
+                            continue
+                        idle_ticks = 0
+                        if item is None:
+                            break
+                        event_name, payload = item
+                        yield _format_sse(event_name, payload)
+                except (asyncio.CancelledError, GeneratorExit):
+                    turn_cancelled = True
                     cancel_signal.set()
-                    producer.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await producer
-                runtime.mark_updated(validated_id)
+                    raise
+                finally:
+                    stream_closed = True
+                    if trace_hook.event_listener is _on_trace_event:
+                        trace_hook.event_listener = None
+                    if trace_hook.active_cancel_signal is cancel_signal:
+                        trace_hook.active_cancel_signal = None
+                    if not producer.done():
+                        turn_cancelled = True
+                        cancel_signal.set()
+                        try:
+                            await asyncio.wait_for(
+                                asyncio.shield(producer),
+                                timeout=_PRODUCER_CANCEL_GRACE_SECONDS,
+                            )
+                        except (TimeoutError, asyncio.CancelledError, Exception):
+                            if not producer.done():
+                                producer.cancel()
+                                with contextlib.suppress(asyncio.CancelledError, Exception):
+                                    await producer
+                    else:
+                        with contextlib.suppress(asyncio.CancelledError, Exception):
+                            await producer
+            finally:
+                if turn_cancelled or turn_failed or cancel_signal.is_set():
+                    runtime.invalidate(validated_id)
+                else:
+                    with contextlib.suppress(Exception):
+                        runtime.mark_updated(validated_id)
                 lock.release()
 
         return StreamingResponse(

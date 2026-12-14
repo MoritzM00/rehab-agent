@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import inspect
 import shlex
+import sqlite3
 import sys
+import threading
 from collections.abc import Callable
+from typing import Any
 
 from prompt_toolkit.formatted_text import FormattedText
 from rich.console import Console
 from rich.markdown import Markdown
+from rich.markup import escape
 from strands import Agent
 
 from rehab_agent.agent import create_rehab_agent
@@ -54,14 +59,39 @@ def _session_token_stats(trace_hook: SimpleTraceHook) -> tuple[int, int | None]:
     return _extract_token_stats(summarize_session_usage(trace_hook.trace_file))
 
 
+def _invoke_agent(
+    agent: AgentCallable,
+    user_input: str,
+    *,
+    cancel_signal: threading.Event,
+) -> object:
+    """Invoke the REPL agent, forwarding cancel_signal when supported by its signature."""
+    try:
+        params = inspect.signature(agent).parameters
+        accepts_cancel = "cancel_signal" in params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+    except (TypeError, ValueError):
+        accepts_cancel = False
+
+    if accepts_cancel:
+        callable_agent: Any = agent
+        return callable_agent(user_input, cancel_signal=cancel_signal)
+    return agent(user_input)
+
+
 def _switch_session(
     state: SessionState,
     session_id: str,
     create_agent_for_session: AgentFactory,
 ) -> None:
+    new_agent, new_trace_hook = create_agent_for_session(session_id)
+    session_tokens, context_size = _session_token_stats(new_trace_hook)
     state.session_id = session_id
-    state.agent, state.trace_hook = create_agent_for_session(session_id)
-    state.session_tokens, state.context_size = _session_token_stats(state.trace_hook)
+    state.agent = new_agent
+    state.trace_hook = new_trace_hook
+    state.session_tokens = session_tokens
+    state.context_size = context_size
 
 
 def _handle_channels_slash(arg: str, *, console: Console, db: RehabDatabase) -> None:
@@ -75,6 +105,12 @@ def _handle_channels_slash(arg: str, *, console: Console, db: RehabDatabase) -> 
     except ValueError:
         tokens = arg.split()
 
+    if not tokens:
+        console.print(
+            "[yellow]Usage: /channels [list | add <name> [@handle] | remove <name|@handle>][/yellow]"
+        )
+        return
+
     action = tokens[0].lower()
     rest = tokens[1:]
 
@@ -82,19 +118,29 @@ def _handle_channels_slash(arg: str, *, console: Console, db: RehabDatabase) -> 
         if not rest:
             console.print("[yellow]Usage: /channels add <name> [@handle][/yellow]")
             return
+        if len(rest) == 1 and rest[0].startswith("@"):
+            console.print(
+                "[yellow]Please provide a channel name before the @handle. "
+                "Usage: /channels add <name> [@handle][/yellow]"
+            )
+            return
         handle = ""
         if len(rest) >= 2 and rest[-1].startswith("@"):
             handle = rest[-1]
             name = " ".join(rest[:-1]).strip()
         else:
             name = " ".join(rest).strip()
-        if not name:
+        if not name or name.startswith("@"):
             console.print("[yellow]Usage: /channels add <name> [@handle][/yellow]")
             return
-        saved = db.upsert_trusted_channel(name=name, handle=handle)
-        handle_str = f" ({saved['handle']})" if saved["handle"] else ""
+        try:
+            saved = db.upsert_trusted_channel(name=name, handle=handle)
+        except ValueError as exc:
+            console.print(f"[yellow]{escape(str(exc))}[/yellow]")
+            return
+        handle_str = f" ({escape(saved['handle'])})" if saved["handle"] else ""
         console.print(
-            f"[green]Saved trusted channel:[/green] [bold]{saved['name']}[/bold]{handle_str}"
+            f"[green]Saved trusted channel:[/green] [bold]{escape(saved['name'])}[/bold]{handle_str}"
         )
         return
 
@@ -104,9 +150,9 @@ def _handle_channels_slash(arg: str, *, console: Console, db: RehabDatabase) -> 
             console.print("[yellow]Usage: /channels remove <name|@handle>[/yellow]")
             return
         if db.remove_trusted_channel(target):
-            console.print(f"[green]Removed trusted channel:[/green] [bold]{target}[/bold]")
+            console.print(f"[green]Removed trusted channel:[/green] [bold]{escape(target)}[/bold]")
         else:
-            console.print(f"[yellow]Trusted channel '{target}' not found.[/yellow]")
+            console.print(f"[yellow]Trusted channel '{escape(target)}' not found.[/yellow]")
         return
 
     console.print(
@@ -145,7 +191,7 @@ def _handle_slash_command(
         entry = kb.read_topic(arg)
         if entry is None:
             console.print(
-                f"[yellow]Topic Knowledge Base '{arg}' not found. "
+                f"[yellow]Topic Knowledge Base '{escape(arg)}' not found. "
                 "Use /kb to list saved topics.[/yellow]"
             )
             return True
@@ -158,7 +204,7 @@ def _handle_slash_command(
         card = db.get_exercise_card(arg)
         if card is None:
             console.print(
-                f"[yellow]Exercise Card '{arg}' not found. "
+                f"[yellow]Exercise Card '{escape(arg)}' not found. "
                 "Use /exercises to list saved cards.[/yellow]"
             )
             return True
@@ -171,7 +217,7 @@ def _handle_slash_command(
         try:
             hits = kb.search(arg)
         except ValueError as exc:
-            console.print(f"[yellow]{exc}[/yellow]")
+            console.print(f"[yellow]{escape(str(exc))}[/yellow]")
             return True
         print_search_results(console, arg, hits)
         return True
@@ -191,10 +237,11 @@ def _handle_slash_command(
         sessions = list_saved_sessions(settings.sessions_dir)
         if not arg:
             if sessions:
+                escaped_sessions = ", ".join(escape(s) for s in sessions)
                 console.print(
                     "[yellow]Specify a session to resume (e.g. /resume "
-                    f"{sessions[0]}).[/yellow]\n"
-                    "[bold]Saved sessions:[/bold] " + ", ".join(sessions)
+                    f"{escape(sessions[0])}).[/yellow]\n"
+                    f"[bold]Saved sessions:[/bold] {escaped_sessions}"
                 )
             else:
                 console.print("[dim]No saved sessions yet. Use /new [name] to start one.[/dim]")
@@ -202,20 +249,35 @@ def _handle_slash_command(
         target_id = sanitize_session_id(arg)
         if target_id not in sessions:
             console.print(
-                f"[yellow]Session '{target_id}' not found. "
+                f"[yellow]Session '{escape(target_id)}' not found. "
                 "Use /sessions to list saved sessions or /new to create one.[/yellow]"
             )
             return True
         _switch_session(state, target_id, create_agent_for_session)
-        console.print(f"[cyan]Resumed session:[/cyan] [bold]{target_id}[/bold]")
+        console.print(f"[cyan]Resumed session:[/cyan] [bold]{escape(target_id)}[/bold]")
         return True
     if cmd == "/new":
-        new_id = sanitize_session_id(arg) if arg else default_session_id()
+        existing_sessions = set(list_saved_sessions(settings.sessions_dir))
+        if arg:
+            new_id = sanitize_session_id(arg)
+            if new_id in existing_sessions:
+                console.print(
+                    f"[yellow]Session '{escape(new_id)}' already exists. "
+                    f"Use /resume {escape(new_id)} to continue it, or choose a different name.[/yellow]"
+                )
+                return True
+        else:
+            base_id = default_session_id()
+            new_id = base_id
+            suffix = 2
+            while new_id in existing_sessions:
+                new_id = f"{base_id}-{suffix}"
+                suffix += 1
         _switch_session(state, new_id, create_agent_for_session)
-        console.print(f"[cyan]Started fresh session:[/cyan] [bold]{new_id}[/bold]")
+        console.print(f"[cyan]Started fresh session:[/cyan] [bold]{escape(new_id)}[/bold]")
         return True
 
-    console.print(f"[yellow]Unknown command '{cmd}'. Type /help for options.[/yellow]")
+    console.print(f"[yellow]Unknown command '{escape(cmd)}'. Type /help for options.[/yellow]")
     return True
 
 
@@ -243,23 +305,32 @@ def run_repl(
             continue
 
         if user_input.startswith("/"):
-            should_continue = _handle_slash_command(
-                user_input,
-                console=console,
-                settings=settings,
-                db=db,
-                kb=kb,
-                state=state,
-                create_agent_for_session=create_agent_for_session,
-            )
+            try:
+                should_continue = _handle_slash_command(
+                    user_input,
+                    console=console,
+                    settings=settings,
+                    db=db,
+                    kb=kb,
+                    state=state,
+                    create_agent_for_session=create_agent_for_session,
+                )
+            except (ValueError, OSError, sqlite3.Error) as exc:
+                console.print(f"[bold red]Command error:[/bold red] {escape(str(exc))}")
+                continue
             if not should_continue:
                 break
             continue
 
         console.print()
+        cancel_signal = threading.Event()
+        state.trace_hook.active_cancel_signal = cancel_signal
         try:
             with active_stream.turn():
-                result = state.agent(user_input)
+                result = _invoke_agent(state.agent, user_input, cancel_signal=cancel_signal)
+            if cancel_signal.is_set():
+                console.print("\n[yellow]Interrupted current turn.[/yellow]")
+                continue
             reply_text = str(result).strip()
             if reply_text:
                 console.print()
@@ -276,8 +347,14 @@ def run_repl(
                     f"{last['output_tokens']:,} out · {last['total_tokens']:,} turn"
                     f"{ctx_part} (session total: {state.session_tokens:,})[/dim]"
                 )
+        except KeyboardInterrupt:
+            cancel_signal.set()
+            console.print("\n[yellow]Interrupted current turn.[/yellow]")
         except Exception as exc:
-            console.print(f"\n[bold red]Error running agent:[/bold red] {exc}")
+            console.print(f"\n[bold red]Error running agent:[/bold red] {escape(str(exc))}")
+        finally:
+            if state.trace_hook.active_cancel_signal is cancel_signal:
+                state.trace_hook.active_cancel_signal = None
 
 
 def start_chat(*, session: str | None, no_trace_output: bool) -> None:

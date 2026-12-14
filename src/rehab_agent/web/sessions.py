@@ -6,7 +6,8 @@ import asyncio
 import json
 import re
 import threading
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections import OrderedDict
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,11 +21,14 @@ from rehab_agent.tracing import (
     SimpleTraceHook,
     extract_tool_json_error,
     read_trace_events,
-    summarize_session_usage,
+    summarize_usage_events,
 )
 
 DEFAULT_AGENT_ID = "rehab_agent"
+DEFAULT_MAX_CACHED_AGENTS = 16
 _VALID_SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,120}$")
+
+DiskFingerprint = tuple[int, int, int]
 
 
 class WebAgentProtocol(Protocol):
@@ -45,7 +49,7 @@ WebAgentFactory = Callable[[str], tuple[WebAgentProtocol, SimpleTraceHook]]
 class ToolCallRecord(TypedDict):
     tool_use_id: str
     tool_name: str
-    tool_input: dict[str, Any]
+    tool_input: dict[str, object]
     status: str
     duration_ms: float | None
     error: str | None
@@ -92,7 +96,7 @@ def _preview_text(value: object, max_chars: int = 360) -> str:
     return collapsed[:max_chars].rstrip() + "..."
 
 
-def _extract_tool_result_raw_text(tool_result: Mapping[str, Any]) -> str:
+def _extract_tool_result_raw_text(tool_result: Mapping[str, object]) -> str:
     content = tool_result.get("content")
     if isinstance(content, list):
         parts: list[str] = []
@@ -107,39 +111,57 @@ def _extract_tool_result_raw_text(tool_result: Mapping[str, Any]) -> str:
     return _preview_text(tool_result, max_chars=360)
 
 
-def _extract_tool_result_preview(tool_result: Mapping[str, Any]) -> str:
-    return _preview_text(_extract_tool_result_raw_text(tool_result), max_chars=360)
+def _coerce_tool_input(raw: object) -> dict[str, object]:
+    return dict(raw) if isinstance(raw, dict) else {"value": raw}
+
+
+def _apply_trace_end(rec: ToolCallRecord, ev: Mapping[str, object]) -> None:
+    raw_duration = ev.get("duration_ms")
+    rec["duration_ms"] = float(raw_duration) if isinstance(raw_duration, (int, float)) else None
+    raw_preview = str(ev.get("result_preview", ""))
+    raw_error = ev.get("error") or extract_tool_json_error(raw_preview)
+    rec["error"] = str(raw_error) if raw_error else None
+    trace_status = str(ev.get("status", "ok")).lower()
+    rec["status"] = "error" if rec["error"] or trace_status == "error" else "ok"
+    rec["result_preview"] = raw_preview
+
+
+def _select_subagent_parent(active_parents: list[tuple[str, str]]) -> str | None:
+    for parent_id, parent_name in reversed(active_parents):
+        if parent_name == "research_topic":
+            return parent_id
+    return active_parents[-1][0] if active_parents else None
 
 
 def _index_trace_tools(
-    trace_file: Path,
-) -> tuple[dict[str, dict[str, Any]], dict[str, list[ToolCallRecord]]]:
+    events: Sequence[Mapping[str, object]],
+) -> tuple[dict[str, Mapping[str, object]], dict[str, list[ToolCallRecord]]]:
     """Index tool_end metadata by tool_use_id and nested sub-agent calls under their parent tool."""
-    index: dict[str, dict[str, Any]] = {}
+    index: dict[str, Mapping[str, object]] = {}
     subagent_by_parent: dict[str, list[ToolCallRecord]] = {}
     subagent_records_by_id: dict[str, ToolCallRecord] = {}
-    active_parents: list[str] = []
+    active_parents: list[tuple[str, str]] = []
 
-    for ev in read_trace_events(trace_file, limit=None):
+    for ev in events:
         ev_type = ev.get("event")
         is_subagent = bool(ev.get("is_subagent", False))
         tuid = ev.get("tool_use_id")
         tuid_str = tuid if isinstance(tuid, str) else ""
 
         if ev_type == "tool_start":
+            raw_name = str(ev.get("tool_name", "unknown_tool"))
             if not is_subagent:
                 if tuid_str:
-                    active_parents.append(tuid_str)
-            elif active_parents:
-                parent_id = active_parents[-1]
+                    active_parents.append((tuid_str, raw_name))
+            else:
+                parent_id = _select_subagent_parent(active_parents)
+                if parent_id is None:
+                    continue
                 agent_label = str(ev.get("agent", "subagent"))
-                raw_name = str(ev.get("tool_name", "unknown_tool"))
-                raw_input = ev.get("tool_input", {})
-                tinput = raw_input if isinstance(raw_input, dict) else {"value": raw_input}
                 rec: ToolCallRecord = {
                     "tool_use_id": tuid_str,
                     "tool_name": f"{agent_label}:{raw_name}",
-                    "tool_input": tinput,
+                    "tool_input": _coerce_tool_input(ev.get("tool_input", {})),
                     "status": "ok",
                     "duration_ms": None,
                     "error": None,
@@ -152,20 +174,12 @@ def _index_trace_tools(
             if tuid_str:
                 index[tuid_str] = ev
             if not is_subagent:
-                if tuid_str in active_parents:
-                    active_parents.remove(tuid_str)
+                for idx in range(len(active_parents) - 1, -1, -1):
+                    if active_parents[idx][0] == tuid_str:
+                        active_parents.pop(idx)
+                        break
             elif tuid_str and tuid_str in subagent_records_by_id:
-                rec = subagent_records_by_id[tuid_str]
-                raw_duration = ev.get("duration_ms")
-                rec["duration_ms"] = (
-                    float(raw_duration) if isinstance(raw_duration, (int, float)) else None
-                )
-                raw_preview = str(ev.get("result_preview", ""))
-                raw_error = ev.get("error") or extract_tool_json_error(raw_preview)
-                rec["error"] = str(raw_error) if raw_error else None
-                trace_status = str(ev.get("status", "ok")).lower()
-                rec["status"] = "error" if rec["error"] or trace_status == "error" else "ok"
-                rec["result_preview"] = raw_preview
+                _apply_trace_end(subagent_records_by_id[tuid_str], ev)
 
     return index, subagent_by_parent
 
@@ -176,6 +190,7 @@ def load_session_history(
     session_id: str,
     *,
     agent_id: str = DEFAULT_AGENT_ID,
+    trace_events: Sequence[Mapping[str, object]] | None = None,
 ) -> list[ChatMessage]:
     """Load and normalize Strands FileSessionManager messages into UI chat turns."""
     validated_id = validate_session_id(session_id)
@@ -188,7 +203,12 @@ def load_session_history(
     except (SessionException, FileNotFoundError, ValueError):
         return []
 
-    trace_index, subagent_by_parent = _index_trace_tools(traces_dir / f"trace_{validated_id}.jsonl")
+    events = (
+        trace_events
+        if trace_events is not None
+        else read_trace_events(traces_dir / f"trace_{validated_id}.jsonl", limit=None)
+    )
+    trace_index, subagent_by_parent = _index_trace_tools(events)
     turns: list[ChatMessage] = []
     tool_calls_by_id: dict[str, ToolCallRecord] = {}
 
@@ -207,24 +227,20 @@ def load_session_history(
                     continue
                 if "toolResult" in block and isinstance(block["toolResult"], dict):
                     tr = block["toolResult"]
-                    tuid = str(tr.get("toolUseId", ""))
-                    if tuid and tuid in tool_calls_by_id:
-                        record = tool_calls_by_id[tuid]
-                        raw_status = str(tr.get("status", "ok")).lower()
+                    record = tool_calls_by_id.get(str(tr.get("toolUseId", "")))
+                    if record is not None:
                         raw_text = _extract_tool_result_raw_text(tr)
                         json_error = extract_tool_json_error(raw_text)
                         if json_error and not record["error"]:
                             record["error"] = json_error
-                        if raw_status == "error" or record["error"]:
-                            record["status"] = "error"
-                        else:
-                            record["status"] = "ok"
+                        is_err = str(tr.get("status", "ok")).lower() == "error" or bool(
+                            record["error"]
+                        )
+                        record["status"] = "error" if is_err else "ok"
                         if not record["result_preview"]:
                             record["result_preview"] = _preview_text(raw_text, max_chars=360)
-                elif "text" in block and isinstance(block["text"], str):
-                    stripped = block["text"].strip()
-                    if stripped:
-                        text_parts.append(stripped)
+                elif isinstance(block.get("text"), str) and block["text"].strip():
+                    text_parts.append(block["text"].strip())
 
             if text_parts:
                 turns.append(
@@ -243,36 +259,22 @@ def load_session_history(
             for block in content:
                 if not isinstance(block, dict):
                     continue
-                if "text" in block and isinstance(block["text"], str):
-                    stripped = block["text"].strip()
-                    if stripped:
-                        text_parts.append(stripped)
+                if isinstance(block.get("text"), str) and block["text"].strip():
+                    text_parts.append(block["text"].strip())
                 elif "toolUse" in block and isinstance(block["toolUse"], dict):
                     tu = block["toolUse"]
                     tuid = str(tu.get("toolUseId", ""))
-                    tname = str(tu.get("name", "unknown_tool"))
-                    tinput_raw = tu.get("input", {})
-                    tinput = tinput_raw if isinstance(tinput_raw, dict) else {"value": tinput_raw}
-
-                    trace_end = trace_index.get(tuid, {})
-                    raw_duration = trace_end.get("duration_ms")
-                    duration_ms = (
-                        float(raw_duration) if isinstance(raw_duration, (int, float)) else None
-                    )
-                    raw_error = trace_end.get("error")
-                    error_str = str(raw_error) if raw_error else None
-                    trace_status = str(trace_end.get("status", "ok"))
-                    trace_preview = str(trace_end.get("result_preview", ""))
-
                     tc: ToolCallRecord = {
                         "tool_use_id": tuid,
-                        "tool_name": tname,
-                        "tool_input": tinput,
-                        "status": "error" if error_str or trace_status == "error" else "ok",
-                        "duration_ms": duration_ms,
-                        "error": error_str,
-                        "result_preview": trace_preview,
+                        "tool_name": str(tu.get("name", "unknown_tool")),
+                        "tool_input": _coerce_tool_input(tu.get("input", {})),
+                        "status": "ok",
+                        "duration_ms": None,
+                        "error": None,
+                        "result_preview": "",
                     }
+                    if tuid in trace_index:
+                        _apply_trace_end(tc, trace_index[tuid])
                     new_tool_calls.append(tc)
                     if tuid:
                         tool_calls_by_id[tuid] = tc
@@ -311,33 +313,55 @@ def session_disk_fingerprint(
     session_id: str,
     *,
     agent_id: str = DEFAULT_AGENT_ID,
-) -> float:
-    """Compute a lightweight mtime fingerprint for a session's messages on disk."""
+) -> DiskFingerprint:
+    """Compute a lightweight (file_count, max_mtime_ns, total_bytes) fingerprint for a session."""
     messages_dir = (
         sessions_dir / f"session_{session_id}" / "agents" / f"agent_{agent_id}" / "messages"
     )
-    if not messages_dir.is_dir():
-        return 0.0
-    latest = messages_dir.stat().st_mtime
-    for entry in messages_dir.iterdir():
-        if entry.is_file():
-            mtime = entry.stat().st_mtime
-            if mtime > latest:
-                latest = mtime
-    return latest
+    try:
+        dir_stat = messages_dir.stat()
+        if not messages_dir.is_dir():
+            return (0, 0, 0)
+        entries = list(messages_dir.iterdir())
+    except OSError:
+        return (0, 0, 0)
+
+    file_count = 0
+    max_mtime_ns = dir_stat.st_mtime_ns
+    total_bytes = 0
+    for entry in entries:
+        try:
+            if not entry.is_file():
+                continue
+            st = entry.stat()
+        except OSError:
+            continue
+        file_count += 1
+        total_bytes += st.st_size
+        if st.st_mtime_ns > max_mtime_ns:
+            max_mtime_ns = st.st_mtime_ns
+    return (file_count, max_mtime_ns, total_bytes)
+
+
+def _safe_mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
 
 
 def _session_updated_at(sessions_dir: Path, traces_dir: Path, session_id: str) -> str:
     mtimes: list[float] = []
-    session_dir = sessions_dir / f"session_{session_id}"
-    if session_dir.exists():
-        mtimes.append(session_dir.stat().st_mtime)
-    fp = session_disk_fingerprint(sessions_dir, session_id)
-    if fp > 0:
-        mtimes.append(fp)
-    trace_file = traces_dir / f"trace_{session_id}.jsonl"
-    if trace_file.is_file():
-        mtimes.append(trace_file.stat().st_mtime)
+    for candidate in (
+        sessions_dir / f"session_{session_id}",
+        traces_dir / f"trace_{session_id}.jsonl",
+    ):
+        mtime = _safe_mtime(candidate)
+        if mtime is not None:
+            mtimes.append(mtime)
+    _, max_mtime_ns, _ = session_disk_fingerprint(sessions_dir, session_id)
+    if max_mtime_ns > 0:
+        mtimes.append(max_mtime_ns / 1_000_000_000)
     if not mtimes:
         return ""
     return datetime.fromtimestamp(max(mtimes), tz=UTC).isoformat(timespec="seconds")
@@ -349,13 +373,19 @@ def list_session_summaries(sessions_dir: Path, traces_dir: Path) -> list[Session
     for sid in list_saved_sessions(sessions_dir):
         if not _VALID_SESSION_ID_RE.match(sid):
             continue
-        history = load_session_history(sessions_dir, traces_dir, sid)
+        trace_events = read_trace_events(traces_dir / f"trace_{sid}.jsonl", limit=None)
+        history = load_session_history(
+            sessions_dir,
+            traces_dir,
+            sid,
+            trace_events=trace_events,
+        )
         preview = ""
         for msg in history:
             if msg["role"] == "user" and msg["text"]:
                 preview = _preview_text(msg["text"], max_chars=90)
                 break
-        usage = summarize_session_usage(traces_dir / f"trace_{sid}.jsonl")
+        usage = summarize_usage_events(trace_events)
         totals = usage["totals"]
         summaries.append(
             {
@@ -377,43 +407,92 @@ class _SessionRuntimeEntry:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     agent: WebAgentProtocol | None = None
     trace_hook: SimpleTraceHook | None = None
-    disk_fingerprint: float = -1.0
+    disk_fingerprint: DiskFingerprint | None = None
 
 
 class WebSessionRuntime:
-    """Caches per-session agents with per-session locks and automatic CLI-change detection."""
+    """Caches per-session agents with per-session locks, LRU eviction, and CLI-change detection."""
 
-    def __init__(self, *, sessions_dir: Path, agent_factory: WebAgentFactory) -> None:
+    def __init__(
+        self,
+        *,
+        sessions_dir: Path,
+        agent_factory: WebAgentFactory,
+        max_cached_agents: int = DEFAULT_MAX_CACHED_AGENTS,
+    ) -> None:
         self._sessions_dir = sessions_dir
         self._agent_factory = agent_factory
-        self._entries: dict[str, _SessionRuntimeEntry] = {}
+        self._max_cached_agents = max(1, int(max_cached_agents))
+        self._entries: OrderedDict[str, _SessionRuntimeEntry] = OrderedDict()
+        self._cache_lock = threading.Lock()
 
-    def _entry(self, session_id: str) -> _SessionRuntimeEntry:
+    def _get_or_insert_entry(self, session_id: str) -> _SessionRuntimeEntry:
         entry = self._entries.get(session_id)
         if entry is None:
             entry = _SessionRuntimeEntry()
             self._entries[session_id] = entry
+        else:
+            self._entries.move_to_end(session_id)
         return entry
 
+    def _evict_if_needed(self, *, keep_session_id: str | None = None) -> None:
+        """Evict oldest unlocked entries when cache exceeds max_cached_agents (caller holds lock)."""
+        for sid in list(self._entries.keys()):
+            if len(self._entries) <= self._max_cached_agents:
+                break
+            if sid != keep_session_id and not self._entries[sid].lock.locked():
+                del self._entries[sid]
+
     def get_lock(self, session_id: str) -> asyncio.Lock:
-        return self._entry(session_id).lock
+        with self._cache_lock:
+            return self._get_or_insert_entry(session_id).lock
 
     def get_or_create(self, session_id: str) -> tuple[WebAgentProtocol, SimpleTraceHook]:
-        entry = self._entry(session_id)
         current_fp = session_disk_fingerprint(self._sessions_dir, session_id)
-        if (
-            entry.agent is not None
-            and entry.trace_hook is not None
-            and entry.disk_fingerprint == current_fp
-        ):
-            return entry.agent, entry.trace_hook
+        with self._cache_lock:
+            entry = self._entries.get(session_id)
+            if (
+                entry is not None
+                and entry.agent is not None
+                and entry.trace_hook is not None
+                and entry.disk_fingerprint == current_fp
+            ):
+                self._entries.move_to_end(session_id)
+                return entry.agent, entry.trace_hook
 
-        agent, trace_hook = self._agent_factory(session_id)
-        entry.agent = agent
-        entry.trace_hook = trace_hook
-        entry.disk_fingerprint = current_fp
+        try:
+            agent, trace_hook = self._agent_factory(session_id)
+        except Exception:
+            with self._cache_lock:
+                existing = self._entries.get(session_id)
+                if existing is not None and existing.agent is None and not existing.lock.locked():
+                    del self._entries[session_id]
+            raise
+
+        with self._cache_lock:
+            entry = self._get_or_insert_entry(session_id)
+            entry.agent = agent
+            entry.trace_hook = trace_hook
+            entry.disk_fingerprint = current_fp
+            self._evict_if_needed(keep_session_id=session_id)
         return agent, trace_hook
 
+    def invalidate(self, session_id: str) -> None:
+        """Drop a cached Agent so a cancelled or failed turn is never reused."""
+        with self._cache_lock:
+            entry = self._entries.get(session_id)
+            if entry is None:
+                return
+            entry.agent = None
+            entry.trace_hook = None
+            entry.disk_fingerprint = None
+            if not entry.lock.locked():
+                del self._entries[session_id]
+
     def mark_updated(self, session_id: str) -> None:
-        entry = self._entry(session_id)
-        entry.disk_fingerprint = session_disk_fingerprint(self._sessions_dir, session_id)
+        current_fp = session_disk_fingerprint(self._sessions_dir, session_id)
+        with self._cache_lock:
+            entry = self._entries.get(session_id)
+            if entry is not None:
+                entry.disk_fingerprint = current_fp
+                self._entries.move_to_end(session_id)
