@@ -57,6 +57,7 @@ class VideoSearchItem(VideoBase):
     citation: str
     duration_display: str
     chapters_count: int
+    chapters: list[VideoChapter]
     extracted_citations: list[str]
     description_snippet: str
 

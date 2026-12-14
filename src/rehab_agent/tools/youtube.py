@@ -68,7 +68,7 @@ def create_youtube_tools(
             max_results: Maximum number of videos to return (clamped between 1 and 8).
 
         Returns:
-            JSON string with retrieved videos (citation YT:<id>, title, channel, trusted flag, duration, chapters_count, extracted_citations, URL).
+            JSON string with retrieved videos (citation YT:<id>, title, channel, trusted flag, duration, chapters_count, timestamped chapters with clickable URLs, extracted_citations, URL).
         """
         try:
             result = client.search_videos(
