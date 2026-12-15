@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import xml.etree.ElementTree as ET
 
 import httpx
@@ -20,9 +21,15 @@ def create_literature_tools(
     ncbi_email: str | None = None,
     http_client: httpx.Client | None = None,
     client: LiteratureClient | None = None,
+    cancel_signal: threading.Event | None = None,
 ) -> list[DecoratedFunctionTool[..., str]]:
     """Build Strands @tool functions for PubMed search and DOI/PMID verification."""
-    lit_client = client or LiteratureClient(db, ncbi_email=ncbi_email, http_client=http_client)
+    lit_client = client or LiteratureClient(
+        db,
+        ncbi_email=ncbi_email,
+        http_client=http_client,
+        cancel_signal=cancel_signal,
+    )
 
     @tool
     def search_pubmed(

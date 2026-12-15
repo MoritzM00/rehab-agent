@@ -19,10 +19,14 @@ from rehab_agent.storage.models import (
     LinkedPaperRecord,
     PaperRecord,
 )
-from rehab_agent.storage.paper_repo import resolve_verified_papers_in_conn
+from rehab_agent.storage.paper_repo import (
+    resolve_verified_papers_in_conn,
+    resolve_verified_sources_in_conn,
+)
 from rehab_agent.storage.video_repo import get_cached_video_in_conn
 from rehab_agent.utils.identifiers import (
     canonical_youtube_url,
+    extract_citations_from_text,
     format_youtube_citation,
     parse_youtube_video_ref,
     slugify_slug,
@@ -152,6 +156,12 @@ def _resolve_exercise_videos_in_conn(
             )
             if matched_ch is not None:
                 chapter_title = matched_ch["title"]
+            elif duration is None:
+                raise ValueError(
+                    f"Cannot verify timestamp {start_sec}s for YT:{vid} because video duration "
+                    "is unknown (oEmbed-only metadata) and no matching chapter exists. "
+                    "Use a verified chapter timestamp or link the video root URL."
+                )
         key = (vid, start_sec)
         if key not in seen_vid_keys:
             seen_vid_keys.add(key)
@@ -220,6 +230,48 @@ def upsert_exercise_card_in_conn(
         "SELECT * FROM exercise_cards WHERE slug = ?",
         (clean_slug,),
     ).fetchone()
+
+    effective_regressions = (
+        clean_str_list(regressions)
+        if regressions is not None
+        else (parse_str_list(existing["regressions_json"]) if existing is not None else [])
+    )
+    effective_progressions = (
+        clean_str_list(progressions)
+        if progressions is not None
+        else (parse_str_list(existing["progressions_json"]) if existing is not None else [])
+    )
+    effective_precautions = (
+        precautions.strip()
+        if precautions is not None
+        else (str(existing["precautions"]) if existing is not None else "")
+    )
+    inline_text = "\n".join(
+        [
+            clean_name,
+            clean_why,
+            *clean_cues,
+            *effective_regressions,
+            *effective_progressions,
+            effective_precautions,
+        ]
+    )
+    inline_citations = extract_citations_from_text(
+        inline_text,
+        include_youtube=True,
+        include_pmcid=True,
+    )
+    if inline_citations:
+        _, _, unverified_inline = resolve_verified_sources_in_conn(conn, inline_citations)
+        if unverified_inline:
+            joined_inline = ", ".join(unverified_inline)
+            raise ValueError(
+                "Unverified inline citations in exercise card fields "
+                f"(not found in local paper_cache or video_cache): {joined_inline}. "
+                "Retrieve and verify each source with search_pubmed, fetch_paper_details, "
+                "search_youtube, or get_youtube_video first."
+            )
+
     if existing is not None:
         next_rev = int(existing["revision"]) + 1
         aliases_json = (
@@ -227,16 +279,8 @@ def upsert_exercise_card_in_conn(
             if aliases is not None
             else str(existing["aliases_json"])
         )
-        regressions_json = (
-            json.dumps(clean_str_list(regressions))
-            if regressions is not None
-            else str(existing["regressions_json"])
-        )
-        progressions_json = (
-            json.dumps(clean_str_list(progressions))
-            if progressions is not None
-            else str(existing["progressions_json"])
-        )
+        regressions_json = json.dumps(effective_regressions)
+        progressions_json = json.dumps(effective_progressions)
         clean_target_tissues = (
             target_tissues.strip()
             if target_tissues is not None
@@ -248,9 +292,7 @@ def upsert_exercise_card_in_conn(
             else str(existing["movement_pattern"])
         )
         clean_equipment = equipment.strip() if equipment is not None else str(existing["equipment"])
-        clean_precautions = (
-            precautions.strip() if precautions is not None else str(existing["precautions"])
-        )
+        clean_precautions = effective_precautions
         conn.execute(
             """
             UPDATE exercise_cards

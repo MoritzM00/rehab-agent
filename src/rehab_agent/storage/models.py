@@ -78,6 +78,7 @@ class YouTubeSearchResult(TypedDict):
     query: str
     search_mode: str
     trusted_channels_searched: list[str]
+    channels_searched: NotRequired[list[str]]
     count: int
     videos: list[VideoSearchItem]
 

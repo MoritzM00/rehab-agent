@@ -4,22 +4,38 @@ from __future__ import annotations
 
 import threading
 import time
+import xml.etree.ElementTree as ET
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from urllib.parse import quote
 
 import httpx
 
+from rehab_agent.clients.http_utils import (
+    MAX_JSON_RESPONSE_BYTES,
+    MAX_PMC_XML_BYTES,
+    MAX_PUBMED_XML_BYTES,
+    NcbiThrottle,
+    check_cancel_signal,
+    check_response_size,
+    parse_xml_safely,
+)
 from rehab_agent.clients.literature_parsers import (
     MAX_RETRY_AFTER_SECONDS,
     _normalize_pmcid,
     _parse_crossref_work,
-    _parse_pmc_metadata_fallback,
     _parse_retry_after,
     _strip_full_text,
     canonical_pmc_url,
+    parse_pmc_full_text_root,
     parse_pmc_full_text_xml,
+    parse_pmc_metadata_fallback_root,
     parse_pubmed_xml,
+)
+from rehab_agent.clients.pmc_parser import (
+    DEFAULT_MAX_FULL_TEXT_CHARS,
+    build_full_text_ok_payload,
+    should_refresh_missing_pmcid,
 )
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.models import PaperRecord, PaperSource, PubMedSearchResult
@@ -44,25 +60,10 @@ DEFAULT_NCBI_MAX_RETRIES = 2
 DEFAULT_NCBI_BACKOFF_SECONDS = 0.5
 RETRYABLE_NCBI_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 
-DEFAULT_MAX_FULL_TEXT_CHARS = 24_000
-MIN_FULL_TEXT_CHARS = 1_000
-MAX_FULL_TEXT_CHARS = 80_000
-
-_GLOBAL_NCBI_LOCK = threading.Lock()
-_GLOBAL_NEXT_NCBI_SLOT: float = 0.0
-
 HIGH_EVIDENCE_FILTER = (
     '("Practice Guideline"[pt] OR "Guideline"[pt] OR '
     '"Systematic Review"[pt] OR "Meta-Analysis"[pt] OR "Review"[pt])'
 )
-
-
-def _format_full_text(full_text: str, max_chars: int) -> tuple[str, bool, int]:
-    total_chars = len(full_text)
-    limit = max(MIN_FULL_TEXT_CHARS, min(int(max_chars), MAX_FULL_TEXT_CHARS))
-    if total_chars <= limit:
-        return full_text, False, total_chars
-    return full_text[:limit].rstrip() + "...", True, total_chars
 
 
 class LiteratureClient:
@@ -78,6 +79,7 @@ class LiteratureClient:
         max_retries: int = DEFAULT_NCBI_MAX_RETRIES,
         retry_backoff_seconds: float | None = None,
         sleep_fn: Callable[[float], None] = time.sleep,
+        cancel_signal: threading.Event | None = None,
     ) -> None:
         self.db = db
         self.ncbi_email = ncbi_email
@@ -93,62 +95,18 @@ class LiteratureClient:
             if retry_backoff_seconds is not None
             else (0.0 if http_client is not None else DEFAULT_NCBI_BACKOFF_SECONDS)
         )
-        self._sleep = sleep_fn
-        self._instance_lock = threading.Lock()
-        self._instance_next_slot = 0.0
-        self._use_global_throttle = http_client is None and min_request_interval is None
+        self._cancel_signal = cancel_signal
+        self._throttle = NcbiThrottle(
+            min_request_interval=self._min_request_interval,
+            use_global=(http_client is None and min_request_interval is None),
+            sleep_fn=sleep_fn,
+            cancel_signal=cancel_signal,
+        )
         self._headers = {
             "User-Agent": (
                 f"rehab-agent/0.1.0 (mailto:{ncbi_email})" if ncbi_email else "rehab-agent/0.1.0"
             )
         }
-
-    def _wait_for_ncbi_slot(self) -> None:
-        global _GLOBAL_NEXT_NCBI_SLOT
-        wait = 0.0
-        if self._use_global_throttle:
-            with _GLOBAL_NCBI_LOCK:
-                now = time.monotonic()
-                scheduled = max(now, _GLOBAL_NEXT_NCBI_SLOT)
-                wait = scheduled - now
-                _GLOBAL_NEXT_NCBI_SLOT = scheduled + self._min_request_interval
-        else:
-            with self._instance_lock:
-                now = time.monotonic()
-                scheduled = max(now, self._instance_next_slot)
-                wait = scheduled - now
-                self._instance_next_slot = scheduled + self._min_request_interval
-        if wait > 0:
-            self._sleep(wait)
-
-    def _backoff_ncbi(self, delay: float) -> None:
-        """Advance shared cooldown under the lock so sibling threads back off, then sleep."""
-        if delay <= 0:
-            return
-        global _GLOBAL_NEXT_NCBI_SLOT
-        now = time.monotonic()
-        target = now + delay
-        if self._use_global_throttle:
-            with _GLOBAL_NCBI_LOCK:
-                _GLOBAL_NEXT_NCBI_SLOT = max(_GLOBAL_NEXT_NCBI_SLOT, target)
-        else:
-            with self._instance_lock:
-                self._instance_next_slot = max(self._instance_next_slot, target)
-
-        self._sleep(delay)
-
-        # If a mocked sleep_fn returned without advancing monotonic time, collapse our own
-        # unconsumed cooldown back to a normal spacing interval so retry doesn't double-wait.
-        after = time.monotonic()
-        if after < target:
-            if self._use_global_throttle:
-                with _GLOBAL_NCBI_LOCK:
-                    if _GLOBAL_NEXT_NCBI_SLOT == target:
-                        _GLOBAL_NEXT_NCBI_SLOT = after + self._min_request_interval
-            else:
-                with self._instance_lock:
-                    if self._instance_next_slot == target:
-                        self._instance_next_slot = after + self._min_request_interval
 
     def _ncbi_get(
         self,
@@ -159,13 +117,14 @@ class LiteratureClient:
     ) -> httpx.Response:
         last_resp: httpx.Response | None = None
         for attempt in range(self._max_retries + 1):
-            self._wait_for_ncbi_slot()
+            check_cancel_signal(self._cancel_signal, "PubMed request cancelled.")
+            self._throttle.wait_for_slot()
             try:
                 resp = client.get(url, params=params)
-            except (httpx.TimeoutException, httpx.ConnectError):
+            except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
                 if attempt < self._max_retries:
                     delay = min(self._retry_backoff_seconds * (2**attempt), MAX_RETRY_AFTER_SECONDS)
-                    self._backoff_ncbi(delay)
+                    self._throttle.backoff(delay)
                     continue
                 raise
 
@@ -177,7 +136,7 @@ class LiteratureClient:
                     if retry_after is not None
                     else min(self._retry_backoff_seconds * (2**attempt), MAX_RETRY_AFTER_SECONDS)
                 )
-                self._backoff_ncbi(delay)
+                self._throttle.backoff(delay)
                 continue
             resp.raise_for_status()
             return resp
@@ -190,7 +149,7 @@ class LiteratureClient:
         if self._http_client is not None:
             yield self._http_client
             return
-        with httpx.Client(timeout=15.0, headers=self._headers, follow_redirects=True) as client:
+        with httpx.Client(timeout=15.0, headers=self._headers, follow_redirects=False) as client:
             yield client
 
     def _ncbi_params(self, extra: dict[str, str | int]) -> dict[str, str | int]:
@@ -213,6 +172,7 @@ class LiteratureClient:
                 }
             ),
         )
+        check_response_size(resp, max_bytes=MAX_JSON_RESPONSE_BYTES, label="PubMed JSON response")
         data = resp.json()
         if not isinstance(data, dict):
             return []
@@ -255,6 +215,7 @@ class LiteratureClient:
                     }
                 ),
             )
+            check_response_size(resp, max_bytes=MAX_PUBMED_XML_BYTES, label="PubMed XML response")
             fetched = parse_pubmed_xml(resp.text)
             for paper in fetched:
                 self.db.cache_paper(paper)
@@ -335,17 +296,44 @@ class LiteratureClient:
                 if papers:
                     return "pubmed", _strip_full_text(papers[0])
 
+            check_cancel_signal(self._cancel_signal, "Crossref request cancelled.")
             encoded_doi = quote(clean_id, safe="")
             cr_resp = client.get(f"{CROSSREF_WORKS_URL}{encoded_doi}")
             if cr_resp.status_code == 404:
                 return None
             cr_resp.raise_for_status()
+            check_response_size(
+                cr_resp, max_bytes=MAX_JSON_RESPONSE_BYTES, label="Crossref JSON response"
+            )
             cr_payload = cr_resp.json()
             if not isinstance(cr_payload, dict):
                 return None
             paper = _parse_crossref_work(cr_payload, clean_id)
             self.db.cache_paper(paper)
             return "crossref", _strip_full_text(paper)
+
+    def _hydrate_direct_pmcid_paper(
+        self,
+        client: httpx.Client,
+        fallback_paper: PaperRecord,
+    ) -> PaperRecord:
+        """Reuse existing cached metadata or hydrate full PubMed metadata for a direct PMCID."""
+        pmid = str(fallback_paper.get("pmid") or "").strip() or None
+        doi = str(fallback_paper.get("doi") or "").strip() or None
+        existing = self.db.get_cached_paper(pmid=pmid, doi=doi)
+        candidate = existing or fallback_paper
+        needs_hydration = (
+            not str(candidate.get("abstract") or "").strip()
+            or not str(candidate.get("pub_types") or "").strip()
+        )
+        if pmid and needs_hydration:
+            try:
+                hydrated = self._efetch_pmids(client, [pmid], force_refresh=True)
+                if hydrated:
+                    return hydrated[0]
+            except (httpx.HTTPError, ET.ParseError, ValueError):
+                pass
+        return candidate
 
     def fetch_full_text(
         self,
@@ -361,7 +349,8 @@ class LiteratureClient:
         Returns a structured dictionary with status in {'ok', 'unavailable', 'not_found'}.
         Raises ValueError if the identifier is not recognized.
         """
-        direct_pmcid = parse_pmcid(identifier)
+        parsed_id = parse_identifier(identifier)
+        direct_pmcid = None if parsed_id is not None else parse_pmcid(identifier)
         paper: PaperRecord | None = None
         pmcid = direct_pmcid or ""
         fetched_source: PaperSource | None = None
@@ -372,18 +361,13 @@ class LiteratureClient:
                 paper = cached
                 existing_ft = str(cached.get("full_text") or "").strip()
                 if existing_ft:
-                    text_out, truncated, total_chars = _format_full_text(existing_ft, max_chars)
-                    return {
-                        "status": "ok",
-                        "source": "local_cache",
-                        "pmcid": direct_pmcid,
-                        "pmc_url": canonical_pmc_url(direct_pmcid),
-                        "char_count": len(text_out),
-                        "full_text_total_chars": total_chars,
-                        "full_text_truncated": truncated,
-                        "paper": _strip_full_text(cached),
-                        "full_text": text_out,
-                    }
+                    return build_full_text_ok_payload(
+                        source="local_cache",
+                        pmcid=direct_pmcid,
+                        full_text=existing_ft,
+                        max_chars=max_chars,
+                        paper=_strip_full_text(cached),
+                    )
         else:
             fetched = self.fetch_paper(identifier)
             if fetched is None:
@@ -397,26 +381,22 @@ class LiteratureClient:
             pmcid = _normalize_pmcid(str(paper.get("pmcid") or ""))
             existing_ft = str(paper.get("full_text") or "").strip()
             if existing_ft:
-                text_out, truncated, total_chars = _format_full_text(existing_ft, max_chars)
-                return {
-                    "status": "ok",
-                    "source": "local_cache",
-                    "pmcid": pmcid,
-                    "pmc_url": canonical_pmc_url(pmcid) if pmcid else "",
-                    "char_count": len(text_out),
-                    "full_text_total_chars": total_chars,
-                    "full_text_truncated": truncated,
-                    "paper": _strip_full_text(paper),
-                    "full_text": text_out,
-                }
+                return build_full_text_ok_payload(
+                    source="local_cache",
+                    pmcid=pmcid,
+                    full_text=existing_ft,
+                    max_chars=max_chars,
+                    paper=_strip_full_text(paper),
+                )
 
         with self._client() as client:
-            # Refresh stale pre-PMCID cache rows once; skip if we just fetched fresh PubMed XML.
+            # Refresh stale pre-PMCID cache rows at most once per cooldown window.
             if (
                 not pmcid
                 and fetched_source == "local_cache"
                 and paper is not None
                 and paper.get("pmid")
+                and should_refresh_missing_pmcid(paper)
             ):
                 refreshed = self._efetch_pmids(
                     client,
@@ -451,12 +431,16 @@ class LiteratureClient:
                     }
                 ),
             )
-            full_text = parse_pmc_full_text_xml(resp.text)
+            check_response_size(resp, max_bytes=MAX_PMC_XML_BYTES, label="PMC XML response")
+            pmc_root = parse_xml_safely(resp.text, max_bytes=MAX_PMC_XML_BYTES, label="PMC XML")
+            full_text = parse_pmc_full_text_root(pmc_root)
 
             if paper is None:
-                paper = _parse_pmc_metadata_fallback(
-                    resp.text, pmcid, has_pmc_full_text=bool(full_text)
+                fallback_paper = parse_pmc_metadata_fallback_root(
+                    pmc_root, pmcid, has_pmc_full_text=bool(full_text)
                 )
+                if fallback_paper is not None:
+                    paper = self._hydrate_direct_pmcid_paper(client, fallback_paper)
 
             if not full_text:
                 if paper is None:
@@ -479,16 +463,18 @@ class LiteratureClient:
 
             if paper is not None:
                 self.db.cache_paper({**paper, "pmcid": pmcid, "full_text": full_text})
+                merged = self.db.get_cached_paper(
+                    pmid=(paper.get("pmid") or None),
+                    doi=(paper.get("doi") or None),
+                    pmcid=pmcid,
+                )
+                if merged is not None:
+                    paper = merged
 
-            text_out, truncated, total_chars = _format_full_text(full_text, max_chars)
-            return {
-                "status": "ok",
-                "source": "pmc",
-                "pmcid": pmcid,
-                "pmc_url": canonical_pmc_url(pmcid),
-                "char_count": len(text_out),
-                "full_text_total_chars": total_chars,
-                "full_text_truncated": truncated,
-                "paper": _strip_full_text(paper) if paper is not None else None,
-                "full_text": text_out,
-            }
+            return build_full_text_ok_payload(
+                source="pmc",
+                pmcid=pmcid,
+                full_text=full_text,
+                max_chars=max_chars,
+                paper=_strip_full_text(paper) if paper is not None else None,
+            )

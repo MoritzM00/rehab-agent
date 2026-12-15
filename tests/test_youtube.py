@@ -316,7 +316,11 @@ def test_youtube_missing_key_oembed_fallback_and_unavailable_transcript(tmp_path
         if "youtube.com/oembed" in str(request.url):
             return httpx.Response(
                 200,
-                json={"title": "E3 Rehab Scapular Exercises", "author_name": "E3 Rehab"},
+                json={
+                    "title": "E3 Rehab Scapular Exercises",
+                    "author_name": "E3 Rehab",
+                    "author_url": "https://www.youtube.com/@E3Rehab",
+                },
             )
         return httpx.Response(404)
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
@@ -9,216 +10,41 @@ from urllib.parse import urlparse
 
 import httpx
 
+from rehab_agent.clients.http_utils import MAX_PUBMED_XML_BYTES, parse_xml_safely
+from rehab_agent.clients.pmc_parser import (
+    MAX_PMC_RECURSION_DEPTH,
+    _extract_pmc_blocks,
+    _local_tag,
+    _normalize_pmcid,
+    _parse_pmc_metadata_fallback,
+    canonical_pmc_url,
+    parse_pmc_full_text_root,
+    parse_pmc_full_text_xml,
+    parse_pmc_metadata_fallback_root,
+)
 from rehab_agent.storage.models import PaperRecord
 from rehab_agent.utils.identifiers import canonical_paper_url
+
+__all__ = [
+    "MAX_PMC_RECURSION_DEPTH",
+    "MAX_RETRY_AFTER_SECONDS",
+    "_extract_pmc_blocks",
+    "_normalize_pmcid",
+    "_parse_crossref_work",
+    "_parse_pmc_metadata_fallback",
+    "_parse_retry_after",
+    "_safe_http_url",
+    "_strip_full_text",
+    "canonical_pmc_url",
+    "parse_pmc_full_text_root",
+    "parse_pmc_full_text_xml",
+    "parse_pmc_metadata_fallback_root",
+    "parse_pubmed_xml",
+]
 
 MAX_RETRY_AFTER_SECONDS = 5.0
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
-
-
-def canonical_pmc_url(pmcid: str) -> str:
-    """Return the canonical PubMed Central article URL for a PMCID."""
-    return f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid.upper()}/"
-
-
-def _normalize_pmcid(raw: str) -> str:
-    cleaned = raw.strip().upper()
-    if not cleaned:
-        return ""
-    if cleaned.startswith("PMC"):
-        return cleaned
-    if cleaned.isdigit():
-        return f"PMC{cleaned}"
-    return cleaned
-
-
-def _local_tag(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
-
-
-def _collapse_ws(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def _format_table_wrap(table_wrap: ET.Element) -> str:
-    lines: list[str] = []
-    label = ""
-    caption = ""
-    for child in table_wrap:
-        tag = _local_tag(child.tag)
-        if tag == "label":
-            label = _collapse_ws("".join(child.itertext()))
-        elif tag == "caption":
-            caption = _collapse_ws("".join(child.itertext()))
-    header_parts = [p for p in (label, caption) if p]
-    if header_parts:
-        lines.append(f"**{': '.join(header_parts)}**")
-
-    for tr in table_wrap.iter():
-        if _local_tag(tr.tag) != "tr":
-            continue
-        cells = [
-            _collapse_ws("".join(cell.itertext()))
-            for cell in tr
-            if _local_tag(cell.tag) in ("th", "td")
-        ]
-        if any(cells):
-            lines.append("| " + " | ".join(cells) + " |")
-    return "\n".join(lines)
-
-
-def _extract_pmc_blocks(elem: ET.Element, *, depth: int = 2) -> list[str]:
-    blocks: list[str] = []
-    for child in elem:
-        tag = _local_tag(child.tag)
-        if tag == "title":
-            title = _collapse_ws("".join(child.itertext()))
-            if title:
-                prefix = "#" * min(depth, 4)
-                blocks.append(f"{prefix} {title}")
-        elif tag == "p":
-            # Render any inline table-wrap children separately to avoid garbled cell dumps.
-            inline_tables: list[str] = []
-            text_pieces: list[str] = []
-            if child.text:
-                text_pieces.append(child.text)
-            for sub in child:
-                if _local_tag(sub.tag) == "table-wrap":
-                    formatted = _format_table_wrap(sub)
-                    if formatted:
-                        inline_tables.append(formatted)
-                    if text_pieces and not text_pieces[-1].endswith((" ", "\n", "\t")):
-                        text_pieces.append(" ")
-                else:
-                    text_pieces.append("".join(sub.itertext()))
-                if sub.tail:
-                    text_pieces.append(sub.tail)
-            paragraph = _collapse_ws("".join(text_pieces))
-            if paragraph:
-                blocks.append(paragraph)
-            blocks.extend(inline_tables)
-        elif tag == "list":
-            items: list[str] = []
-            for item in child:
-                if _local_tag(item.tag) == "list-item":
-                    item_text = _collapse_ws("".join(item.itertext()))
-                    if item_text:
-                        items.append(f"- {item_text}")
-            if items:
-                blocks.append("\n".join(items))
-        elif tag == "table-wrap":
-            formatted = _format_table_wrap(child)
-            if formatted:
-                blocks.append(formatted)
-        elif tag in ("sec", "boxed-text", "app", "app-group"):
-            blocks.extend(_extract_pmc_blocks(child, depth=depth + 1))
-    return blocks
-
-
-def parse_pmc_full_text_xml(xml_text: str) -> str:
-    """Parse PubMed Central (PMC) JATS XML into clean section-headed Markdown/plain text.
-
-    Extracts ``<body>`` (including ``<boxed-text>`` callouts) plus any ``<back>/<app-group>``
-    appendices where rehab protocols frequently appear, while excluding ``<ref-list>``.
-    Returns an empty string when the XML contains no article content (for example, when
-    a publisher restricts PMC XML full-text downloads).
-    """
-    root = ET.fromstring(xml_text)
-    body: ET.Element | None = None
-    app_groups: list[ET.Element] = []
-    for elem in root.iter():
-        tag = _local_tag(elem.tag)
-        if tag == "body" and body is None:
-            body = elem
-        elif tag == "back":
-            for back_child in elem:
-                if _local_tag(back_child.tag) == "app-group":
-                    app_groups.append(back_child)
-
-    blocks: list[str] = []
-    if body is not None:
-        blocks.extend(_extract_pmc_blocks(body, depth=2))
-    for app_group in app_groups:
-        blocks.extend(_extract_pmc_blocks(app_group, depth=2))
-    return "\n\n".join(blocks).strip()
-
-
-def _parse_pmc_metadata_fallback(
-    xml_text: str,
-    pmcid: str,
-    *,
-    has_pmc_full_text: bool = True,
-) -> PaperRecord | None:
-    """Extract minimal metadata from PMC JATS ``<front>/<article-meta>``."""
-    root = ET.fromstring(xml_text)
-    front: ET.Element | None = None
-    for elem in root.iter():
-        if _local_tag(elem.tag) == "front":
-            front = elem
-            break
-    if front is None:
-        return None
-
-    article_meta: ET.Element | None = None
-    journal_meta: ET.Element | None = None
-    for child in front:
-        tag = _local_tag(child.tag)
-        if tag == "article-meta" and article_meta is None:
-            article_meta = child
-        elif tag == "journal-meta" and journal_meta is None:
-            journal_meta = child
-
-    if article_meta is None:
-        return None
-
-    pmid = ""
-    doi = ""
-    title = ""
-    journal = ""
-    pub_year = ""
-
-    if journal_meta is not None:
-        for elem in journal_meta.iter():
-            if _local_tag(elem.tag) == "journal-title":
-                journal = _collapse_ws("".join(elem.itertext()))
-                if journal:
-                    break
-
-    for elem in article_meta.iter():
-        tag = _local_tag(elem.tag)
-        if tag == "article-id":
-            id_type = (elem.attrib.get("pub-id-type") or "").strip().lower()
-            val = (elem.text or "").strip()
-            if id_type == "pmid" and val and not pmid:
-                pmid = val
-            elif id_type == "doi" and val and not doi:
-                doi = val.lower()
-        elif tag == "article-title" and not title:
-            title = _collapse_ws("".join(elem.itertext()))
-        elif tag == "journal-title" and not journal:
-            journal = _collapse_ws("".join(elem.itertext()))
-        elif tag == "pub-date" and not pub_year:
-            for sub in elem:
-                if _local_tag(sub.tag) == "year" and sub.text and sub.text.strip():
-                    pub_year = sub.text.strip()
-                    break
-
-    if not pmid and not doi:
-        return None
-    return {
-        "pmid": pmid,
-        "doi": doi,
-        "pmcid": pmcid,
-        "has_pmc_full_text": has_pmc_full_text,
-        "title": title,
-        "authors": "",
-        "journal": journal,
-        "pub_year": pub_year,
-        "pub_types": "",
-        "abstract": "",
-        "url": canonical_paper_url(pmid=pmid or None, doi=doi or None) or canonical_pmc_url(pmcid),
-    }
 
 
 def _strip_full_text(
@@ -250,79 +76,141 @@ def _format_authors(author_names: list[str], *, max_authors: int = 3) -> str:
     return ", ".join(author_names)
 
 
+def _extract_year(raw: str) -> str:
+    cleaned = raw.strip()
+    if len(cleaned) > 4:
+        year_match = re.search(r"\b(19|20)\d{2}\b", cleaned)
+        if year_match:
+            return year_match.group(0)
+    return cleaned
+
+
+def _extract_author_names(authors: list[ET.Element]) -> str:
+    names: list[str] = []
+    for author in authors:
+        last = (author.findtext("LastName") or "").strip()
+        initials = (author.findtext("Initials") or "").strip()
+        collective = (author.findtext("CollectiveName") or "").strip()
+        if last:
+            names.append(f"{last} {initials}".strip())
+        elif collective:
+            names.append(collective)
+    return _format_authors(names)
+
+
+def _extract_abstract(elems: list[ET.Element]) -> str:
+    parts: list[str] = []
+    for ab in elems:
+        text = "".join(ab.itertext()).strip()
+        if not text:
+            continue
+        label = (ab.attrib.get("Label") or "").strip()
+        parts.append(f"{label}: {text}" if label else text)
+    return "\n".join(parts)
+
+
+def _extract_article_ids(elems: list[ET.Element]) -> tuple[str, str]:
+    doi = ""
+    pmcid = ""
+    for aid in elems:
+        id_type = aid.attrib.get("IdType")
+        if id_type == "doi" and aid.text and not doi:
+            doi = aid.text.strip().lower()
+        elif id_type == "pmc" and aid.text and not pmcid:
+            pmcid = _normalize_pmcid(aid.text)
+    return doi, pmcid
+
+
+def _parse_pubmed_article(article: ET.Element) -> PaperRecord:
+    pmid = (article.findtext(".//MedlineCitation/PMID") or "").strip()
+    title_elem = article.find(".//Article/ArticleTitle")
+    title = "".join(title_elem.itertext()).strip() if title_elem is not None else ""
+    journal = (article.findtext(".//Article/Journal/Title") or "").strip()
+    pub_year = _extract_year(
+        article.findtext(".//Article/Journal/JournalIssue/PubDate/Year")
+        or article.findtext(".//Article/Journal/JournalIssue/PubDate/MedlineDate")
+        or ""
+    )
+    authors_str = _extract_author_names(article.findall(".//Article/AuthorList/Author"))
+    pub_types = ", ".join(
+        (pt.text or "").strip()
+        for pt in article.findall(".//Article/PublicationTypeList/PublicationType")
+        if (pt.text or "").strip()
+    )
+    abstract = _extract_abstract(article.findall(".//Article/Abstract/AbstractText"))
+    doi, pmcid = _extract_article_ids(article.findall(".//PubmedData/ArticleIdList/ArticleId"))
+    return {
+        "pmid": pmid,
+        "doi": doi,
+        "pmcid": pmcid,
+        "has_pmc_full_text": bool(pmcid),
+        "title": title,
+        "authors": authors_str,
+        "journal": journal,
+        "pub_year": pub_year,
+        "pub_types": pub_types,
+        "abstract": abstract,
+        "url": canonical_paper_url(pmid=pmid),
+    }
+
+
+def _parse_pubmed_book_article(book_article: ET.Element) -> PaperRecord:
+    doc = book_article.find("BookDocument")
+    pmid = ((doc.findtext("PMID") if doc is not None else "") or "").strip()
+    title_elem = (
+        doc.find("ArticleTitle")
+        if doc is not None and doc.find("ArticleTitle") is not None
+        else (doc.find("Book/BookTitle") if doc is not None else None)
+    )
+    title = "".join(title_elem.itertext()).strip() if title_elem is not None else ""
+    journal_elem = doc.find("Book/BookTitle") if doc is not None else None
+    journal = "".join(journal_elem.itertext()).strip() if journal_elem is not None else ""
+    pub_year = _extract_year(
+        (doc.findtext("Book/PubDate/Year") if doc is not None else None)
+        or (doc.findtext("Book/PubDate/MedlineDate") if doc is not None else None)
+        or (doc.findtext("ContributionDate/Year") if doc is not None else None)
+        or ""
+    )
+    author_elems = (
+        doc.findall("AuthorList[@Type='authors']/Author") or doc.findall("AuthorList/Author")
+        if doc is not None
+        else []
+    )
+    authors_str = _extract_author_names(author_elems)
+    pub_type_elems = doc.findall("PublicationType") if doc is not None else []
+    pub_types = ", ".join(
+        (pt.text or "").strip() for pt in pub_type_elems if (pt.text or "").strip()
+    )
+    abstract = _extract_abstract(doc.findall("Abstract/AbstractText") if doc is not None else [])
+    id_elems = book_article.findall(".//PubmedBookData/ArticleIdList/ArticleId") + (
+        doc.findall("ArticleIdList/ArticleId") if doc is not None else []
+    )
+    doi, pmcid = _extract_article_ids(id_elems)
+    return {
+        "pmid": pmid,
+        "doi": doi,
+        "pmcid": pmcid,
+        "has_pmc_full_text": bool(pmcid),
+        "title": title,
+        "authors": authors_str,
+        "journal": journal,
+        "pub_year": pub_year,
+        "pub_types": pub_types,
+        "abstract": abstract,
+        "url": canonical_paper_url(pmid=pmid, doi=doi or None),
+    }
+
+
 def parse_pubmed_xml(xml_text: str) -> list[PaperRecord]:
-    """Parse PubMed efetch XML into structured paper dictionaries."""
-    root = ET.fromstring(xml_text)
+    """Parse PubMed efetch XML (journal articles and NCBI Bookshelf/StatPearls) into papers."""
+    root = parse_xml_safely(xml_text, max_bytes=MAX_PUBMED_XML_BYTES, label="PubMed XML")
     papers: list[PaperRecord] = []
-
-    for article in root.findall(".//PubmedArticle"):
-        pmid = (article.findtext(".//MedlineCitation/PMID") or "").strip()
-        title_elem = article.find(".//Article/ArticleTitle")
-        title = "".join(title_elem.itertext()).strip() if title_elem is not None else ""
-
-        journal = (article.findtext(".//Article/Journal/Title") or "").strip()
-        pub_year = (
-            article.findtext(".//Article/Journal/JournalIssue/PubDate/Year")
-            or article.findtext(".//Article/Journal/JournalIssue/PubDate/MedlineDate")
-            or ""
-        ).strip()
-        if len(pub_year) > 4:
-            year_match = re.search(r"\b(19|20)\d{2}\b", pub_year)
-            if year_match:
-                pub_year = year_match.group(0)
-
-        author_names: list[str] = []
-        for author in article.findall(".//Article/AuthorList/Author"):
-            last = (author.findtext("LastName") or "").strip()
-            initials = (author.findtext("Initials") or "").strip()
-            collective = (author.findtext("CollectiveName") or "").strip()
-            if last:
-                author_names.append(f"{last} {initials}".strip())
-            elif collective:
-                author_names.append(collective)
-        authors_str = _format_authors(author_names)
-
-        pub_types_list = [
-            (pt.text or "").strip()
-            for pt in article.findall(".//Article/PublicationTypeList/PublicationType")
-            if (pt.text or "").strip()
-        ]
-        pub_types = ", ".join(pub_types_list)
-
-        abstract_parts: list[str] = []
-        for ab in article.findall(".//Article/Abstract/AbstractText"):
-            text = "".join(ab.itertext()).strip()
-            if not text:
-                continue
-            label = (ab.attrib.get("Label") or "").strip()
-            abstract_parts.append(f"{label}: {text}" if label else text)
-        abstract = "\n".join(abstract_parts)
-
-        doi = ""
-        pmcid = ""
-        for aid in article.findall(".//PubmedData/ArticleIdList/ArticleId"):
-            id_type = aid.attrib.get("IdType")
-            if id_type == "doi" and aid.text and not doi:
-                doi = aid.text.strip().lower()
-            elif id_type == "pmc" and aid.text and not pmcid:
-                pmcid = _normalize_pmcid(aid.text)
-
-        papers.append(
-            {
-                "pmid": pmid,
-                "doi": doi,
-                "pmcid": pmcid,
-                "has_pmc_full_text": bool(pmcid),
-                "title": title,
-                "authors": authors_str,
-                "journal": journal,
-                "pub_year": pub_year,
-                "pub_types": pub_types,
-                "abstract": abstract,
-                "url": canonical_paper_url(pmid=pmid),
-            }
-        )
-
+    for elem in root.iter():
+        tag = _local_tag(elem.tag)
+        if tag == "PubmedArticle":
+            papers.append(_parse_pubmed_article(elem))
+        elif tag == "PubmedBookArticle":
+            papers.append(_parse_pubmed_book_article(elem))
     return papers
 
 
@@ -332,7 +220,10 @@ def _safe_http_url(raw_url: object, fallback: str) -> str:
     cleaned = raw_url.strip()
     if not cleaned:
         return fallback
-    parsed = urlparse(cleaned)
+    try:
+        parsed = urlparse(cleaned)
+    except ValueError:
+        return fallback
     if parsed.scheme.lower() in {"http", "https"} and parsed.netloc:
         return cleaned
     return fallback
@@ -344,17 +235,23 @@ def _parse_crossref_work(payload: Mapping[str, object], doi: str) -> PaperRecord
 
     raw_titles = msg.get("title")
     titles = raw_titles if isinstance(raw_titles, list) else []
-    title = str(titles[0]) if titles else ""
+    title = str(titles[0]) if titles and titles[0] is not None else ""
 
     raw_journals = msg.get("container-title")
     journals = raw_journals if isinstance(raw_journals, list) else []
-    journal = str(journals[0]) if journals else ""
+    journal = str(journals[0]) if journals and journals[0] is not None else ""
 
     pub_year = ""
     for date_key in ("published-print", "published-online", "issued", "created"):
         date_obj = msg.get(date_key)
         parts = date_obj.get("date-parts") if isinstance(date_obj, Mapping) else None
-        if isinstance(parts, list) and parts and isinstance(parts[0], list) and parts[0]:
+        if (
+            isinstance(parts, list)
+            and parts
+            and isinstance(parts[0], list)
+            and parts[0]
+            and parts[0][0] is not None
+        ):
             pub_year = str(parts[0][0])
             break
 
@@ -392,6 +289,6 @@ def _parse_retry_after(response: httpx.Response) -> float | None:
         seconds = float(raw.strip())
     except ValueError:
         return None
-    if seconds < 0:
+    if not math.isfinite(seconds) or seconds < 0:
         return None
     return min(seconds, MAX_RETRY_AFTER_SECONDS)
