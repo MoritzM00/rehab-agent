@@ -22,20 +22,20 @@ Separated **personal clinical history** (`rehab.db`) from **reusable, patient-ag
 - **Strict Citation Grounding:** Both `save_topic_kb` and `save_rehab_plan` reject any unverified or invented PMID/DOI not present in local cache.
 - **Upgraded CLI & REPL:** `Typer` offline inspection subcommands (`context`, `kb [slug]`, `sessions`, `usage`, `traces`), `prompt_toolkit` Tab completion, multi-line input (`Alt+Enter` / `Ctrl+J`), private `0600` history, live status toolbar, and flicker-free Rich Markdown streaming.
 
-### Planned KB Enhancements *(Future)*
-- **Fast Full-Text Retrieval:** Add SQLite **FTS5** (BM25 search across Topic KBs, cached abstracts, and video transcripts) as local knowledge grows, plus optional local embeddings later.
-- **Structured Exercise Cards:** Reusable per-exercise cards (target tissue, cues, regressions/progressions, linked studies, and timestamped demos) alongside condition-level Topic KBs.
-
 ---
 
-## V3 — Curated YouTube Research & Citation Verification *(Implemented)*
+## V3 — Curated YouTube, Researcher & Local Web UI *(Implemented)*
 - **Trusted Channel Allowlist:** Local SQLite `trusted_channels` table pre-seeded with **E3 Rehab** (`@E3Rehab`), **Jeff Nippard** (`@JeffNippard`), **Squat University** (`@SquatUniversity`), and **The Kneesovertoesguy** (`@TheKneesovertoesguy`), customizable via `rehab-agent channels` and `/channels`.
 - **Video Search & Deep Inspection (`tools/youtube.py`):**
   - `list_trusted_youtube_channels()` — inspects the user's configured allowlist.
-  - `search_youtube(query, preferred_channels, trusted_only, max_results)` — searches trusted channels first before broadening, caching metadata locally in `video_cache`.
+  - `search_youtube(query, preferred_channels, trusted_only, max_results)` — searches trusted channels first before broadening, caching metadata locally in `video_cache` (with keyless oEmbed fallback when API quota is unavailable).
   - `get_youtube_video(video_url_or_id, include_transcript, verify_citations)` — extracts metadata, clickable timestamped chapters, and English transcripts (`youtube-transcript-api`).
 - **Automatic Description Citation Verification:** Parses PubMed URLs, PMIDs, and DOIs linked in video descriptions and cross-checks them against PubMed/Crossref into `paper_cache`.
-- **Topic KB & Plan Grounding:** Verified `YT:<video_id>` citations link directly into `kb_videos`, `plan_videos`, deterministic KB `## Verified Sources` footers, and Pillar 2 exercise demos.
+- **Stateless Researcher Sub-Agent & PMC Full-Text (`tools/research.py`, `tools/literature.py`):** Delegates deep PubMed/PMC open-access full-text reading (`fetch_paper_full_text`) and YouTube synthesis to an isolated, anonymized sub-agent (optionally using `GEMINI_RESEARCH_MODEL_ID`) with tool-budget/cancellation guards and nested trace/token reporting.
+- **Structured Exercise Cards (`exercise_cards`, `tools/exercises.py`):** Reusable, patient-agnostic exercise sheets storing aliases, target tissues, execution cues, regressions/progressions, precautions, linked studies, and verified timestamped YouTube demos (`&t=...s`), inspectable via `rehab-agent exercises` and `/exercises`.
+- **Unified SQLite FTS5 Search (`knowledge_fts`):** Offline BM25 full-text search across Topic KBs, Exercise Cards, cached video titles/chapters/descriptions, and cached papers (`search_local_knowledge`, `rehab-agent search`, `/search`, and `rehab-agent kb --reindex`).
+- **Scoped Local Reset (`rehab-agent reset`):** Dry-run previewed resets for personal memory/sessions/traces (default), plus Topic KBs & Exercise Cards (`--include-kb`), or all local data with default channel re-seeding (`--all`).
+- **Local Web UI (`rehab-agent web`, `src/rehab_agent/web/`):** Local FastAPI + SSE browser chat interface sharing `data/` live with the CLI, featuring streaming Markdown & collapsible Coach/Researcher tool cards, zero-token offline slash commands, and strict localhost security headers/Host/Origin validation.
 
 ---
 
@@ -50,4 +50,4 @@ Separated **personal clinical history** (`rehab.db`) from **reusable, patient-ag
 - **Local Model & Hybrid Routing:** One-line `.env` toggle for local **Ollama** models (via Strands' native Ollama provider), or hybrid routing (local model for personal check-ins, frontier API for literature/YouTube synthesis).
 - **Pre-API PII Redaction:** Lightweight local scanner warning or redacting personal identifiers (names, DOBs, clinic names) before external model or search calls.
 - **OpenTelemetry Tracing Upgrade:** Optional `.env` toggle exporting Strands' native OTel spans to a local dashboard (**Arize Phoenix** or **MLflow**).
-- **Lightweight Local Web UI:** Local FastAPI or Streamlit interface rendering 2-pillar rehab plans, longitudinal pain charts, a Topic KB browser, and clickable PubMed/YouTube sources.
+- **Optional Local Semantic Search & Web Visualizations:** Optional local embeddings alongside FTS5, plus longitudinal pain-trend charts and a dedicated Topic KB / Exercise Card browser inside the local Web UI.

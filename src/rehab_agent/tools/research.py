@@ -6,11 +6,11 @@ import inspect
 import re
 import threading
 from collections.abc import Callable, Sequence
-from typing import Any, Protocol
+from typing import Protocol, cast
 
 import httpx
 from strands import Agent, tool
-from strands.hooks.registry import HookCallback, HookProvider
+from strands.hooks.registry import BaseHookEvent, HookCallback, HookProvider
 from strands.models.gemini import GeminiModel
 from strands.tools.decorator import DecoratedFunctionTool
 
@@ -53,7 +53,11 @@ _UNSAFE_REF_RE = re.compile(r"[\r\n<>]")
 class ResearchAgentCallable(Protocol):
     """Minimal callable contract satisfied by Strands Agent and offline test doubles."""
 
-    def __call__(self, prompt: str, **kwargs: Any) -> object: ...
+    def __call__(self, prompt: str) -> object: ...
+
+
+class _ConfigurableResearcherCallable(Protocol):
+    def __call__(self, prompt: str, **kwargs: object) -> object: ...
 
 
 ResearchToolList = list[DecoratedFunctionTool[..., str]]
@@ -78,7 +82,9 @@ def _invoke_researcher(
             call_kwargs["limits"] = {"turns": max_turns}
     except (TypeError, ValueError):
         pass
-    return researcher(prompt, **call_kwargs)
+    if call_kwargs:
+        return cast(_ConfigurableResearcherCallable, researcher)(prompt, **call_kwargs)
+    return researcher(prompt)
 
 
 def _validate_user_reference(raw: str) -> str | None:
@@ -147,7 +153,7 @@ def create_research_agent(
         model_id=settings.research_model_id,
         params={"temperature": 0.2},
     )
-    agent_hooks: list[HookProvider | HookCallback[Any]] = list(hooks) if hooks else []
+    agent_hooks: list[HookProvider | HookCallback[BaseHookEvent]] = list(hooks) if hooks else []
     return Agent(
         model=model,
         tools=list(tools),

@@ -75,7 +75,9 @@ def test_simple_trace_hook_writes_jsonl_and_summarizes_usage(tmp_path: Path) -> 
     ]
     assert events[1]["tool_name"] == "search_pubmed"
     assert events[2]["duration_ms"] == 345.0
-    assert events[3]["usage"]["total_tokens"] == 1550
+    usage = events[3]["usage"]
+    assert isinstance(usage, dict)
+    assert usage["total_tokens"] == 1550
     assert events[3]["cycles"] == 2
     assert (hook.trace_file.stat().st_mode & 0o777) == 0o600
     assert "search_pubmed" in console.export_text()

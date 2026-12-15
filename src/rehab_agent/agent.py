@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Sequence
 
 from rich.console import Console
 from strands import Agent
 from strands.models.gemini import GeminiModel
 from strands.session.file_session_manager import FileSessionManager
+from strands.tools.decorator import DecoratedFunctionTool
 
 from rehab_agent.clients.literature import LiteratureClient
 from rehab_agent.config import Settings
@@ -65,7 +65,7 @@ def create_rehab_agent(
     kb = TopicKnowledgeBase(db, settings.kb_dir)
     lit_client = LiteratureClient(db, ncbi_email=settings.ncbi_email)
 
-    tools: list[Any] = [
+    tools: Sequence[DecoratedFunctionTool[..., str]] = (
         *create_memory_tools(db),
         *create_kb_tools(kb, read_only=True),
         *create_exercise_tools(db),
@@ -82,11 +82,11 @@ def create_rehab_agent(
             literature_client=lit_client,
             parent_trace_hook=trace_hook,
         ),
-    ]
+    )
 
     agent = Agent(
         model=model,
-        tools=tools,
+        tools=list(tools),
         system_prompt=SYSTEM_PROMPT,
         session_manager=session_manager,
         agent_id="rehab_agent",

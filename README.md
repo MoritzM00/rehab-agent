@@ -91,11 +91,11 @@ Every rehab plan is structured around two connected pillars so you always unders
 
 ## Key Capabilities
 
-- **Durable Compound Memory (`data/rehab.db`):** SQLite schema with versioned migrations storing conditions, versioned plans, pain/symptom check-ins, cached papers, cached YouTube transcripts/chapters, and trusted channels.
+- **Durable Compound Memory (`data/rehab.db`):** SQLite schema with versioned migrations storing conditions, versioned plans, pain/symptom check-ins, Exercise Cards (`exercise_cards`), cached papers & YouTube transcripts/chapters, trusted channels, and unified BM25 FTS5 search (`knowledge_fts`).
 - **Verified Topic Knowledge Bases (`data/kb/*.md`):** Patient-agnostic Markdown briefs with deterministic Python-rendered YAML frontmatter, evidence tiers (`clinical_practice_guideline`, `systematic_review_or_meta_analysis`, etc.), staleness alerts, and verified source footers.
 - **PubMed + Crossref Verification:** Free NCBI PubMed E-utilities search prioritizing clinical guidelines & systematic reviews, with PMID/DOI verification and Crossref fallback—all cached locally.
 - **Curated YouTube Research & Exercise Demos:** Prioritizes your local allowlist of trusted rehab channels (pre-seeded with **E3 Rehab**, **Jeff Nippard**, **Squat University**, and **The Kneesovertoesguy**), extracts timestamped chapters and transcripts, and automatically cross-checks PubMed/DOI citations linked in video descriptions.
-- **Polished Terminal Experience:** Built with `prompt_toolkit`, `Rich`, and `Typer`—featuring live Markdown streaming, Tab completion for slash commands and saved sessions, multi-line input (`Alt+Enter` / `Ctrl+J`), and a live status bar displaying model, context size, and cumulative token usage.
+- **Polished Terminal Experience:** Built with `prompt_toolkit`, `Rich`, and `Typer`—featuring live Markdown streaming, Tab completion for slash commands, saved sessions, `/kb` & `/exercises` slugs, and `/channels` subcommands, multi-line input (`Alt+Enter` / `Ctrl+J`), and a live status bar displaying model, context size, and cumulative token usage.
 - **Built-In Observability:** Live CLI tool-call trace stream plus local JSONL traces (`data/traces/`) and offline token/cost inspection commands.
 
 ---
@@ -150,7 +150,7 @@ Run `uv run rehab-agent --help` for full flags. Every inspection command below w
 | Command | Offline | Description |
 | :--- | :---: | :--- |
 | `uv run rehab-agent` *(or `chat`)* | No | Launch or resume an interactive chat (`-s/--session <name>`, `--no-trace-output`) |
-| `uv run rehab-agent web` | No | Launch the local FastAPI web chat UI on `127.0.0.1:8000` (`--port`, `-s/--session`, `--no-open`) |
+| `uv run rehab-agent web` | Partial | Launch the local FastAPI web chat UI on `127.0.0.1:8000` (`--host`, `--port`, `-s/--session`, `--no-open`); slash commands & history work offline without an API key |
 | `uv run rehab-agent context` | Yes | Print saved diagnoses, doctor precautions, latest plans, and recent check-ins |
 | `uv run rehab-agent kb [slug]` | Yes | List saved Topic Knowledge Bases with freshness status, render one topic, or rebuild FTS5 (`--reindex`) |
 | `uv run rehab-agent exercises [slug]` | Yes | List saved Exercise Cards (`--area <area>`), or inspect one card with cues & verified video links |
@@ -163,15 +163,15 @@ Run `uv run rehab-agent --help` for full flags. Every inspection command below w
 
 ### Interactive Slash Commands
 
-Inside the REPL, press **`Tab`** to autocomplete commands or session names, and **`Alt+Enter`** or **`Ctrl+J`** to insert a newline:
+Inside the REPL, press **`Tab`** to autocomplete slash commands, saved sessions, `/kb` & `/exercises` slugs, and `/channels` subcommands, and **`Alt+Enter`** or **`Ctrl+J`** to insert a newline:
 
 | Command | Action |
 | :--- | :--- |
 | `/context` | View saved conditions, latest plans, and recent check-ins |
-| `/kb [slug]` | List Topic Knowledge Base Markdown files with freshness, or open one topic brief |
-| `/exercises [slug]` | List saved Exercise Cards, or view a single exercise card with cues and demo videos |
+| `/kb [slug]` | List Topic Knowledge Base Markdown files with freshness, or open one topic brief (Tab-completed) |
+| `/exercises [slug]` | List saved Exercise Cards, or view a single exercise card with cues and demo videos (Tab-completed) |
 | `/search <query>` | Search local Topic KBs, Exercise Cards, cached video chapters, and cached papers (FTS5) |
-| `/channels [list\|add\|remove]` | View or edit your trusted YouTube channel allowlist (e.g., `/channels add "Barbell Medicine" @BarbellMedicine`) |
+| `/channels [list\|add\|remove]` | View or edit your trusted YouTube channel allowlist (e.g., `/channels add "Barbell Medicine" @BarbellMedicine`, `/channels remove @BarbellMedicine`) |
 | `/usage` | Inspect per-turn and cumulative token/context usage for the current session |
 | `/traces` | View recent tool calls and durations from the current session trace |
 | `/sessions` | List saved local conversation sessions |
@@ -187,7 +187,7 @@ All personal rehab history stays on your machine under `./data/` (git-ignored, c
 
 ```text
 data/
-├── rehab.db          # SQLite: conditions, versioned plans, check-ins, paper/video caches, trusted channels
+├── rehab.db          # SQLite: conditions, versioned plans, check-ins, exercise_cards, paper/video caches, trusted channels, knowledge_fts (FTS5)
 ├── kb/               # Patient-agnostic verified Topic Knowledge Bases (*.md)
 ├── sessions/         # Local Strands conversation state (FileSessionManager)
 ├── traces/           # Structured JSONL tool-call & token-usage logs (trace_<session>.jsonl)
