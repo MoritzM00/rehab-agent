@@ -63,13 +63,11 @@ def upsert_condition_in_conn(
         if existing_row is None:
             raise ValueError(f"Condition ID {condition_id} not found.")
         clean_side = (
-            (side.strip().lower() or "unspecified")
-            if side is not None
-            else str(existing_row["side"])
+            side.strip().lower() if side is not None and side.strip() else str(existing_row["side"])
         )
         clean_status = (
-            (status.strip().lower() or "active")
-            if status is not None
+            status.strip().lower()
+            if status is not None and status.strip()
             else str(existing_row["status"])
         )
         _validate_side_and_status(clean_side, clean_status, side, status)
@@ -79,7 +77,7 @@ def upsert_condition_in_conn(
         )
         clean_precautions = (
             doctor_precautions.strip()
-            if doctor_precautions is not None
+            if doctor_precautions is not None and doctor_precautions.strip()
             else str(existing_row["doctor_precautions"])
         )
         clean_equipment = (
@@ -183,8 +181,10 @@ def add_checkin_in_conn(
 ) -> CheckinRecord:
     """Log a workout or symptom check-in for an existing condition."""
     for label, score in (("pain_during", pain_during), ("pain_24h", pain_24h)):
-        if isinstance(score, bool) or (score is not None and not (0 <= score <= 10)):
-            raise ValueError(f"{label} must be between 0 and 10 (got {score}).")
+        if score is not None and (
+            isinstance(score, bool) or not isinstance(score, int) or not (0 <= score <= 10)
+        ):
+            raise ValueError(f"{label} must be an integer between 0 and 10 (got {score}).")
 
     now = utc_now()
     require_condition(conn, condition_id)

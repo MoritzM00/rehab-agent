@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 
 import httpx
 from strands import tool
@@ -23,6 +24,7 @@ def create_youtube_tools(
     transcript_fetcher: TranscriptFetcher | None = None,
     client: YouTubeClient | None = None,
     search_only: bool = False,
+    cancel_signal: threading.Event | None = None,
 ) -> list[DecoratedFunctionTool[..., str]]:
     """Build Strands @tool functions for trusted-channel YouTube search and video inspection."""
     yt_client = client or YouTubeClient(
@@ -31,6 +33,7 @@ def create_youtube_tools(
         literature_client=literature_client,
         http_client=http_client,
         transcript_fetcher=transcript_fetcher,
+        cancel_signal=cancel_signal,
     )
 
     @tool

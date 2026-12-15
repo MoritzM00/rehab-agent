@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
+from urllib.parse import urlparse
 
 import httpx
 import requests
 from requests.adapters import HTTPAdapter
 from youtube_transcript_api import YouTubeTranscriptApi
 
+from rehab_agent.clients.http_utils import MAX_JSON_RESPONSE_BYTES, check_response_size
 from rehab_agent.storage.models import (
     PaperRecord,
     PaperSource,
@@ -29,6 +31,7 @@ from rehab_agent.utils.identifiers import (
 DEFAULT_TRANSCRIPT_LANGUAGES: tuple[str, ...] = ("en", "en-US", "en-GB")
 DEFAULT_TRANSCRIPT_TIMEOUT_SECONDS = 15.0
 MAX_SEARCH_CHAPTERS = 20
+MAX_CHAPTER_LINE_CHARS = 500
 MAX_AUTO_VERIFY_CITATIONS = 5
 DEFAULT_CITATION_ABSTRACT_CHARS = 400
 
@@ -39,18 +42,21 @@ _ISO_DURATION_RE = re.compile(
 )
 _TS_PATTERN = r"(?:\d{1,2}:)?\d{1,2}:\d{2}"
 _CHAPTER_LINE_RE = re.compile(
-    r"^\s*(?:[-*•▪▸]\s+|\d+[.)]\s+)?"
+    r"^(?:[-*•▪▸]\s+|\d+[.)]\s+)?"
     rf"[\(\[]?(?P<ts>{_TS_PATTERN})[\)\]]?"
     rf"(?:\s*(?:[-–—~]|\bto\b)\s*[\(\[]?{_TS_PATTERN}[\)\]]?)?"
-    r"\s*[-–—|:\.]*\s*(?P<title>.+?)\s*$",
+    r"\s*[-–—|:\.]*\s*(?P<title>\S.*)$",
     re.IGNORECASE,
 )
-_TRAILING_CHAPTER_LINE_RE = re.compile(
-    r"^\s*(?:[-*•▪▸]\s+)?(?P<title>.+?)\s*"
+_TRAILING_TS_SUFFIX_RE = re.compile(
     rf"(?:[\(\[](?P<ts_wrapped>{_TS_PATTERN})[\)\]]"
-    rf"|[-–—|]\s*(?P<ts_sep>{_TS_PATTERN}))\s*$"
+    rf"|[-–—|]\s*(?P<ts_sep>{_TS_PATTERN}))$"
 )
+_LEADING_BULLET_RE = re.compile(r"^[-*•▪▸]\s+")
 _URL_SCHEME_RE = re.compile(r"https?://", re.IGNORECASE)
+_YT_CHANNEL_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
+_YT_HANDLE_RE = re.compile(r"^@[A-Za-z0-9_.-]{2,64}$")
+_YT_AUTHOR_HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com"})
 
 
 class _TimeoutHTTPAdapter(HTTPAdapter):
@@ -81,7 +87,8 @@ class _TimeoutHTTPAdapter(HTTPAdapter):
 
 
 def json_dict(resp: httpx.Response) -> dict[str, object]:
-    """Decode a JSON HTTP response as a dict, returning ``{}`` for non-object payloads."""
+    """Decode a JSON HTTP response as a dict, enforcing size limits and null safety."""
+    check_response_size(resp, max_bytes=MAX_JSON_RESPONSE_BYTES, label="YouTube JSON response")
     data = resp.json()
     return data if isinstance(data, dict) else {}
 
@@ -164,18 +171,25 @@ def parse_chapters_from_description(
     chapters: list[VideoChapter] = []
     seen_seconds: set[int] = set()
     for line in description.splitlines():
+        if len(line) > MAX_CHAPTER_LINE_CHARS:
+            continue
+        stripped = line.strip()
+        if not stripped:
+            continue
         ts = ""
         title = ""
-        leading = _CHAPTER_LINE_RE.match(line)
+        leading = _CHAPTER_LINE_RE.match(stripped)
         if leading:
             ts = leading.group("ts")
             title = leading.group("title").strip()
         else:
-            trailing = _TRAILING_CHAPTER_LINE_RE.match(line)
+            tail_start = max(0, len(stripped) - 24)
+            trailing = _TRAILING_TS_SUFFIX_RE.search(stripped, tail_start)
             if not trailing:
                 continue
             ts = trailing.group("ts_wrapped") or trailing.group("ts_sep") or ""
-            title = trailing.group("title").strip().rstrip("-–—|:").strip()
+            raw_title = _LEADING_BULLET_RE.sub("", stripped[: trailing.start()].strip())
+            title = raw_title.rstrip("-–—|:").strip()
 
         if not title or not ts or _URL_SCHEME_RE.search(title):
             continue
@@ -252,18 +266,51 @@ def parse_video_api_item(
     }
 
 
+def parse_youtube_author_url(raw_url: object) -> tuple[str, str]:
+    """Extract a validated ``(channel_id, handle)`` pair from a YouTube oEmbed ``author_url``.
+
+    Accepts ``https://www.youtube.com/channel/UC...`` and ``https://www.youtube.com/@handle``.
+    Returns ``("", "")`` for missing, malformed, non-YouTube, or non-verifiable URLs.
+    """
+    if not isinstance(raw_url, str):
+        return "", ""
+    cleaned = raw_url.strip()
+    if not cleaned:
+        return "", ""
+    try:
+        parsed = urlparse(cleaned)
+    except ValueError:
+        return "", ""
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return "", ""
+    if (parsed.hostname or "").lower() not in _YT_AUTHOR_HOSTS:
+        return "", ""
+    parts = [p for p in parsed.path.split("/") if p]
+    if len(parts) >= 2 and parts[0].lower() == "channel" and _YT_CHANNEL_ID_RE.match(parts[1]):
+        return parts[1], ""
+    if len(parts) == 1 and _YT_HANDLE_RE.match(parts[0]):
+        return "", parts[0]
+    return "", ""
+
+
 def parse_oembed_video_item(
     video_id: str,
     data: Mapping[str, object],
     *,
-    is_trusted_fn: Callable[[str], bool],
+    is_trusted_fn: Callable[[str, str], bool],
 ) -> VideoRecord:
-    """Build a minimal VideoRecord from a keyless YouTube oEmbed JSON payload."""
+    """Build a minimal VideoRecord from a keyless YouTube oEmbed JSON payload.
+
+    Trust is verified strictly against ``author_url`` (``/channel/UC...`` or ``/@handle``);
+    records without a verifiable ``author_url`` always default to ``is_trusted_channel=False``.
+    """
     channel_title = str(data.get("author_name") or "").strip()
+    channel_id, handle = parse_youtube_author_url(data.get("author_url"))
+    is_trusted = bool(channel_id or handle) and is_trusted_fn(channel_id, handle)
     return {
         "video_id": video_id,
         "title": str(data.get("title") or "").strip(),
-        "channel_id": "",
+        "channel_id": channel_id,
         "channel_title": channel_title,
         "published_at": "",
         "duration_seconds": None,
@@ -273,7 +320,7 @@ def parse_oembed_video_item(
         "transcript_language": "",
         "extracted_citations": [],
         "url": canonical_youtube_url(video_id),
-        "is_trusted_channel": is_trusted_fn(channel_title),
+        "is_trusted_channel": is_trusted,
     }
 
 
@@ -335,6 +382,7 @@ def build_video_response_payload(
     verified_citations: list[dict[str, str]],
     unverified_citations: list[str],
     skipped_citations: list[str],
+    metadata_note: str | None = None,
 ) -> dict[str, object]:
     """Assemble the structured return dictionary for ``YouTubeClient.get_video()``."""
     payload: dict[str, object] = {
@@ -365,12 +413,24 @@ def build_video_response_payload(
     if transcript_note:
         payload["transcript_note"] = transcript_note
     if skipped_citations:
-        payload["citations_note"] = (
-            f"Auto-verified the first {MAX_AUTO_VERIFY_CITATIONS} of {len(extracted)} "
-            f"extracted citations; {len(skipped_citations)} additional citation(s) were "
-            "not auto-checked (call fetch_paper_details to inspect any of them)."
-        )
-    if metadata_source == "oembed":
+        if (
+            not verified_citations
+            and not unverified_citations
+            and len(skipped_citations) == len(extracted)
+        ):
+            payload["citations_note"] = (
+                f"{len(skipped_citations)} extracted citation(s) were not auto-verified "
+                "(literature verification unavailable; call fetch_paper_details to inspect any of them)."
+            )
+        else:
+            payload["citations_note"] = (
+                f"Auto-verified the first {MAX_AUTO_VERIFY_CITATIONS} of {len(extracted)} "
+                f"extracted citations; {len(skipped_citations)} additional citation(s) were "
+                "not auto-checked (call fetch_paper_details to inspect any of them)."
+            )
+    if metadata_note:
+        payload["metadata_note"] = metadata_note
+    elif metadata_source == "oembed":
         if api_fallback_status is not None:
             payload["metadata_note"] = (
                 f"YouTube Data API returned HTTP {api_fallback_status}; fell back to keyless "

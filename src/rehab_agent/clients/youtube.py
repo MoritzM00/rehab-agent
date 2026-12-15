@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
-import re
+import threading
 from collections.abc import Generator
 from contextlib import contextmanager
 
 import httpx
 
+from rehab_agent.clients.http_utils import OperationCancelledError, check_cancel_signal
 from rehab_agent.clients.literature import LiteratureClient
+from rehab_agent.clients.youtube_channels import (
+    MAX_TRUSTED_CHANNELS_PER_SEARCH,
+    YOUTUBE_CHANNELS_URL,
+    YOUTUBE_SEARCH_URL,
+    is_trusted_oembed_author,
+    resolve_target_channels,
+    resolve_trusted_channel_id,
+)
 from rehab_agent.clients.youtube_helpers import (
     DEFAULT_CITATION_ABSTRACT_CHARS,
     DEFAULT_TRANSCRIPT_LANGUAGES,
@@ -52,6 +61,8 @@ __all__ = [
     "MAX_TRUSTED_CHANNELS_PER_SEARCH",
     "TranscriptFetcher",
     "YouTubeClient",
+    "YOUTUBE_CHANNELS_URL",
+    "YOUTUBE_SEARCH_URL",
     "fetch_youtube_transcript",
     "format_duration",
     "parse_chapters_from_description",
@@ -59,15 +70,10 @@ __all__ = [
     "truncate_text",
 ]
 
-YOUTUBE_CHANNELS_URL = "https://www.googleapis.com/youtube/v3/channels"
-YOUTUBE_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search"
 YOUTUBE_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
 YOUTUBE_OEMBED_URL = "https://www.youtube.com/oembed"
 
-MAX_TRUSTED_CHANNELS_PER_SEARCH = 4
 DEFAULT_MAX_TRANSCRIPT_CHARS = 12000
-
-_YT_CHANNEL_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
 
 
 class YouTubeClient:
@@ -81,20 +87,25 @@ class YouTubeClient:
         literature_client: LiteratureClient | None = None,
         http_client: httpx.Client | None = None,
         transcript_fetcher: TranscriptFetcher | None = None,
+        cancel_signal: threading.Event | None = None,
     ) -> None:
         self.db = db
         self.api_key = (api_key or "").strip() or None
         self.literature_client = literature_client
         self._http_client = http_client
         self._transcript_fetcher = transcript_fetcher or fetch_youtube_transcript
+        self._cancel_signal = cancel_signal
         self._headers = {"User-Agent": "rehab-agent/0.1.0"}
+
+    def _check_cancelled(self) -> None:
+        check_cancel_signal(self._cancel_signal, "YouTube request cancelled.")
 
     @contextmanager
     def _client(self) -> Generator[httpx.Client]:
         if self._http_client is not None:
             yield self._http_client
             return
-        with httpx.Client(timeout=15.0, headers=self._headers, follow_redirects=True) as client:
+        with httpx.Client(timeout=15.0, headers=self._headers, follow_redirects=False) as client:
             yield client
 
     def _require_api_key(self) -> str:
@@ -108,112 +119,17 @@ class YouTubeClient:
     def _api_headers(self) -> dict[str, str]:
         return {"X-Goog-Api-Key": self._require_api_key()}
 
-    def _lookup_channel_id_by_handle(self, client: httpx.Client, handle: str) -> str | None:
-        headers = self._api_headers()
-        clean_handle = handle.strip().lstrip("@")
-        if not clean_handle:
-            return None
-        resp = client.get(
-            YOUTUBE_CHANNELS_URL,
-            params={"part": "id,snippet", "forHandle": clean_handle},
-            headers=headers,
-        )
-        resp.raise_for_status()
-        items = dict_items(json_dict(resp))
-        if not items:
-            return None
-        return str(items[0].get("id") or "").strip() or None
-
-    def _lookup_channel_id_by_name(self, client: httpx.Client, name: str) -> str | None:
-        headers = self._api_headers()
-        clean_name = name.strip()
-        if not clean_name:
-            return None
-        resp = client.get(
-            YOUTUBE_SEARCH_URL,
-            params={"part": "snippet", "type": "channel", "q": clean_name, "maxResults": 1},
-            headers=headers,
-        )
-        resp.raise_for_status()
-        items = dict_items(json_dict(resp))
-        if not items:
-            return None
-        return str(dict_field(items[0], "id").get("channelId") or "").strip() or None
-
     def _resolve_trusted_channel_id(
         self,
         client: httpx.Client,
         channel: TrustedChannelRecord,
     ) -> str | None:
-        if channel["channel_id"]:
-            return channel["channel_id"]
-
-        resolved: str | None = None
-        if channel["handle"]:
-            resolved = self._lookup_channel_id_by_handle(client, channel["handle"])
-        if not resolved and channel["name"]:
-            resolved = self._lookup_channel_id_by_name(client, channel["name"])
-
-        if resolved:
-            self.db.upsert_trusted_channel(
-                name=channel["name"],
-                handle=channel["handle"],
-                channel_id=resolved,
-                focus=channel["focus"],
-            )
-        return resolved
-
-    def _resolve_target_channels(
-        self,
-        client: httpx.Client,
-        preferred_channels: list[str] | None,
-    ) -> list[tuple[str, str]]:
-        configured = self.db.list_trusted_channels()
-        if preferred_channels is None:
-            targets: list[tuple[str, str]] = []
-            for ch in configured[:MAX_TRUSTED_CHANNELS_PER_SEARCH]:
-                cid = self._resolve_trusted_channel_id(client, ch)
-                if cid:
-                    targets.append((ch["name"], cid))
-            return targets
-
-        targets = []
-        seen_ids: set[str] = set()
-        for raw in preferred_channels:
-            if len(targets) >= MAX_TRUSTED_CHANNELS_PER_SEARCH:
-                break
-            query_ch = raw.strip()
-            if not query_ch:
-                continue
-
-            norm_handle = query_ch if query_ch.startswith("@") else f"@{query_ch}"
-            matched = next(
-                (
-                    ch
-                    for ch in configured
-                    if ch["name"].lower() == query_ch.lower()
-                    or (ch["handle"] and ch["handle"].lower() == norm_handle.lower())
-                    or (ch["channel_id"] and ch["channel_id"] == query_ch)
-                ),
-                None,
-            )
-            if matched is not None:
-                cid = self._resolve_trusted_channel_id(client, matched)
-                label = matched["name"]
-            elif _YT_CHANNEL_ID_RE.match(query_ch):
-                cid = query_ch
-                label = query_ch
-            elif query_ch.startswith("@"):
-                cid = self._lookup_channel_id_by_handle(client, query_ch)
-                label = query_ch
-            else:
-                cid = self._lookup_channel_id_by_name(client, query_ch)
-                label = query_ch
-
-            if cid and cid not in seen_ids:
-                seen_ids.add(cid)
-                targets.append((label, cid))
-        return targets
+        return resolve_trusted_channel_id(
+            self.db,
+            client,
+            channel,
+            headers=self._api_headers(),
+        )
 
     def _search_video_ids(
         self,
@@ -223,6 +139,7 @@ class YouTubeClient:
         max_results: int,
         channel_id: str | None = None,
     ) -> list[str]:
+        self._check_cancelled()
         headers = self._api_headers()
         params: dict[str, str | int] = {
             "part": "snippet",
@@ -251,6 +168,7 @@ class YouTubeClient:
     ) -> list[VideoRecord]:
         if not video_ids:
             return []
+        self._check_cancelled()
         resp = client.get(
             YOUTUBE_VIDEOS_URL,
             params={"part": "snippet,contentDetails", "id": ",".join(video_ids)},
@@ -270,6 +188,7 @@ class YouTubeClient:
         return [by_id[v] for v in video_ids if v in by_id]
 
     def _fetch_video_oembed(self, client: httpx.Client, video_id: str) -> VideoRecord | None:
+        self._check_cancelled()
         resp = client.get(
             YOUTUBE_OEMBED_URL,
             params={"url": canonical_youtube_url(video_id), "format": "json"},
@@ -280,9 +199,10 @@ class YouTubeClient:
         record = parse_oembed_video_item(
             video_id,
             json_dict(resp),
-            is_trusted_fn=lambda title: self.db.is_trusted_channel(channel_title=title),
+            is_trusted_fn=lambda cid, handle: is_trusted_oembed_author(self.db, cid, handle),
         )
-        return self.db.cache_video(record)
+        cached = self.db.cache_video(record)
+        return {**cached, "is_trusted_channel": record["is_trusted_channel"]}
 
     def search_videos(
         self,
@@ -297,11 +217,20 @@ class YouTubeClient:
         if not clean_query:
             raise ValueError("Query cannot be empty.")
         self._require_api_key()
+        self._check_cancelled()
 
         limit = max(1, min(int(max_results), 8))
         with self._client() as client:
-            targets = self._resolve_target_channels(client, preferred_channels)
-            trusted_names = [label for label, _ in targets]
+            targets = resolve_target_channels(
+                self.db,
+                client,
+                preferred_channels,
+                headers=self._api_headers(),
+                cancel_signal=self._cancel_signal,
+            )
+            trusted_names = [t.label for t in targets if t.is_trusted]
+            all_channel_names = [t.label for t in targets]
+            all_targets_trusted = bool(targets) and all(t.is_trusted for t in targets)
             ordered_ids: list[str] = []
 
             if targets:
@@ -310,25 +239,41 @@ class YouTubeClient:
                     if len(targets) == 1
                     else max(2, (limit + len(targets) - 1) // len(targets))
                 )
-                channel_buckets = [
-                    self._search_video_ids(
-                        client,
-                        query=clean_query,
-                        max_results=per_channel,
-                        channel_id=cid,
-                    )
-                    for _, cid in targets
-                ]
+                channel_buckets: list[list[str]] = []
+                channel_errors: list[httpx.HTTPError] = []
+                for target in targets:
+                    self._check_cancelled()
+                    try:
+                        bucket = self._search_video_ids(
+                            client,
+                            query=clean_query,
+                            max_results=per_channel,
+                            channel_id=target.channel_id,
+                        )
+                    except httpx.HTTPError as exc:
+                        channel_errors.append(exc)
+                        continue
+                    channel_buckets.append(bucket)
 
+                if not channel_buckets and channel_errors:
+                    raise channel_errors[0]
                 ordered_ids = interleave_video_ids(channel_buckets, limit=limit)
 
-            search_mode = "trusted_channels" if targets else "broad"
+            if not targets:
+                search_mode = "broad"
+            elif all_targets_trusted:
+                search_mode = "trusted_channels"
+            else:
+                search_mode = "preferred_channels"
+
             if not trusted_only and len(ordered_ids) < limit:
                 broad_ids = self._search_video_ids(
                     client, query=clean_query, max_results=limit, channel_id=None
                 )
                 if ordered_ids:
-                    search_mode = "trusted_plus_broad"
+                    search_mode = (
+                        "trusted_plus_broad" if all_targets_trusted else "preferred_plus_broad"
+                    )
                 else:
                     search_mode = "broad_fallback" if targets else "broad"
                 for vid in broad_ids:
@@ -337,20 +282,25 @@ class YouTubeClient:
 
             videos = self._fetch_videos_metadata(client, ordered_ids)
             formatted = [format_video_search_item(v) for v in videos]
-            return {
+            result: YouTubeSearchResult = {
                 "query": clean_query,
                 "search_mode": search_mode,
                 "trusted_channels_searched": trusted_names,
                 "count": len(formatted),
                 "videos": formatted,
             }
+            if all_channel_names != trusted_names:
+                result["channels_searched"] = all_channel_names
+            return result
 
     def _verify_extracted_citations(
         self,
         citations: list[str],
     ) -> tuple[list[dict[str, str]], list[str], list[str]]:
-        if not citations or self.literature_client is None:
+        if not citations:
             return [], [], []
+        if self.literature_client is None:
+            return [], [], list(citations)
 
         to_check = citations[:MAX_AUTO_VERIFY_CITATIONS]
         skipped = list(citations[MAX_AUTO_VERIFY_CITATIONS:])
@@ -358,8 +308,11 @@ class YouTubeClient:
         seen_verified: set[str] = set()
         unverified: list[str] = []
         for cid in to_check:
+            self._check_cancelled()
             try:
                 fetched = self.literature_client.fetch_paper(cid)
+            except OperationCancelledError:
+                raise
             except Exception:
                 unverified.append(cid)
                 continue
@@ -389,38 +342,68 @@ class YouTubeClient:
             raise ValueError(
                 f"Could not recognize '{video_ref}' as a valid YouTube URL, YT:ID, or 11-char video ID."
             )
+        self._check_cancelled()
 
         cached = self.db.get_cached_video(video_id)
         metadata_source: VideoSource = "local_cache"
         api_fallback_status: int | None = None
+        upgrade_fallback_note: str | None = None
         record: VideoRecord | None = cached
 
         # Fetch full API metadata if uncached, or upgrade an oEmbed-only stub when API key is set.
         needs_metadata = record is None or (
-            bool(self.api_key) and not record.get("description") and not record.get("channel_id")
+            bool(self.api_key)
+            and not record.get("description")
+            and record.get("duration_seconds") is None
+            and not record.get("published_at")
         )
         if needs_metadata:
             with self._client() as client:
                 if self.api_key:
                     try:
                         fetched_list = self._fetch_videos_metadata(client, [video_id])
-                    except httpx.HTTPStatusError as exc:
-                        if not is_fallback_http_status(exc.response.status_code):
+                    except httpx.HTTPError as exc:
+                        if cached is not None:
+                            record = cached
+                            metadata_source = "local_cache"
+                            if isinstance(exc, httpx.HTTPStatusError):
+                                upgrade_fallback_note = (
+                                    f"YouTube Data API returned HTTP {exc.response.status_code} "
+                                    "while upgrading cached oEmbed metadata; returning cached record."
+                                )
+                            else:
+                                upgrade_fallback_note = (
+                                    "YouTube Data API request failed while upgrading cached "
+                                    "oEmbed metadata; returning cached record."
+                                )
+                        elif isinstance(exc, httpx.HTTPStatusError) and is_fallback_http_status(
+                            exc.response.status_code
+                        ):
+                            try:
+                                fallback = self._fetch_video_oembed(client, video_id)
+                            except httpx.HTTPError:
+                                raise exc from None
+                            if fallback is None:
+                                raise
+                            record = fallback
+                            metadata_source = "oembed"
+                            api_fallback_status = exc.response.status_code
+                        else:
                             raise
-                        try:
-                            fallback = self._fetch_video_oembed(client, video_id)
-                        except httpx.HTTPError:
-                            raise exc from None
-                        if fallback is None:
-                            raise
-                        record = fallback
-                        metadata_source = "oembed"
-                        api_fallback_status = exc.response.status_code
                     else:
                         if not fetched_list:
-                            return None
-                        record = fetched_list[0]
-                        metadata_source = "youtube_api"
+                            if cached is not None:
+                                record = cached
+                                metadata_source = "local_cache"
+                                upgrade_fallback_note = (
+                                    "YouTube Data API returned no metadata while upgrading cached "
+                                    "oEmbed record; returning cached record."
+                                )
+                            else:
+                                return None
+                        else:
+                            record = fetched_list[0]
+                            metadata_source = "youtube_api"
                 else:
                     record = self._fetch_video_oembed(client, video_id)
                     if record is None:
@@ -428,6 +411,7 @@ class YouTubeClient:
                     metadata_source = "oembed"
 
         assert record is not None
+        oembed_trusted = record["is_trusted_channel"] if metadata_source == "oembed" else None
 
         # Upgrade cached videos whose descriptions use trailing-timestamp chapter formats.
         if not record.get("chapters") and record.get("description"):
@@ -445,6 +429,7 @@ class YouTubeClient:
             if record.get("transcript"):
                 transcript_status = "cached"
             else:
+                self._check_cancelled()
                 try:
                     transcript_text, lang_code = self._transcript_fetcher(
                         video_id, DEFAULT_TRANSCRIPT_LANGUAGES
@@ -461,9 +446,14 @@ class YouTubeClient:
                     else:
                         transcript_status = "unavailable"
                         transcript_note = "Transcript was empty."
+                except OperationCancelledError:
+                    raise
                 except Exception as exc:
                     transcript_status = "unavailable"
                     transcript_note = f"Transcript unavailable: {exc}"
+
+        if oembed_trusted is not None:
+            record = {**record, "is_trusted_channel": oembed_trusted}
 
         extracted = list(record.get("extracted_citations") or [])
         verified_citations: list[dict[str, str]] = []
@@ -493,4 +483,5 @@ class YouTubeClient:
             verified_citations=verified_citations,
             unverified_citations=unverified_citations,
             skipped_citations=skipped_citations,
+            metadata_note=upgrade_fallback_note,
         )

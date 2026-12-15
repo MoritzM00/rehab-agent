@@ -9,7 +9,12 @@ from urllib.parse import parse_qs, urlparse
 _PMID_RE = re.compile(r"^(?:pmid\s*[:#]?\s*)?(\d{5,9})$", re.IGNORECASE)
 _PUBMED_URL_RE = re.compile(r"pubmed\.ncbi\.nlm\.nih\.gov/(\d{5,9})", re.IGNORECASE)
 _DOI_RE = re.compile(r"(10\.\d{4,9}/[^\s\"'<>`]+)", re.IGNORECASE)
-_PMCID_RE = re.compile(r"\bPMC(\d+)\b", re.IGNORECASE)
+_PMCID_EXACT_RE = re.compile(r"^(?:pmcid\s*[:#]?\s*)?PMC(\d+)$", re.IGNORECASE)
+_PMC_URL_EXACT_RE = re.compile(
+    r"^(?:https?://)?(?:www\.)?(?:pmc\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov/pmc)"
+    r"/articles/PMC(\d+)(?:[/\?#].*)?$",
+    re.IGNORECASE,
+)
 _PMCID_IN_TEXT_RE = re.compile(r"\bPMC(\d{4,10})\b", re.IGNORECASE)
 _PMC_URL_RE = re.compile(
     r"(?:pmc\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov/pmc)/articles/(PMC\d{4,10})",
@@ -57,11 +62,17 @@ def _clean_doi(raw_doi: str) -> str | None:
 
 
 def parse_pmcid(raw: str) -> str | None:
-    """Extract and normalize a PubMed Central ID (e.g., 'PMC7654321') from an ID or URL."""
-    match = _PMCID_RE.search(raw.strip())
-    if not match:
+    """Extract and normalize a PubMed Central ID (e.g., 'PMC7654321') from an ID or PMC URL."""
+    text = raw.strip()
+    if not text:
         return None
-    return f"PMC{match.group(1)}"
+    exact_match = _PMCID_EXACT_RE.match(text)
+    if exact_match:
+        return f"PMC{exact_match.group(1)}"
+    url_match = _PMC_URL_EXACT_RE.match(text)
+    if url_match:
+        return f"PMC{url_match.group(1)}"
+    return None
 
 
 def parse_identifier(raw: str) -> tuple[str, str] | None:
@@ -145,7 +156,10 @@ def parse_youtube_video_ref(raw: str, *, allow_bare_id: bool = False) -> tuple[s
     ):
         candidate_url = f"https://{candidate_url}"
 
-    parsed = urlparse(candidate_url)
+    try:
+        parsed = urlparse(candidate_url)
+    except ValueError:
+        return None
     query = parse_qs(parsed.query)
     for key in ("t", "start"):
         vals = query.get(key)
@@ -175,7 +189,10 @@ def parse_youtube_video_id(raw: str, *, allow_bare_id: bool = False) -> str | No
     ):
         candidate_url = f"https://{candidate_url}"
 
-    parsed = urlparse(candidate_url)
+    try:
+        parsed = urlparse(candidate_url)
+    except ValueError:
+        return None
     host = (parsed.hostname or "").lower()
     if host not in _YT_HOSTS:
         return None
@@ -274,14 +291,18 @@ def extract_citations_from_text(
         found.append((match.start(), f"PMID:{match.group(1)}"))
     for match in _PMID_IN_TEXT_RE.finditer(text):
         found.append((match.start(), f"PMID:{match.group(1)}"))
+    doi_spans: list[tuple[int, int]] = []
     for match in _DOI_RE.finditer(text):
         doi = _clean_doi(match.group(1))
         if doi:
+            doi_spans.append((match.start(), match.end()))
             found.append((match.start(), f"DOI:{doi}"))
     if include_pmcid:
         for match in _PMC_URL_RE.finditer(text):
             found.append((match.start(), match.group(1).upper()))
         for match in _PMCID_IN_TEXT_RE.finditer(text):
+            if any(start <= match.start() < end for start, end in doi_spans):
+                continue
             found.append((match.start(), f"PMC{match.group(1)}"))
     if include_youtube:
         for match in _YT_IN_TEXT_RE.finditer(text):

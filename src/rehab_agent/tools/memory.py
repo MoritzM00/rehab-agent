@@ -141,12 +141,25 @@ def create_memory_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., st
             return tool_error(str(exc))
 
         extra: dict[str, str] = {}
-        has_any_sources = bool(plan.get("verified_sources") or plan.get("verified_videos"))
-        prior_has_sources = bool(
-            prior_plan and (prior_plan.get("verified_sources") or prior_plan.get("verified_videos"))
+        has_verified_evidence = bool(
+            plan.get("verified_sources")
+            or any(v.get("is_trusted_channel") for v in plan.get("verified_videos", []))
         )
-        if not has_any_sources:
-            if prior_has_sources:
+        prior_has_evidence = bool(
+            prior_plan
+            and (
+                prior_plan.get("verified_sources")
+                or any(v.get("is_trusted_channel") for v in prior_plan.get("verified_videos", []))
+            )
+        )
+        if not has_verified_evidence:
+            if plan.get("verified_videos"):
+                extra["evidence_warning"] = (
+                    "Plan has only non-trusted-channel YouTube videos and no verified PubMed "
+                    "papers or trusted-channel guides. Search PubMed (and optionally trusted "
+                    "YouTube channels) and attach verified clinical evidence."
+                )
+            elif prior_has_evidence:
                 extra["evidence_warning"] = (
                     "Plan saved without cited_sources on this revision. "
                     "Previous plan version had verified sources; pass them explicitly if still applicable."
