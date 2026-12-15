@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -14,6 +15,8 @@ STATIC_DIR = Path(__file__).resolve().parents[1] / "src" / "rehab_agent" / "web"
 def _run_node(script: str, *args: str) -> None:
     node_bin = shutil.which("node")
     if node_bin is None:
+        if os.getenv("CI"):
+            pytest.fail("Node.js is required in CI for XSS/Markdown tests")
         pytest.skip("Node.js not available in test environment")
 
     proc = subprocess.run(
@@ -25,6 +28,13 @@ def _run_node(script: str, *args: str) -> None:
     assert proc.returncode == 0, (
         f"Node test failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     )
+
+
+def test_ci_node_guard_fails_when_node_missing_in_ci(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
+    monkeypatch.setenv("CI", "true")
+    with pytest.raises(pytest.fail.Exception, match="Node.js is required in CI"):
+        _run_node("console.log('ok');")
 
 
 def test_markdown_escapes_raw_html_across_all_block_types() -> None:

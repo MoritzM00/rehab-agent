@@ -12,7 +12,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
-from typing import Any
+from typing import Protocol, cast
 
 from prompt_toolkit.formatted_text import FormattedText
 from rich.console import Console
@@ -57,6 +57,10 @@ from rehab_agent.tracing import SessionUsageSummary, SimpleTraceHook, summarize_
 AgentFactory = Callable[[str], tuple[AgentCallable, SimpleTraceHook]]
 
 
+class _CancelableAgentCallable(Protocol):
+    def __call__(self, prompt: str, *, cancel_signal: threading.Event) -> object: ...
+
+
 def _extract_token_stats(summary: SessionUsageSummary) -> tuple[int, int | None]:
     totals = summary["totals"]
     return totals["total_tokens"], totals["latest_context_size"]
@@ -82,7 +86,7 @@ def _invoke_agent(
         accepts_cancel = False
 
     if accepts_cancel:
-        callable_agent: Any = agent
+        callable_agent = cast(_CancelableAgentCallable, agent)
         return callable_agent(user_input, cancel_signal=cancel_signal)
     return agent(user_input)
 

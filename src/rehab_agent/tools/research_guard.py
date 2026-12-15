@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Mapping, Sequence
-from typing import Any
 
 from strands.hooks.events import AfterToolCallEvent, BeforeToolCallEvent
 from strands.hooks.registry import HookProvider, HookRegistry
@@ -89,7 +88,7 @@ class ResearchGuardHook(HookProvider):
         self.observed_videos: dict[str, VerifiedVideoSummary] = {}
         self._lock = threading.Lock()
 
-    def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
+    def register_hooks(self, registry: HookRegistry, **kwargs: object) -> None:
         registry.add_callback(BeforeToolCallEvent, self.on_before_tool)
         registry.add_callback(AfterToolCallEvent, self.on_after_tool)
 

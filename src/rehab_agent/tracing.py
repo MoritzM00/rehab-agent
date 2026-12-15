@@ -6,7 +6,7 @@ import json
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from rich.console import Console
 from rich.markup import escape
@@ -105,11 +105,11 @@ class SimpleTraceHook(HookProvider):
         traces_dir: Path,
         console: Console | None = None,
         show_in_cli: bool = True,
-        event_listener: Callable[[dict[str, Any]], None] | None = None,
+        event_listener: Callable[[dict[str, object]], None] | None = None,
         agent_name: str = "rehab_agent",
         is_subagent: bool = False,
         parent_hook: SimpleTraceHook | None = None,
-        bound_listener: Callable[[dict[str, Any]], None] | None = None,
+        bound_listener: Callable[[dict[str, object]], None] | None = None,
         bound_cancel_signal: threading.Event | None = None,
     ) -> None:
         cleaned_sid = session_id.strip()
@@ -146,7 +146,7 @@ class SimpleTraceHook(HookProvider):
             bound_cancel_signal=self.active_cancel_signal,
         )
 
-    def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
+    def register_hooks(self, registry: HookRegistry, **kwargs: object) -> None:
         registry.add_callback(BeforeInvocationEvent, self.on_before_invocation)
         registry.add_callback(BeforeToolCallEvent, self.on_before_tool)
         registry.add_callback(AfterToolCallEvent, self.on_after_tool)
@@ -163,7 +163,7 @@ class SimpleTraceHook(HookProvider):
             and self._parent_hook.active_cancel_signal.is_set()
         )
 
-    def _resolve_listener(self) -> Callable[[dict[str, Any]], None] | None:
+    def _resolve_listener(self) -> Callable[[dict[str, object]], None] | None:
         if self._parent_hook is not None:
             if self._bound_cancel_signal is not None and self._bound_cancel_signal.is_set():
                 return None
@@ -176,8 +176,8 @@ class SimpleTraceHook(HookProvider):
             return self.event_listener or self._parent_hook.event_listener
         return self.event_listener
 
-    def _write_event(self, record: dict[str, Any]) -> None:
-        payload: dict[str, Any] = {
+    def _write_event(self, record: dict[str, object]) -> None:
+        payload: dict[str, object] = {
             "timestamp": utc_now(timespec="milliseconds"),
             "session_id": self.session_id,
             "agent": self.agent_name,
@@ -319,11 +319,11 @@ class SimpleTraceHook(HookProvider):
         )
 
 
-def read_trace_events(trace_file: Path, *, limit: int | None = 20) -> list[dict[str, Any]]:
+def read_trace_events(trace_file: Path, *, limit: int | None = 20) -> list[dict[str, object]]:
     """Read trace events from a JSONL trace file (optionally limited to the most recent N)."""
     if not trace_file.exists():
         return []
-    events: list[dict[str, Any]] = []
+    events: list[dict[str, object]] = []
     with trace_file.open("r", encoding="utf-8") as f:
         for line in f:
             line = line.strip()
@@ -340,7 +340,7 @@ def read_trace_events(trace_file: Path, *, limit: int | None = 20) -> list[dict[
     return events[-limit:]
 
 
-def summarize_usage_events(events: Sequence[Mapping[str, Any]]) -> SessionUsageSummary:
+def summarize_usage_events(events: Sequence[Mapping[str, object]]) -> SessionUsageSummary:
     """Aggregate per-turn and cumulative token usage from already-loaded trace events."""
     turns: list[TurnUsage] = []
     totals: UsageTotals = {

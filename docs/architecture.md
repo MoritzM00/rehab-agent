@@ -84,12 +84,15 @@ src/rehab_agent/
 ├── cli/
 │   ├── commands.py              # Typer app & offline subcommands (context, kb, exercises, search, channels, reset, web, ...)
 │   ├── repl.py                  # Interactive REPL loop & slash-command dispatcher
+│   ├── slash_helpers.py         # Shared slash-command argument & session-ID allocation helpers
 │   ├── terminal.py              # prompt_toolkit session, Tab completer, status bar, Rich Markdown streamer
 │   ├── render.py                # Rich tables, panels, banners, and Markdown renderers
 │   └── sessions.py              # Session ID sanitization and trace/session discovery
 ├── web/
-│   ├── app.py                   # FastAPI app, localhost Origin/Host/CSP guards, REST & SSE chat endpoints
-│   ├── server.py                # Uvicorn launcher for `rehab-agent web`
+│   ├── app.py                   # FastAPI app, REST & SSE chat endpoints, and offline slash-command routing
+│   ├── security.py              # Localhost Host/Origin/Sec-Fetch-Site validation, CSP, and Cache-Control middleware
+│   ├── runtime.py               # Per-session Web Agent LRU cache, disk-change fingerprinting, and lock management
+│   ├── server.py                # Uvicorn launcher & security banner for `rehab-agent web`
 │   ├── commands.py              # Offline web slash-command execution (parity with CLI)
 │   ├── render_knowledge.py      # Markdown renderers for web slash commands (KB, exercises, search, context, usage)
 │   ├── sessions.py              # Shared session history & trace hydration compatible with FileSessionManager
@@ -101,25 +104,44 @@ src/rehab_agent/
 │       ├── slash.js             # Slash-command & slug autocomplete menu with ARIA support
 │       ├── sse.js               # Chunk-safe SSE parser & HTTP error extractor
 │       ├── markdown.js          # Zero-dependency, XSS-safe Markdown renderer
-│       └── styles.css           # Light/dark responsive stylesheet
+│       ├── styles.css           # Stylesheet entrypoint importing modular CSS layers
+│       └── styles/
+│           ├── base.css         # Theme tokens, light/dark variables, layout shell, and typography
+│           ├── components.css   # Sidebar, header, usage pill, tool cards, and modal/popover styles
+│           ├── composer.css     # Chat input composer, Stop/Send controls, and slash-autocomplete menu
+│           └── messages.css     # Message bubbles, Markdown content formatting, and code/table styles
 ├── tools/
 │   ├── memory.py                # get_patient_overview, get_condition_details, save_condition, save_rehab_plan, log_checkin
 │   ├── exercises.py             # list_exercise_cards, get_exercise_cards, save_exercise_card
 │   ├── kb.py                    # search_local_knowledge, list_topic_kbs, read_topic_kb, save_topic_kb
 │   ├── research.py              # Stateless Researcher sub-agent (`research_topic` tool)
+│   ├── research_guard.py        # Tool-call budget, cooperative cancellation, and observed-source hook
 │   ├── literature.py            # search_pubmed, fetch_paper_details, fetch_paper_full_text
 │   ├── youtube.py               # list_trusted_youtube_channels, search_youtube, get_youtube_video
 │   └── responses.py             # Consistent JSON envelope & credential-redacting HTTP error helpers
 ├── storage/
 │   ├── schema.py                # Versioned SQLite DDL (SCHEMA_VERSION = 7) + FTS5 virtual table
-│   ├── db.py                    # RehabDatabase with idempotent PRAGMA user_version migrations & FTS5 search
-│   ├── kb.py                    # TopicKnowledgeBase (slugifying, freshness, evidence tier, deterministic Markdown)
-│   ├── reset.py                 # Scoped reset helpers (`personal`, `kb`, `all`) with dry-run counts
+│   ├── migrations.py            # Idempotent PRAGMA user_version migration pipeline (v1 -> v7)
+│   ├── db.py                    # RehabDatabase facade composing repositories & WAL-safe connection helpers
+│   ├── clinical_repo.py         # Conditions, check-ins, and Tier-1/Tier-2 progressive disclosure queries
+│   ├── plan_repo.py             # Versioned rehab plans with strict citation & video verification
+│   ├── paper_repo.py            # PubMed/PMC/Crossref paper cache lookup, upsert, and deduplication
+│   ├── video_repo.py            # Trusted YouTube channels, video cache, and channel-trust synchronization
+│   ├── kb_repo.py               # Topic KB metadata index and source/video link tables
+│   ├── exercise_repo.py         # Exercise Cards CRUD, timestamp validation, and batch lookup
+│   ├── fts_index.py             # SQLite FTS5 indexing, query tokenization, and full rebuild helpers
+│   ├── search_repo.py           # Unified BM25 search across Topic KBs, Exercise Cards, videos, and papers
+│   ├── kb.py                    # TopicKnowledgeBase (file I/O, freshness, evidence tier, atomic persistence)
+│   ├── kb_format.py             # Deterministic YAML frontmatter and Verified Sources Markdown rendering
+│   ├── reset.py                 # Scoped reset helpers (`personal`, `kb`, `all`) with read-only dry-run counts
 │   └── models.py                # TypedDict definitions for DB records, Exercise Cards, KB summaries, and search hits
 ├── clients/
+│   ├── http_utils.py            # Shared HTTP retry/backoff, size caps, cancellation, and redirect guards
 │   ├── literature.py            # Rate-limited NCBI PubMed/PMC + Crossref client with SQLite caching
-│   ├── literature_parsers.py    # PubMed XML, PMC JATS full-text, and Crossref response parsers
+│   ├── literature_parsers.py    # PubMed XML and Crossref metadata parsers + safe URL normalization
+│   ├── pmc_parser.py            # JATS PMC full-text XML parser (sections, boxed-text, appendices)
 │   ├── youtube.py               # Trusted-channel YouTube Data API v3 client with oEmbed fallback & citation checks
+│   ├── youtube_channels.py      # Trusted channel resolution, handle matching, and channel-search helpers
 │   └── youtube_helpers.py       # ISO-8601 duration, chapter parsing, and timeout-protected transcript fetcher
 └── utils/
     ├── fs.py                    # Owner-only (0700/0600) directory/file helpers & atomic writes

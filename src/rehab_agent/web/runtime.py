@@ -9,7 +9,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 from rehab_agent.tracing import SimpleTraceHook
 
@@ -24,11 +24,10 @@ class WebAgentProtocol(Protocol):
 
     def stream_async(
         self,
-        prompt: Any = None,
+        prompt: str,
         *,
         cancel_signal: threading.Event | None = None,
-        **kwargs: Any,
-    ) -> AsyncIterator[Any]: ...
+    ) -> AsyncIterator[object]: ...
 
 
 WebAgentFactory = Callable[[str], tuple[WebAgentProtocol, SimpleTraceHook]]
