@@ -14,6 +14,7 @@ from rehab_agent.cli.sessions import list_saved_sessions
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
+from rehab_agent.storage.kb_format import FRONTMATTER_RE
 from rehab_agent.storage.models import ExerciseCardRecord, KBTopicDetail, KnowledgeSearchHit
 from rehab_agent.storage.reset import ResetCounts, ResetScope
 from rehab_agent.tracing import read_trace_events, summarize_session_usage
@@ -62,7 +63,7 @@ def print_help(console: Console) -> None:
     table.add_column("Description")
     for cmd, arg_hint, description in SLASH_COMMANDS:
         label = f"{cmd} {arg_hint}".strip()
-        table.add_row(label, description)
+        table.add_row(_esc(label), _esc(description))
     console.print(table)
 
 
@@ -108,9 +109,11 @@ def print_context(console: Console, db: RehabDatabase) -> None:
         if checkins:
             latest = checkins[0]
             note_text = latest["notes"] or latest["completed_summary"] or "logged"
+            pain_during = "-" if latest["pain_during"] is None else str(latest["pain_during"])
+            pain_24h = "-" if latest["pain_24h"] is None else str(latest["pain_24h"])
             lines.append(
                 f"[bold]Last Check-in ({_esc(latest['created_at'])}):[/bold] "
-                f"pain during={latest['pain_during']}, pain 24h={latest['pain_24h']} — "
+                f"pain during={_esc(pain_during)}, pain 24h={_esc(pain_24h)} — "
                 f"{_esc(note_text)}"
             )
 
@@ -133,14 +136,16 @@ def print_kb(console: Console, kb: TopicKnowledgeBase) -> None:
     table.add_column("Status")
 
     for item in topics:
+        age = item["age_days"]
+        age_label = f"{age}d" if age is not None else "unknown date"
         if not item["file_exists"]:
             status = "[bold red]missing file[/bold red]"
         elif item["is_stale"]:
-            status = f"[bold yellow]stale ({item['age_days']}d)[/bold yellow]"
+            status = f"[bold yellow]stale ({age_label})[/bold yellow]"
         elif item["is_low_evidence"]:
             status = "[yellow]fresh · lower tier[/yellow]"
         else:
-            status = f"[green]fresh ({item['age_days']}d)[/green]"
+            status = f"[green]fresh ({age_label})[/green]"
 
         table.add_row(
             _esc(item["slug"]),
@@ -158,7 +163,8 @@ def print_kb(console: Console, kb: TopicKnowledgeBase) -> None:
 def print_kb_entry(console: Console, entry: KBTopicDetail) -> None:
     if entry.get("freshness_warning"):
         console.print(Panel(_esc(entry["freshness_warning"]), border_style="yellow"))
-    console.print(Markdown(str(entry["content_md"])))
+    body_md = FRONTMATTER_RE.sub("", str(entry["content_md"])).lstrip()
+    console.print(Markdown(body_md))
 
 
 def print_exercises(
@@ -355,7 +361,10 @@ def print_traces(console: Console, trace_file: Path) -> None:
             status = ev.get("status", "ok")
             details = f"status={status}" + (f", {dur}ms" if dur is not None else "")
             if ev.get("error"):
-                details += f" | error={ev['error']}"
+                err_text = str(ev["error"])
+                if len(err_text) > 160:
+                    err_text = err_text[:157].rstrip() + "..."
+                details += f" | error={err_text}"
         table.add_row(_esc(ts), _esc(etype), _esc(tname), _esc(details))
 
     console.print(table)
@@ -366,7 +375,14 @@ def print_usage(console: Console, trace_file: Path, session_id: str) -> None:
     totals = summary["totals"]
     turns = summary["turns"]
     if not turns:
-        console.print("[dim]No token usage recorded for this session yet.[/dim]")
+        if totals.get("subagent_tokens", 0) > 0:
+            console.print(
+                f"[dim]No completed top-level turns yet · sub-agent usage: "
+                f"{totals['subagent_tokens']:,} tokens "
+                f"({totals['input_tokens']:,} in · {totals['output_tokens']:,} out).[/dim]"
+            )
+        else:
+            console.print("[dim]No token usage recorded for this session yet.[/dim]")
         return
 
     table = _styled_table(f"Token Usage — {_esc(session_id)}")
@@ -383,8 +399,8 @@ def print_usage(console: Console, trace_file: Path, session_id: str) -> None:
         cyc = str(t["cycles"]) if t.get("cycles") is not None else "-"
         table.add_row(
             str(t["turn"]),
-            ts,
-            cyc,
+            _esc(ts),
+            _esc(cyc),
             f"{t['input_tokens']:,}",
             f"{t['output_tokens']:,}",
             f"{t['cache_read_tokens']:,}",

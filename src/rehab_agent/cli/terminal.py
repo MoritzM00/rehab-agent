@@ -22,7 +22,7 @@ from rich.markdown import Markdown
 from rich.spinner import Spinner
 
 from rehab_agent.cli.render import SLASH_COMMANDS
-from rehab_agent.cli.sessions import list_saved_sessions
+from rehab_agent.cli.sessions import DiskFingerprint, list_saved_sessions
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.tracing import SimpleTraceHook
@@ -54,6 +54,7 @@ class SessionState:
     trace_hook: SimpleTraceHook
     session_tokens: int = 0
     context_size: int | None = None
+    disk_fingerprint: DiskFingerprint | None = None
 
 
 class RichMarkdownStreamHandler:
@@ -152,6 +153,7 @@ class PrivateFileHistory(FileHistory):
         if not self._path.exists():
             touch_private_file(self._path)
         super().store_string(string)
+        ensure_private_file(self._path)
 
 
 def _list_kb_slugs(kb_dir: Path | None) -> list[str]:
@@ -164,24 +166,72 @@ def _list_kb_slugs(kb_dir: Path | None) -> list[str]:
     )
 
 
+_CHANNEL_SUBCOMMANDS: tuple[tuple[str, str], ...] = (
+    ("list", "list trusted YouTube channels"),
+    ("add", "add <name> [@handle]"),
+    ("remove", "remove <name|@handle>"),
+)
+
+
 class SlashCommandCompleter(Completer):
-    """Tab-completes slash commands, session names (/resume), KB slugs (/kb), and exercises (/exercises)."""
+    """Tab-completes slash commands, /channels subcommands, sessions, KB slugs, and exercises."""
 
     def __init__(
         self,
         sessions_dir: Path,
         kb_dir: Path | None = None,
         db: RehabDatabase | None = None,
+        *,
+        cache_ttl_seconds: float = 1.5,
     ) -> None:
         self._sessions_dir = sessions_dir
         self._kb_dir = kb_dir
         self._db = db
+        self._cache_ttl = max(0.0, float(cache_ttl_seconds))
+        self._kb_cache: tuple[float, list[tuple[str, str]]] | None = None
+        self._exercise_cache: tuple[float, list[tuple[str, str]]] | None = None
+
+    def _get_kb_items(self) -> list[tuple[str, str]]:
+        now = time.monotonic()
+        if self._kb_cache is not None and (now - self._kb_cache[0]) < self._cache_ttl:
+            return self._kb_cache[1]
+        items: list[tuple[str, str]] = []
+        if self._db is not None:
+            try:
+                topics = self._db.list_kb_topics()
+                items = sorted(
+                    ((t["slug"], t["topic"] or "topic KB") for t in topics),
+                    key=lambda pair: pair[0].lower(),
+                )
+            except Exception:
+                items = []
+        if not items:
+            try:
+                items = [(slug, "topic KB") for slug in _list_kb_slugs(self._kb_dir)]
+            except Exception:
+                return []
+        self._kb_cache = (now, items)
+        return items
+
+    def _get_exercise_items(self) -> list[tuple[str, str]]:
+        if self._db is None:
+            return []
+        now = time.monotonic()
+        if self._exercise_cache is not None and (now - self._exercise_cache[0]) < self._cache_ttl:
+            return self._exercise_cache[1]
+        try:
+            cards = self._db.list_exercise_cards()
+        except Exception:
+            return []
+        items = [(card["slug"], card["body_area"] or "exercise card") for card in cards]
+        self._exercise_cache = (now, items)
+        return items
 
     def get_completions(
         self, document: Document, complete_event: CompleteEvent
     ) -> Iterable[Completion]:
         text = document.text_before_cursor
-        if not text.startswith("/"):
+        if "\n" in text or not text.startswith("/"):
             return
 
         if " " not in text:
@@ -213,29 +263,31 @@ class SlashCommandCompleter(Completer):
                         start_position=-len(prefix),
                         display_meta="saved session",
                     )
-        elif cmd_lower == "/kb":
-            try:
-                kb_slugs = _list_kb_slugs(self._kb_dir)
-            except Exception:
+        elif cmd_lower == "/channels":
+            if " " in prefix:
                 return
-            for slug in kb_slugs:
+            for subcmd, meta in _CHANNEL_SUBCOMMANDS:
+                if subcmd.startswith(lowered_prefix):
+                    yield Completion(
+                        subcmd,
+                        start_position=-len(prefix),
+                        display_meta=meta,
+                    )
+        elif cmd_lower == "/kb":
+            for slug, meta in self._get_kb_items():
                 if slug.lower().startswith(lowered_prefix):
                     yield Completion(
                         slug,
                         start_position=-len(prefix),
-                        display_meta="topic KB",
+                        display_meta=meta,
                     )
-        elif cmd_lower == "/exercises" and self._db is not None:
-            try:
-                cards = self._db.list_exercise_cards()
-            except Exception:
-                return
-            for card in cards:
-                if card["slug"].lower().startswith(lowered_prefix):
+        elif cmd_lower == "/exercises":
+            for slug, meta in self._get_exercise_items():
+                if slug.lower().startswith(lowered_prefix):
                     yield Completion(
-                        card["slug"],
+                        slug,
                         start_position=-len(prefix),
-                        display_meta=card["body_area"] or "exercise card",
+                        display_meta=meta,
                     )
 
 

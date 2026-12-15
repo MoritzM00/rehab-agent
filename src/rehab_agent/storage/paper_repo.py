@@ -63,18 +63,24 @@ def cache_paper_in_conn(conn: sqlite3.Connection, paper: PaperRecord) -> None:
         return
 
     doi_row: sqlite3.Row | None = None
-    superseded_doi_key: str | None = None
+    superseded_doi_keys: list[str] = []
 
     if pmid:
         cache_key = f"pmid:{pmid}"
         if doi:
-            candidate_doi_key = f"doi:{doi}"
-            doi_row = conn.execute(
-                "SELECT * FROM paper_cache WHERE cache_key = ?",
-                (candidate_doi_key,),
-            ).fetchone()
-            if doi_row is not None:
-                superseded_doi_key = candidate_doi_key
+            doi_rows = conn.execute(
+                """
+                SELECT * FROM paper_cache
+                WHERE doi = ? AND (pmid IS NULL OR pmid = '')
+                ORDER BY fetched_at DESC
+                """,
+                (doi,),
+            ).fetchall()
+            if doi_rows:
+                doi_row = doi_rows[0]
+                superseded_doi_keys = [
+                    str(r["cache_key"]) for r in doi_rows if str(r["cache_key"]) != cache_key
+                ]
     else:
         assert doi is not None
         existing_pmid_row = conn.execute(
@@ -91,6 +97,17 @@ def cache_paper_in_conn(conn: sqlite3.Connection, paper: PaperRecord) -> None:
             pmid = str(existing_pmid_row["pmid"])
         else:
             cache_key = f"doi:{doi}"
+            legacy_doi_rows = conn.execute(
+                """
+                SELECT * FROM paper_cache
+                WHERE doi = ? AND (pmid IS NULL OR pmid = '') AND cache_key != ?
+                ORDER BY fetched_at DESC
+                """,
+                (doi, cache_key),
+            ).fetchall()
+            if legacy_doi_rows:
+                doi_row = legacy_doi_rows[0]
+                superseded_doi_keys = [str(r["cache_key"]) for r in legacy_doi_rows]
 
     now = utc_now()
     pmcid = _merge_paper_field((paper.get("pmcid") or "").strip().upper(), doi_row, "pmcid").upper()
@@ -140,10 +157,10 @@ def cache_paper_in_conn(conn: sqlite3.Connection, paper: PaperRecord) -> None:
         ),
     )
 
-    if superseded_doi_key is not None:
-        _migrate_paper_foreign_keys_in_conn(conn, old_key=superseded_doi_key, new_key=cache_key)
-        conn.execute("DELETE FROM paper_cache WHERE cache_key = ?", (superseded_doi_key,))
-        delete_fts_in_conn(conn, entity_type="paper", entity_id=superseded_doi_key)
+    for old_key in superseded_doi_keys:
+        _migrate_paper_foreign_keys_in_conn(conn, old_key=old_key, new_key=cache_key)
+        conn.execute("DELETE FROM paper_cache WHERE cache_key = ?", (old_key,))
+        delete_fts_in_conn(conn, entity_type="paper", entity_id=old_key)
 
     stored_row = conn.execute(
         "SELECT * FROM paper_cache WHERE cache_key = ?",
@@ -161,14 +178,16 @@ def get_cached_paper_in_conn(
     pmcid: str | None = None,
 ) -> PaperRecord | None:
     """Look up a cached paper by PMID, DOI, or PMCID using index-friendly predicates."""
-    if pmid:
+    clean_pmid = pmid.strip() if pmid else ""
+    if clean_pmid:
         row = conn.execute(
             "SELECT * FROM paper_cache WHERE pmid = ? LIMIT 1",
-            (pmid.strip(),),
+            (clean_pmid,),
         ).fetchone()
         if row:
             return cast(PaperRecord, dict(row))
-    if doi:
+    clean_doi = doi.strip().lower() if doi else ""
+    if clean_doi:
         row = conn.execute(
             """
             SELECT * FROM paper_cache
@@ -176,14 +195,15 @@ def get_cached_paper_in_conn(
             ORDER BY (pmid IS NOT NULL AND pmid != '') DESC, fetched_at DESC
             LIMIT 1
             """,
-            (doi.strip().lower(),),
+            (clean_doi,),
         ).fetchone()
         if row:
             return cast(PaperRecord, dict(row))
-    if pmcid:
+    clean_pmcid = pmcid.strip().upper() if pmcid else ""
+    if clean_pmcid:
         row = conn.execute(
             "SELECT * FROM paper_cache WHERE pmcid = ? LIMIT 1",
-            (pmcid.strip().upper(),),
+            (clean_pmcid,),
         ).fetchone()
         if row:
             return cast(PaperRecord, dict(row))

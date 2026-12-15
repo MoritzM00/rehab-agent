@@ -8,11 +8,17 @@ from pathlib import Path
 from typing import Literal, TypedDict
 
 from rehab_agent.config import Settings
-from rehab_agent.storage.db import DEFAULT_TRUSTED_CHANNELS, RehabDatabase
+from rehab_agent.storage.db import DEFAULT_TRUSTED_CHANNELS
+from rehab_agent.storage.migrations import migrate_schema
 from rehab_agent.utils.fs import ensure_private_dir, ensure_private_sqlite_files
 from rehab_agent.utils.time import utc_now
 
 ResetScope = Literal["personal", "kb", "all"]
+
+_DB_BUSY_ERROR = (
+    "Database is currently in use by another process (e.g., rehab-agent web); "
+    "stop it and retry reset."
+)
 
 
 class ResetCounts(TypedDict):
@@ -32,13 +38,13 @@ class ResetCounts(TypedDict):
 
 
 def _count_dir_entries(path: Path) -> int:
-    if not path.is_dir():
+    if path.is_symlink() or not path.is_dir():
         return 0
     return sum(1 for entry in path.iterdir() if entry.name != ".DS_Store")
 
 
 def _clear_dir_contents(path: Path) -> None:
-    if not path.is_dir():
+    if path.is_symlink() or not path.is_dir():
         return
     for entry in path.iterdir():
         if entry.is_dir() and not entry.is_symlink():
@@ -94,7 +100,7 @@ def inspect_reset_scope(settings: Settings) -> ResetCounts:
         "checkins": 0,
         "sessions": _count_dir_entries(settings.sessions_dir),
         "traces": _count_dir_entries(settings.traces_dir),
-        "cli_history": settings.history_path.exists(),
+        "cli_history": settings.history_path.exists() or settings.history_path.is_symlink(),
         "kb_topics": 0,
         "kb_files": _count_dir_entries(settings.kb_dir),
         "exercise_cards": 0,
@@ -155,11 +161,26 @@ def _reset_database(db_path: Path, scope: ResetScope) -> None:
     if not db_path.is_file():
         return
 
-    RehabDatabase(db_path)
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=0.5, isolation_level=None)
     try:
+        conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
-        with conn:
+        conn.execute("PRAGMA busy_timeout = 500;")
+        try:
+            row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchone()
+            if row is not None and int(row[0]) != 0:
+                raise RuntimeError(_DB_BUSY_ERROR)
+            conn.execute("PRAGMA locking_mode = EXCLUSIVE;")
+            conn.execute("BEGIN EXCLUSIVE;")
+        except sqlite3.OperationalError as exc:
+            msg = str(exc).lower()
+            if "locked" in msg or "busy" in msg:
+                raise RuntimeError(_DB_BUSY_ERROR) from exc
+            raise
+
+        try:
+            migrate_schema(conn, kb_dir=db_path.parent / "kb")
+
             # Layer 1: personal clinical data (ON DELETE CASCADE clears plans, plan_sources,
             # plan_videos, and checkins).
             conn.execute("DELETE FROM conditions;")
@@ -193,21 +214,21 @@ def _reset_database(db_path: Path, scope: ResetScope) -> None:
                     )
 
             _reset_sqlite_sequences(conn, tuple(seq_tables))
+            if conn.in_transaction:
+                conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+
+        # Purge deleted personal data from SQLite freelist pages and truncate WAL.
+        conn.execute("VACUUM;")
+        row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchone()
+        if row is not None and int(row[0]) != 0:
+            raise RuntimeError(_DB_BUSY_ERROR)
+        conn.execute("PRAGMA locking_mode = NORMAL;")
     finally:
         conn.close()
-
-    # Purge deleted personal data from SQLite freelist pages and truncate WAL.
-    vac_conn = sqlite3.connect(db_path, isolation_level=None)
-    try:
-        vac_conn.execute("VACUUM;")
-        row = vac_conn.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchone()
-        if row is not None and int(row[0]) != 0:
-            raise RuntimeError(
-                "Database is currently in use by another process (e.g., rehab-agent web); "
-                "stop it and retry reset."
-            )
-    finally:
-        vac_conn.close()
         ensure_private_sqlite_files(db_path)
 
 
@@ -225,7 +246,7 @@ def reset_local_data(settings: Settings, *, scope: ResetScope = "personal") -> R
 
     _clear_dir_contents(settings.sessions_dir)
     _clear_dir_contents(settings.traces_dir)
-    if settings.history_path.exists():
+    if settings.history_path.exists() or settings.history_path.is_symlink():
         settings.history_path.unlink(missing_ok=True)
 
     if scope in ("kb", "all"):
