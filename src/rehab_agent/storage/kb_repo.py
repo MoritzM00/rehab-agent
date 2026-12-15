@@ -161,6 +161,39 @@ def get_kb_topic_in_conn(conn: sqlite3.Connection, slug: str) -> KBTopicRecord |
     }
 
 
+def get_kb_topic_rows_in_conn(conn: sqlite3.Connection, slugs: list[str]) -> dict[str, KBTopicRow]:
+    """Batch-fetch lightweight kb_topics rows for the given slugs without paper/video joins."""
+    unique_slugs = list(dict.fromkeys(slugs))
+    if not unique_slugs:
+        return {}
+    placeholders = ", ".join("?" for _ in unique_slugs)
+    rows = conn.execute(
+        f"""
+        SELECT kt.*,
+               (SELECT COUNT(*) FROM kb_sources WHERE kb_slug = kt.slug)
+               + (SELECT COUNT(*) FROM kb_videos WHERE kb_slug = kt.slug) AS source_count
+        FROM kb_topics kt
+        WHERE kt.slug IN ({placeholders})
+        """,
+        unique_slugs,
+    ).fetchall()
+    return {
+        str(r["slug"]): {
+            "slug": str(r["slug"]),
+            "topic": str(r["topic"]),
+            "file_path": str(r["file_path"]),
+            "evidence_tier": coerce_evidence_tier(str(r["evidence_tier"])),
+            "review_after_days": int(r["review_after_days"]),
+            "revision": int(r["revision"]),
+            "last_verified_at": str(r["last_verified_at"]),
+            "created_at": str(r["created_at"]),
+            "updated_at": str(r["updated_at"]),
+            "source_count": int(r["source_count"]),
+        }
+        for r in rows
+    }
+
+
 def list_kb_topics_in_conn(conn: sqlite3.Connection) -> list[KBTopicRow]:
     """List all KB topic metadata rows ordered by newest update."""
     rows = conn.execute(

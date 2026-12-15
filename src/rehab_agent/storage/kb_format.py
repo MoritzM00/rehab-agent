@@ -28,6 +28,7 @@ from rehab_agent.utils.identifiers import (
 from rehab_agent.utils.time import format_duration
 
 DEFAULT_REVIEW_AFTER_DAYS = 180
+MAX_REVIEW_AFTER_DAYS = 3650
 MAX_RECOMMENDED_BODY_CHARS = 5000
 
 HIGH_EVIDENCE_TIERS = frozenset(
@@ -40,6 +41,8 @@ HIGH_EVIDENCE_TIERS = frozenset(
 VERIFIED_SOURCES_HEADING_RE = re.compile(
     r"(?im)^\s*#{1,3}\s+verified\s+sources\b.*$",
 )
+_FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
+_FENCE_CLOSE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})\s*$")
 FRONTMATTER_RE = re.compile(r"\A---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n)?", re.DOTALL)
 _YAML_UNESCAPE_RE = re.compile(r'\\(["\\])')
 
@@ -130,6 +133,7 @@ def evaluate_freshness(
     now: datetime | None = None,
 ) -> FreshnessResult:
     """Compute age, staleness, and evidence-quality warnings for a topic KB."""
+    effective_review_days = max(1, min(int(review_after_days), MAX_REVIEW_AFTER_DAYS))
     ref_now = now or datetime.now(UTC)
     today = ref_now.astimezone(UTC).date() if ref_now.tzinfo is not None else ref_now.date()
     verified_date = parse_iso_date(last_verified_at)
@@ -138,7 +142,7 @@ def evaluate_freshness(
         is_stale = True
     else:
         age_days = max(0, (today - verified_date).days)
-        is_stale = age_days > max(1, int(review_after_days))
+        is_stale = age_days > effective_review_days
 
     is_low_evidence = evidence_tier not in HIGH_EVIDENCE_TIERS
     warnings: list[str] = []
@@ -150,7 +154,7 @@ def evaluate_freshness(
             )
         else:
             warnings.append(
-                f"STALE: last verified {age_days} days ago (limit {review_after_days} days). "
+                f"STALE: last verified {age_days} days ago (limit {effective_review_days} days). "
                 "Run search_pubmed to check for newer clinical guidelines before relying on this KB."
             )
     if is_low_evidence:
@@ -175,11 +179,30 @@ def evaluate_freshness(
 
 
 def strip_existing_verified_sources_section(body_md: str) -> str:
-    """Strip any LLM-written '## Verified Sources' footer so Python owns it deterministically."""
+    """Strip any LLM-written '## Verified Sources' footer outside fenced code blocks."""
     lines = body_md.strip().splitlines()
+    fence_char: str | None = None
+    fence_len = 0
     for idx, line in enumerate(lines):
-        if VERIFIED_SOURCES_HEADING_RE.match(line):
-            return "\n".join(lines[:idx]).rstrip()
+        if fence_char is None:
+            open_match = _FENCE_OPEN_RE.match(line)
+            if open_match:
+                marker, info = open_match.group(1), open_match.group(2)
+                if marker[0] == "~" or "`" not in info:
+                    fence_char = marker[0]
+                    fence_len = len(marker)
+                    continue
+            if VERIFIED_SOURCES_HEADING_RE.match(line):
+                return "\n".join(lines[:idx]).rstrip()
+        else:
+            close_match = _FENCE_CLOSE_RE.match(line)
+            if (
+                close_match
+                and close_match.group(1)[0] == fence_char
+                and len(close_match.group(1)) >= fence_len
+            ):
+                fence_char = None
+                fence_len = 0
     return body_md.strip()
 
 

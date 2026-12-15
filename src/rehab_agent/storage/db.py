@@ -36,7 +36,11 @@ from rehab_agent.storage.models import (
     VideoRecord,
 )
 from rehab_agent.storage.video_repo import DEFAULT_TRUSTED_CHANNELS
-from rehab_agent.utils.fs import ensure_private_dir, ensure_private_file
+from rehab_agent.utils.fs import (
+    ensure_private_dir,
+    ensure_private_sqlite_files,
+    touch_private_file,
+)
 from rehab_agent.utils.identifiers import slugify_slug
 
 __all__ = [
@@ -58,11 +62,6 @@ class RehabDatabase:
     def _default_kb_dir(self) -> Path:
         return self.db_path.parent / "kb"
 
-    def _ensure_db_permissions(self) -> None:
-        ensure_private_file(self.db_path)
-        ensure_private_file(Path(f"{self.db_path}-wal"))
-        ensure_private_file(Path(f"{self.db_path}-shm"))
-
     @contextmanager
     def _connect(self, *, immediate: bool = False) -> Generator[sqlite3.Connection]:
         conn = sqlite3.connect(
@@ -70,12 +69,12 @@ class RehabDatabase:
             timeout=10.0,
             isolation_level=None if immediate else "DEFERRED",
         )
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA busy_timeout = 5000;")
-        if immediate:
-            conn.execute("BEGIN IMMEDIATE;")
         try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON;")
+            conn.execute("PRAGMA busy_timeout = 10000;")
+            if immediate:
+                conn.execute("BEGIN IMMEDIATE;")
             yield conn
             if immediate:
                 if conn.in_transaction:
@@ -93,11 +92,12 @@ class RehabDatabase:
 
     def init_db(self) -> None:
         """Create tables and apply pending SQLite schema migrations atomically."""
+        touch_private_file(self.db_path)
         conn = sqlite3.connect(self.db_path, timeout=10.0, isolation_level=None)
-        conn.row_factory = sqlite3.Row
         try:
+            conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA foreign_keys = ON;")
-            conn.execute("PRAGMA busy_timeout = 5000;")
+            conn.execute("PRAGMA busy_timeout = 10000;")
             conn.execute("PRAGMA journal_mode = WAL;")
             conn.execute("BEGIN IMMEDIATE;")
             try:
@@ -110,7 +110,7 @@ class RehabDatabase:
                 raise
         finally:
             conn.close()
-        self._ensure_db_permissions()
+            ensure_private_sqlite_files(self.db_path)
 
     def get_schema_version(self) -> int:
         """Return the current SQLite PRAGMA user_version."""
@@ -332,6 +332,11 @@ class RehabDatabase:
         """Retrieve a Topic KB metadata row along with linked papers and videos."""
         with self._connect() as conn:
             return kb_repo.get_kb_topic_in_conn(conn, slug)
+
+    def get_kb_topic_rows(self, slugs: list[str]) -> dict[str, KBTopicRow]:
+        """Batch-fetch lightweight kb_topics metadata rows without paper/video joins."""
+        with self._connect() as conn:
+            return kb_repo.get_kb_topic_rows_in_conn(conn, slugs)
 
     def list_kb_topics(self) -> list[KBTopicRow]:
         """List all stored Topic KB metadata rows."""

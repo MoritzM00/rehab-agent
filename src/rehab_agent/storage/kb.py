@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import os
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
+from rehab_agent.storage import kb_repo, paper_repo
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb_format import (
     DEFAULT_REVIEW_AFTER_DAYS,
     HIGH_EVIDENCE_TIERS,
     MAX_RECOMMENDED_BODY_CHARS,
+    MAX_REVIEW_AFTER_DAYS,
     classify_evidence_tier,
     evaluate_freshness,
     format_verified_sources,
@@ -28,13 +32,18 @@ from rehab_agent.storage.models import (
     KBTopicSummary,
     KnowledgeSearchHit,
 )
-from rehab_agent.utils.fs import ensure_private_dir, write_private_file_atomic
+from rehab_agent.utils.fs import (
+    PRIVATE_FILE_MODE,
+    ensure_private_dir,
+    write_private_file_atomic,
+)
 from rehab_agent.utils.identifiers import extract_citations_from_text
 
 __all__ = [
     "DEFAULT_REVIEW_AFTER_DAYS",
     "HIGH_EVIDENCE_TIERS",
     "MAX_RECOMMENDED_BODY_CHARS",
+    "MAX_REVIEW_AFTER_DAYS",
     "TopicKnowledgeBase",
     "classify_evidence_tier",
     "evaluate_freshness",
@@ -42,6 +51,24 @@ __all__ = [
     "render_kb_markdown",
     "slugify_topic",
 ]
+
+
+def _write_private_bytes_atomic(
+    target: Path, content: bytes, *, prefix: str = ".kb-restore-"
+) -> None:
+    ensure_private_dir(target.parent)
+    fd, tmp_name = tempfile.mkstemp(prefix=prefix, suffix=".tmp", dir=str(target.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(content)
+        tmp_path.chmod(PRIVATE_FILE_MODE)
+        tmp_path.replace(target)
+        target.chmod(PRIVATE_FILE_MODE)
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 
 class TopicKnowledgeBase:
@@ -53,13 +80,20 @@ class TopicKnowledgeBase:
 
     def _safe_kb_path(self, slug: str) -> Path:
         base = ensure_private_dir(self.kb_dir).resolve()
-        target = (base / f"{slug}.md").resolve()
+        candidate = base / f"{slug}.md"
+        if candidate.is_symlink():
+            raise ValueError(f"Invalid KB path '{slug}.md': refusing to overwrite symlink.")
+        target = candidate.resolve()
         if not target.is_relative_to(base):
             raise ValueError(f"Invalid KB slug '{slug}': path escapes KB directory.")
         return target
 
     def _read_confined_file(
-        self, slug: str, stored_file_path: str
+        self,
+        slug: str,
+        stored_file_path: str,
+        *,
+        ignore_read_errors: bool = True,
     ) -> tuple[Path | None, str | None]:
         """Resolve and read a KB file strictly inside kb_dir, handling I/O and encoding errors."""
         resolved = resolve_confined_kb_path(self.kb_dir, slug, stored_file_path)
@@ -67,8 +101,12 @@ class TopicKnowledgeBase:
             return None, None
         try:
             return resolved, resolved.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None, None
         except (OSError, UnicodeDecodeError):
-            return resolved, None
+            if ignore_read_errors:
+                return resolved, None
+            raise
 
     def save_topic(
         self,
@@ -89,8 +127,19 @@ class TopicKnowledgeBase:
         if not clean_body:
             raise ValueError("Knowledge base body_md cannot be empty.")
 
-        if review_after_days < 1:
-            raise ValueError(f"review_after_days must be >= 1 (got {review_after_days}).")
+        stripped_body = strip_existing_verified_sources_section(clean_body)
+        if not stripped_body:
+            raise ValueError(
+                "Knowledge base body_md cannot be empty after stripping the Verified Sources section."
+            )
+
+        if isinstance(review_after_days, bool) or not (
+            1 <= review_after_days <= MAX_REVIEW_AFTER_DAYS
+        ):
+            raise ValueError(
+                f"review_after_days must be between 1 and {MAX_REVIEW_AFTER_DAYS} "
+                f"(got {review_after_days})."
+            )
 
         raw_sources = [s.strip() for s in cited_sources if s and s.strip()]
         if not raw_sources:
@@ -100,85 +149,115 @@ class TopicKnowledgeBase:
                 "Call search_pubmed, fetch_paper_details, search_youtube, or get_youtube_video first."
             )
 
-        verified_papers, verified_videos, unverified = self.db.resolve_verified_sources(raw_sources)
-        if unverified:
-            joined = ", ".join(unverified)
-            raise ValueError(
-                f"Unverified cited_sources (not found in local paper_cache or video_cache): "
-                f"{joined}. Retrieve and verify each source with search_pubmed, "
-                "fetch_paper_details, search_youtube, or get_youtube_video first."
-            )
-
-        stripped_body = strip_existing_verified_sources_section(clean_body)
+        clean_slug = slugify_topic(slug if slug and slug.strip() else clean_topic)
+        target_path = self._safe_kb_path(clean_slug)
         inline_citations = extract_citations_from_text(
             stripped_body, include_youtube=True, include_pmcid=True
         )
-        if inline_citations:
-            _, _, unverified_inline = self.db.resolve_verified_sources(inline_citations)
-            if unverified_inline:
-                joined_inline = ", ".join(unverified_inline)
-                raise ValueError(
-                    "Unverified inline citations in body_md (not found in local paper_cache "
-                    f"or video_cache): {joined_inline}. Retrieve and verify each source with "
-                    "search_pubmed, fetch_paper_details, search_youtube, or get_youtube_video first."
-                )
-
-            # Merge verified inline citations into cited_sources so Verified Sources stays complete.
-            combined_sources = list(raw_sources)
-            seen_raw = {s.lower() for s in combined_sources}
-            added_inline = False
-            for cid in inline_citations:
-                if cid.lower() not in seen_raw:
-                    seen_raw.add(cid.lower())
-                    combined_sources.append(cid)
-                    added_inline = True
-            if added_inline:
-                verified_papers, verified_videos, _ = self.db.resolve_verified_sources(
-                    combined_sources
-                )
-
-        if not verified_papers and not any(v["is_trusted_channel"] for v in verified_videos):
-            raise ValueError(
-                "A Topic Knowledge Base entry cannot be grounded solely in untrusted YouTube videos. "
-                "Include at least one verified PubMed/DOI paper or a video from a configured "
-                "trusted YouTube channel."
-            )
-
-        clean_slug = slugify_topic(slug if slug and slug.strip() else clean_topic)
-        target_path = self._safe_kb_path(clean_slug)
-
-        existing = self.db.get_kb_topic(clean_slug)
-        next_revision = int(existing["revision"]) + 1 if existing is not None else 1
         verified_date_str = (now or datetime.now(UTC)).date().isoformat()
-        evidence_tier = classify_evidence_tier(verified_papers, verified_videos)
-        source_keys = [str(paper.get("cache_key", "")) for paper in verified_papers]
-        video_ids = [v["video_id"] for v in verified_videos]
 
-        markdown_content = render_kb_markdown(
-            slug=clean_slug,
-            topic=clean_topic,
-            body_md=stripped_body,
-            sources=verified_papers,
-            videos=verified_videos,
-            evidence_tier=evidence_tier,
-            review_after_days=review_after_days,
-            revision=next_revision,
-            last_verified_at=verified_date_str,
-        )
-        write_private_file_atomic(target_path, markdown_content, prefix=".kb-")
+        existed_before = False
+        previous_bytes: bytes | None = None
+        file_written = False
 
-        saved_meta = self.db.upsert_kb_topic(
-            slug=clean_slug,
-            topic=clean_topic,
-            file_path=str(target_path),
-            evidence_tier=evidence_tier,
-            review_after_days=review_after_days,
-            last_verified_at=verified_date_str,
-            source_keys=source_keys,
-            video_ids=video_ids,
-            body_text=stripped_body,
-            kb_dir=self.kb_dir,
-        )
+        try:
+            with self.db._connect(immediate=True) as conn:
+                verified_papers, verified_videos, unverified = (
+                    paper_repo.resolve_verified_sources_in_conn(conn, raw_sources)
+                )
+                if unverified:
+                    joined = ", ".join(unverified)
+                    raise ValueError(
+                        f"Unverified cited_sources (not found in local paper_cache or video_cache): "
+                        f"{joined}. Retrieve and verify each source with search_pubmed, "
+                        "fetch_paper_details, search_youtube, or get_youtube_video first."
+                    )
+
+                if inline_citations:
+                    inline_papers, inline_videos, unverified_inline = (
+                        paper_repo.resolve_verified_sources_in_conn(conn, inline_citations)
+                    )
+                    if unverified_inline:
+                        joined_inline = ", ".join(unverified_inline)
+                        raise ValueError(
+                            "Unverified inline citations in body_md (not found in local paper_cache "
+                            f"or video_cache): {joined_inline}. Retrieve and verify each source with "
+                            "search_pubmed, fetch_paper_details, search_youtube, or get_youtube_video first."
+                        )
+
+                    seen_paper_keys = {str(p.get("cache_key", "")) for p in verified_papers}
+                    for paper in inline_papers:
+                        pkey = str(paper.get("cache_key", ""))
+                        if pkey and pkey not in seen_paper_keys:
+                            seen_paper_keys.add(pkey)
+                            verified_papers.append(paper)
+
+                    seen_video_ids = {v["video_id"] for v in verified_videos}
+                    for video in inline_videos:
+                        if video["video_id"] not in seen_video_ids:
+                            seen_video_ids.add(video["video_id"])
+                            verified_videos.append(video)
+
+                if not verified_papers and not any(
+                    v["is_trusted_channel"] for v in verified_videos
+                ):
+                    raise ValueError(
+                        "A Topic Knowledge Base entry cannot be grounded solely in untrusted YouTube videos. "
+                        "Include at least one verified PubMed/DOI paper or a video from a configured "
+                        "trusted YouTube channel."
+                    )
+
+                existing_row = conn.execute(
+                    "SELECT revision FROM kb_topics WHERE slug = ?",
+                    (clean_slug,),
+                ).fetchone()
+                next_revision = int(existing_row["revision"]) + 1 if existing_row is not None else 1
+                evidence_tier = classify_evidence_tier(verified_papers, verified_videos)
+                source_keys = [str(paper.get("cache_key", "")) for paper in verified_papers]
+                video_ids = [v["video_id"] for v in verified_videos]
+
+                markdown_content = render_kb_markdown(
+                    slug=clean_slug,
+                    topic=clean_topic,
+                    body_md=stripped_body,
+                    sources=verified_papers,
+                    videos=verified_videos,
+                    evidence_tier=evidence_tier,
+                    review_after_days=review_after_days,
+                    revision=next_revision,
+                    last_verified_at=verified_date_str,
+                )
+
+                existed_before = target_path.exists()
+                if existed_before:
+                    previous_bytes = target_path.read_bytes()
+                write_private_file_atomic(target_path, markdown_content, prefix=".kb-")
+                file_written = True
+
+                saved_meta = kb_repo.upsert_kb_topic_in_conn(
+                    conn,
+                    slug=clean_slug,
+                    topic=clean_topic,
+                    file_path=str(target_path),
+                    evidence_tier=evidence_tier,
+                    review_after_days=review_after_days,
+                    last_verified_at=verified_date_str,
+                    source_keys=source_keys,
+                    video_ids=video_ids,
+                    body_text=stripped_body,
+                    kb_dir=self.kb_dir,
+                )
+        except BaseException:
+            if file_written:
+                try:
+                    if existed_before and previous_bytes is not None:
+                        _write_private_bytes_atomic(target_path, previous_bytes)
+                    else:
+                        target_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
+
         freshness = evaluate_freshness(
             last_verified_at=saved_meta["last_verified_at"],
             review_after_days=int(saved_meta["review_after_days"]),
@@ -219,7 +298,7 @@ class TopicKnowledgeBase:
             if fm.get("review_after_days"):
                 try:
                     parsed_days = int(fm["review_after_days"])
-                    if parsed_days >= 1:
+                    if 1 <= parsed_days <= MAX_REVIEW_AFTER_DAYS:
                         review_days = parsed_days
                 except ValueError:
                     pass
@@ -283,7 +362,9 @@ class TopicKnowledgeBase:
         if meta is None:
             return None
 
-        resolved_path, content_md = self._read_confined_file(meta["slug"], meta["file_path"])
+        resolved_path, content_md = self._read_confined_file(
+            meta["slug"], meta["file_path"], ignore_read_errors=False
+        )
         if resolved_path is None or content_md is None:
             return None
 
@@ -314,15 +395,29 @@ class TopicKnowledgeBase:
     ) -> list[KnowledgeSearchHit]:
         """Search local KBs, exercises, cached videos, and papers, enriching topic freshness."""
         hits = self.db.search_knowledge(query, scope=scope, limit=limit)
+        topic_slugs = [
+            str(hit["metadata"].get("slug") or hit["entity_id"])
+            for hit in hits
+            if hit["entity_type"] == "topic"
+        ]
+        topic_rows = self.db.get_kb_topic_rows(topic_slugs) if topic_slugs else {}
+
+        enriched: list[KnowledgeSearchHit] = []
         for hit in hits:
             if hit["entity_type"] != "topic":
+                enriched.append(hit)
                 continue
             meta = hit["metadata"]
             slug = str(meta.get("slug") or hit["entity_id"])
-            db_topic = self.db.get_kb_topic(slug)
+            db_topic = topic_rows.get(slug)
             if db_topic is None:
                 continue
-            _, file_content = self._read_confined_file(db_topic["slug"], db_topic["file_path"])
+            resolved_path, file_content = self._read_confined_file(
+                db_topic["slug"], db_topic["file_path"], ignore_read_errors=True
+            )
+            file_exists = resolved_path is not None and file_content is not None
+            if not file_exists:
+                continue
             last_verified, review_days = self._effective_metadata(db_topic, file_content)
             freshness = evaluate_freshness(
                 last_verified_at=last_verified,
@@ -331,6 +426,9 @@ class TopicKnowledgeBase:
                 now=now,
             )
             meta["last_verified_at"] = last_verified
+            meta["review_after_days"] = review_days
             meta["is_stale"] = freshness["is_stale"]
             meta["freshness_warning"] = freshness["freshness_warning"]
-        return hits
+            meta["file_exists"] = True
+            enriched.append(hit)
+        return enriched

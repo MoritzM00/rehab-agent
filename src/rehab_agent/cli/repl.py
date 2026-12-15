@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import inspect
 import shlex
+import signal
 import sqlite3
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from pathlib import Path
+from types import FrameType
 from typing import Any
 
 from prompt_toolkit.formatted_text import FormattedText
@@ -35,7 +39,10 @@ from rehab_agent.cli.sessions import (
     default_session_id,
     list_saved_sessions,
     sanitize_session_id,
+    session_disk_fingerprint,
+    validate_lookup_session_id,
 )
+from rehab_agent.cli.slash_helpers import allocate_new_session_id, parse_channels_add_args
 from rehab_agent.cli.terminal import (
     AgentCallable,
     RichMarkdownStreamHandler,
@@ -84,14 +91,63 @@ def _switch_session(
     state: SessionState,
     session_id: str,
     create_agent_for_session: AgentFactory,
+    *,
+    sessions_dir: Path | None = None,
 ) -> None:
     new_agent, new_trace_hook = create_agent_for_session(session_id)
     session_tokens, context_size = _session_token_stats(new_trace_hook)
+    disk_fp = (
+        session_disk_fingerprint(sessions_dir, session_id) if sessions_dir is not None else None
+    )
     state.session_id = session_id
     state.agent = new_agent
     state.trace_hook = new_trace_hook
     state.session_tokens = session_tokens
     state.context_size = context_size
+    state.disk_fingerprint = disk_fp
+
+
+def _recreate_current_agent(
+    state: SessionState,
+    sessions_dir: Path,
+    create_agent_for_session: AgentFactory,
+    console: Console,
+) -> None:
+    try:
+        _switch_session(
+            state,
+            state.session_id,
+            create_agent_for_session,
+            sessions_dir=sessions_dir,
+        )
+    except Exception as exc:
+        console.print(
+            f"[yellow]Warning: could not reset session state: {escape(str(exc))}[/yellow]"
+        )
+
+
+@contextmanager
+def _scoped_turn_sigint(cancel_signal: threading.Event) -> Generator[None, None, None]:
+    """Map first Ctrl+C on the main thread to cooperative cancel and second to KeyboardInterrupt."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def _handle_sigint(signum: int, frame: FrameType | None) -> None:
+        if not cancel_signal.is_set():
+            cancel_signal.set()
+            return
+        raise KeyboardInterrupt
+
+    previous_handler = signal.getsignal(signal.SIGINT)
+    signal.signal(signal.SIGINT, _handle_sigint)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous_handler)
+
+
+_CHANNELS_USAGE = "Usage: /channels [list | add <name> [@handle] | remove <name|@handle>]"
 
 
 def _handle_channels_slash(arg: str, *, console: Console, db: RehabDatabase) -> None:
@@ -106,34 +162,15 @@ def _handle_channels_slash(arg: str, *, console: Console, db: RehabDatabase) -> 
         tokens = arg.split()
 
     if not tokens:
-        console.print(
-            "[yellow]Usage: /channels [list | add <name> [@handle] | remove <name|@handle>][/yellow]"
-        )
+        console.print(f"[yellow]{escape(_CHANNELS_USAGE)}[/yellow]")
         return
 
     action = tokens[0].lower()
     rest = tokens[1:]
 
     if action == "add":
-        if not rest:
-            console.print("[yellow]Usage: /channels add <name> [@handle][/yellow]")
-            return
-        if len(rest) == 1 and rest[0].startswith("@"):
-            console.print(
-                "[yellow]Please provide a channel name before the @handle. "
-                "Usage: /channels add <name> [@handle][/yellow]"
-            )
-            return
-        handle = ""
-        if len(rest) >= 2 and rest[-1].startswith("@"):
-            handle = rest[-1]
-            name = " ".join(rest[:-1]).strip()
-        else:
-            name = " ".join(rest).strip()
-        if not name or name.startswith("@"):
-            console.print("[yellow]Usage: /channels add <name> [@handle][/yellow]")
-            return
         try:
+            name, handle = parse_channels_add_args(rest)
             saved = db.upsert_trusted_channel(name=name, handle=handle)
         except ValueError as exc:
             console.print(f"[yellow]{escape(str(exc))}[/yellow]")
@@ -147,7 +184,7 @@ def _handle_channels_slash(arg: str, *, console: Console, db: RehabDatabase) -> 
     if action in ("remove", "rm", "delete"):
         target = " ".join(rest).strip()
         if not target:
-            console.print("[yellow]Usage: /channels remove <name|@handle>[/yellow]")
+            console.print(f"[yellow]{escape('Usage: /channels remove <name|@handle>')}[/yellow]")
             return
         if db.remove_trusted_channel(target):
             console.print(f"[green]Removed trusted channel:[/green] [bold]{escape(target)}[/bold]")
@@ -155,9 +192,7 @@ def _handle_channels_slash(arg: str, *, console: Console, db: RehabDatabase) -> 
             console.print(f"[yellow]Trusted channel '{escape(target)}' not found.[/yellow]")
         return
 
-    console.print(
-        "[yellow]Usage: /channels [list | add <name> [@handle] | remove <name|@handle>][/yellow]"
-    )
+    console.print(f"[yellow]{escape(_CHANNELS_USAGE)}[/yellow]")
 
 
 def _handle_slash_command(
@@ -244,36 +279,39 @@ def _handle_slash_command(
                     f"[bold]Saved sessions:[/bold] {escaped_sessions}"
                 )
             else:
-                console.print("[dim]No saved sessions yet. Use /new [name] to start one.[/dim]")
+                console.print(
+                    f"[dim]{escape('No saved sessions yet. Use /new [name] to start one.')}[/dim]"
+                )
             return True
-        target_id = sanitize_session_id(arg)
-        if target_id not in sessions:
+        target_id = validate_lookup_session_id(arg)
+        if target_id is None or target_id not in sessions:
+            display_id = target_id or arg
             console.print(
-                f"[yellow]Session '{escape(target_id)}' not found. "
+                f"[yellow]Session '{escape(display_id)}' not found. "
                 "Use /sessions to list saved sessions or /new to create one.[/yellow]"
             )
             return True
-        _switch_session(state, target_id, create_agent_for_session)
+        _switch_session(
+            state,
+            target_id,
+            create_agent_for_session,
+            sessions_dir=settings.sessions_dir,
+        )
         console.print(f"[cyan]Resumed session:[/cyan] [bold]{escape(target_id)}[/bold]")
         return True
     if cmd == "/new":
-        existing_sessions = set(list_saved_sessions(settings.sessions_dir))
-        if arg:
-            new_id = sanitize_session_id(arg)
-            if new_id in existing_sessions:
-                console.print(
-                    f"[yellow]Session '{escape(new_id)}' already exists. "
-                    f"Use /resume {escape(new_id)} to continue it, or choose a different name.[/yellow]"
-                )
-                return True
-        else:
-            base_id = default_session_id()
-            new_id = base_id
-            suffix = 2
-            while new_id in existing_sessions:
-                new_id = f"{base_id}-{suffix}"
-                suffix += 1
-        _switch_session(state, new_id, create_agent_for_session)
+        existing_sessions = list_saved_sessions(settings.sessions_dir)
+        try:
+            new_id = allocate_new_session_id(arg, existing_sessions)
+        except ValueError as exc:
+            console.print(f"[yellow]{escape(str(exc))}[/yellow]")
+            return True
+        _switch_session(
+            state,
+            new_id,
+            create_agent_for_session,
+            sessions_dir=settings.sessions_dir,
+        )
         console.print(f"[cyan]Started fresh session:[/cyan] [bold]{escape(new_id)}[/bold]")
         return True
 
@@ -294,6 +332,8 @@ def run_repl(
 ) -> None:
     """Run the interactive chat loop until EOF, KeyboardInterrupt, or /quit."""
     active_stream = stream_handler or RichMarkdownStreamHandler(console)
+    if state.disk_fingerprint is None:
+        state.disk_fingerprint = session_disk_fingerprint(settings.sessions_dir, state.session_id)
     while True:
         try:
             user_input = read_input().strip()
@@ -315,29 +355,51 @@ def run_repl(
                     state=state,
                     create_agent_for_session=create_agent_for_session,
                 )
-            except (ValueError, OSError, sqlite3.Error) as exc:
+            except (ValueError, OSError, UnicodeDecodeError, sqlite3.Error) as exc:
                 console.print(f"[bold red]Command error:[/bold red] {escape(str(exc))}")
                 continue
             if not should_continue:
                 break
             continue
 
+        current_fp = session_disk_fingerprint(settings.sessions_dir, state.session_id)
+        if state.disk_fingerprint is not None and current_fp != state.disk_fingerprint:
+            try:
+                _switch_session(
+                    state,
+                    state.session_id,
+                    create_agent_for_session,
+                    sessions_dir=settings.sessions_dir,
+                )
+            except Exception as exc:
+                console.print(
+                    f"\n[bold red]Error reloading updated session:[/bold red] {escape(str(exc))}"
+                )
+                continue
+
         console.print()
         cancel_signal = threading.Event()
-        state.trace_hook.active_cancel_signal = cancel_signal
+        turn_trace_hook = state.trace_hook
+        prior_turn_count = len(summarize_session_usage(turn_trace_hook.trace_file)["turns"])
+        turn_trace_hook.active_cancel_signal = cancel_signal
+        needs_reset = False
         try:
-            with active_stream.turn():
+            with _scoped_turn_sigint(cancel_signal), active_stream.turn():
                 result = _invoke_agent(state.agent, user_input, cancel_signal=cancel_signal)
             if cancel_signal.is_set():
+                needs_reset = True
                 console.print("\n[yellow]Interrupted current turn.[/yellow]")
                 continue
             reply_text = str(result).strip()
             if reply_text:
                 console.print()
                 console.print(Markdown(reply_text))
-            usage_summary = summarize_session_usage(state.trace_hook.trace_file)
+            usage_summary = summarize_session_usage(turn_trace_hook.trace_file)
             state.session_tokens, state.context_size = _extract_token_stats(usage_summary)
-            if usage_summary["turns"]:
+            state.disk_fingerprint = session_disk_fingerprint(
+                settings.sessions_dir, state.session_id
+            )
+            if len(usage_summary["turns"]) > prior_turn_count:
                 last = usage_summary["turns"][-1]
                 ctx_part = (
                     f" · ctx: {state.context_size:,}" if state.context_size is not None else ""
@@ -349,12 +411,21 @@ def run_repl(
                 )
         except KeyboardInterrupt:
             cancel_signal.set()
+            needs_reset = True
             console.print("\n[yellow]Interrupted current turn.[/yellow]")
         except Exception as exc:
+            needs_reset = True
             console.print(f"\n[bold red]Error running agent:[/bold red] {escape(str(exc))}")
         finally:
-            if state.trace_hook.active_cancel_signal is cancel_signal:
-                state.trace_hook.active_cancel_signal = None
+            if turn_trace_hook.active_cancel_signal is cancel_signal:
+                turn_trace_hook.active_cancel_signal = None
+            if needs_reset:
+                _recreate_current_agent(
+                    state,
+                    settings.sessions_dir,
+                    create_agent_for_session,
+                    console,
+                )
 
 
 def start_chat(*, session: str | None, no_trace_output: bool) -> None:
@@ -387,6 +458,7 @@ def start_chat(*, session: str | None, no_trace_output: bool) -> None:
         trace_hook=trace_hook,
         session_tokens=session_tokens,
         context_size=context_size,
+        disk_fingerprint=session_disk_fingerprint(settings.sessions_dir, session_id),
     )
 
     print_banner(console, settings, session_id)

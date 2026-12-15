@@ -225,7 +225,7 @@ def test_run_repl_commands_agent_turn_and_resume(tmp_path: Path) -> None:
     assert "Started fresh session: fresh-knee" in output
     assert "Unknown command '/unknown'" in output
     assert "Goodbye!" in output
-    assert created_sessions == ["init-session", "saved-shoulder", "fresh-knee"]
+    assert created_sessions == ["init-session", "saved-shoulder", "saved-shoulder", "fresh-knee"]
     assert state.session_id == "fresh-knee"
     assert state.session_tokens == 0
     assert state.context_size is None

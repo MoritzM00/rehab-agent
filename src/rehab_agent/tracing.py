@@ -152,6 +152,17 @@ class SimpleTraceHook(HookProvider):
         registry.add_callback(AfterToolCallEvent, self.on_after_tool)
         registry.add_callback(AfterInvocationEvent, self.on_after_invocation)
 
+    def _is_cancelled(self) -> bool:
+        if self.active_cancel_signal is not None and self.active_cancel_signal.is_set():
+            return True
+        if self._bound_cancel_signal is not None and self._bound_cancel_signal.is_set():
+            return True
+        return (
+            self._parent_hook is not None
+            and self._parent_hook.active_cancel_signal is not None
+            and self._parent_hook.active_cancel_signal.is_set()
+        )
+
     def _resolve_listener(self) -> Callable[[dict[str, Any]], None] | None:
         if self._parent_hook is not None:
             if self._bound_cancel_signal is not None and self._bound_cancel_signal.is_set():
@@ -208,7 +219,7 @@ class SimpleTraceHook(HookProvider):
             }
         )
 
-        if self.show_in_cli:
+        if self.show_in_cli and not self._is_cancelled():
             args_preview = escape(_preview_text(tool_input, max_chars=120))
             safe_tool_name = escape(tool_name)
             if self.is_subagent:
@@ -250,7 +261,7 @@ class SimpleTraceHook(HookProvider):
             }
         )
 
-        if self.show_in_cli:
+        if self.show_in_cli and not self._is_cancelled():
             dur_str = f"{duration_ms:.0f}ms" if duration_ms is not None else ""
             indent = "      " if self.is_subagent else "    "
             safe_tool_name = escape(tool_name)
@@ -319,9 +330,11 @@ def read_trace_events(trace_file: Path, *, limit: int | None = 20) -> list[dict[
             if not line:
                 continue
             try:
-                events.append(json.loads(line))
+                parsed = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if isinstance(parsed, dict):
+                events.append(parsed)
     if limit is None:
         return events
     return events[-limit:]

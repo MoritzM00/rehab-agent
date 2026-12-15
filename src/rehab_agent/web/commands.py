@@ -6,11 +6,8 @@ import shlex
 from typing import Literal, TypedDict
 
 from rehab_agent.cli.render import SLASH_COMMANDS
-from rehab_agent.cli.sessions import (
-    default_session_id,
-    list_saved_sessions,
-    sanitize_session_id,
-)
+from rehab_agent.cli.sessions import list_saved_sessions, validate_lookup_session_id
+from rehab_agent.cli.slash_helpers import allocate_new_session_id, parse_channels_add_args
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
@@ -109,27 +106,8 @@ def _handle_channels(raw_cmd: str, arg: str, db: RehabDatabase) -> SlashCommandR
     rest = tokens[1:]
 
     if action == "add":
-        if not rest:
-            return _result(
-                command=raw_cmd,
-                title="Trusted YouTube Channels",
-                markdown="Usage: `/channels add <name> [@handle]`",
-                status="error",
-            )
-        handle = ""
-        if len(rest) >= 2 and rest[-1].startswith("@"):
-            handle = rest[-1]
-            name = " ".join(rest[:-1]).strip()
-        else:
-            name = " ".join(rest).strip()
-        if not name:
-            return _result(
-                command=raw_cmd,
-                title="Trusted YouTube Channels",
-                markdown="Usage: `/channels add <name> [@handle]`",
-                status="error",
-            )
         try:
+            name, handle = parse_channels_add_args(rest)
             saved = db.upsert_trusted_channel(name=name, handle=handle)
         except ValueError as exc:
             return _result(
@@ -209,7 +187,15 @@ def execute_web_slash_command(
                 title="Topic Knowledge Bases",
                 markdown=render_kb_list_md(kb),
             )
-        entry = kb.read_topic(arg)
+        try:
+            entry = kb.read_topic(arg)
+        except (OSError, UnicodeDecodeError) as exc:
+            return _result(
+                command=cleaned,
+                title=f"Topic KB: {arg}",
+                markdown=f"Failed to read Topic Knowledge Base `{arg}`: {exc}",
+                status="error",
+            )
         if entry is None:
             return _result(
                 command=cleaned,
@@ -313,13 +299,14 @@ def execute_web_slash_command(
                 markdown=msg,
                 status="error",
             )
-        target_id = sanitize_session_id(arg)
-        if target_id not in saved:
+        target_id = validate_lookup_session_id(arg)
+        if target_id is None or target_id not in saved:
+            display_id = target_id or arg
             return _result(
                 command=cleaned,
                 title="Resume Session",
                 markdown=(
-                    f"Session `{target_id}` not found. "
+                    f"Session `{display_id}` not found. "
                     "Use `/sessions` to list saved sessions or `/new [name]` to create one."
                 ),
                 status="error",
@@ -334,7 +321,16 @@ def execute_web_slash_command(
         )
 
     if cmd == "/new":
-        new_id = sanitize_session_id(arg) if arg else default_session_id()
+        saved = list_saved_sessions(settings.sessions_dir)
+        try:
+            new_id = allocate_new_session_id(arg, saved)
+        except ValueError as exc:
+            return _result(
+                command=cleaned,
+                title="New Session",
+                markdown=str(exc),
+                status="error",
+            )
         return _result(
             command=cleaned,
             title="New Session",

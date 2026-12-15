@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated
 
@@ -67,11 +69,21 @@ TraceSessionArg = Annotated[
 ]
 
 
+@contextmanager
+def _cli_error_guard(console: Console, *, label: str = "Error") -> Generator[None, None, None]:
+    try:
+        yield
+    except (sqlite3.Error, OSError, UnicodeDecodeError, RuntimeError) as exc:
+        console.print(f"[bold red]{label}:[/bold red] {escape(str(exc))}")
+        raise typer.Exit(code=1) from exc
+
+
 def _load_storage() -> tuple[Console, Settings, RehabDatabase]:
     console = Console()
-    settings = load_settings()
-    settings.ensure_dirs()
-    return console, settings, RehabDatabase(settings.db_path)
+    with _cli_error_guard(console):
+        settings = load_settings()
+        settings.ensure_dirs()
+        return console, settings, RehabDatabase(settings.db_path)
 
 
 def _resolve_trace_or_exit(
@@ -129,10 +141,21 @@ def _root(
         start_chat(session=session, no_trace_output=no_trace_output)
         return
     if session is not None or no_trace_output:
-        Console().print(
-            "[bold red]Error:[/bold red] Place --session / --no-trace-output after the "
-            f"subcommand (e.g. `rehab-agent {escape(ctx.invoked_subcommand)} --session ...`)."
-        )
+        sub = ctx.invoked_subcommand
+        if sub == "chat":
+            hint = (
+                "Place --session / --no-trace-output after the subcommand "
+                "(e.g. `rehab-agent chat --session ...`)."
+            )
+        elif sub == "web" and not no_trace_output:
+            hint = "Place --session after the subcommand (e.g. `rehab-agent web --session ...`)."
+        else:
+            hint = (
+                f"`{escape(sub)}` does not accept --session / --no-trace-output; "
+                "place them after the subcommand for `rehab-agent chat --session ...` "
+                "or `rehab-agent web --session ...`."
+            )
+        Console().print(f"[bold red]Error:[/bold red] {hint}")
         raise typer.Exit(code=2)
 
 
@@ -169,7 +192,8 @@ def web(
 def context() -> None:
     """Show saved diagnoses, latest plans, and recent check-ins in SQLite."""
     console, _, db = _load_storage()
-    print_context(console, db)
+    with _cli_error_guard(console):
+        print_context(console, db)
 
 
 @app.command()
@@ -188,23 +212,28 @@ def kb(
     ] = False,
 ) -> None:
     """List saved Topic Knowledge Base entries, display a topic, or rebuild the FTS5 index."""
+    if reindex and slug is not None:
+        Console().print("[bold red]Error:[/bold red] Cannot combine a topic slug with --reindex.")
+        raise typer.Exit(code=2)
+
     console, settings, db = _load_storage()
     topic_kb = TopicKnowledgeBase(db, settings.kb_dir)
 
-    if reindex:
-        counts = topic_kb.reindex()
-        console.print(
-            "[green]Rebuilt local FTS5 index:[/green] "
-            f"{counts['topics']} topic(s), {counts['exercises']} exercise(s), "
-            f"{counts['videos']} video(s), {counts['papers']} paper(s)."
-        )
-        return
+    with _cli_error_guard(console):
+        if reindex:
+            counts = topic_kb.reindex()
+            console.print(
+                "[green]Rebuilt local FTS5 index:[/green] "
+                f"{counts['topics']} topic(s), {counts['exercises']} exercise(s), "
+                f"{counts['videos']} video(s), {counts['papers']} paper(s)."
+            )
+            return
 
-    if slug is None:
-        print_kb(console, topic_kb)
-        return
+        if slug is None:
+            print_kb(console, topic_kb)
+            return
 
-    entry = topic_kb.read_topic(slug)
+        entry = topic_kb.read_topic(slug)
     if entry is None:
         console.print(f"[yellow]Topic Knowledge Base '{escape(slug)}' not found.[/yellow]")
         raise typer.Exit(code=1)
@@ -224,12 +253,16 @@ def exercises(
     ] = None,
 ) -> None:
     """List saved Exercise Cards, or inspect a single exercise card by slug."""
-    console, _, db = _load_storage()
-    if slug is None:
-        print_exercises(console, db, body_area=area)
-        return
+    if slug is not None and area is not None:
+        Console().print("[bold red]Error:[/bold red] Cannot combine an exercise slug with --area.")
+        raise typer.Exit(code=2)
 
-    card = db.get_exercise_card(slug)
+    console, _, db = _load_storage()
+    with _cli_error_guard(console):
+        if slug is None:
+            print_exercises(console, db, body_area=area)
+            return
+        card = db.get_exercise_card(slug)
     if card is None:
         console.print(f"[yellow]Exercise Card '{escape(slug)}' not found.[/yellow]")
         raise typer.Exit(code=1)
@@ -253,17 +286,24 @@ def search(
     ] = "all",
     limit: Annotated[
         int,
-        typer.Option("--limit", "-n", help="Maximum number of results to display."),
+        typer.Option(
+            "--limit",
+            "-n",
+            min=1,
+            max=25,
+            help="Maximum number of results to display.",
+        ),
     ] = 10,
 ) -> None:
     """Run offline SQLite FTS5 search across all local knowledge."""
     console, settings, db = _load_storage()
     topic_kb = TopicKnowledgeBase(db, settings.kb_dir)
-    try:
-        hits = topic_kb.search(query, scope=scope, limit=limit)
-    except ValueError as exc:
-        console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
-        raise typer.Exit(code=1) from exc
+    with _cli_error_guard(console):
+        try:
+            hits = topic_kb.search(query, scope=scope, limit=limit)
+        except ValueError as exc:
+            console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
+            raise typer.Exit(code=1) from exc
     print_search_results(console, query, hits, scope=scope)
 
 
@@ -272,7 +312,8 @@ def sessions() -> None:
     """List saved local conversation sessions."""
     console = Console()
     settings = load_settings()
-    print_sessions(console, settings.sessions_dir)
+    with _cli_error_guard(console):
+        print_sessions(console, settings.sessions_dir)
 
 
 @app.command()
@@ -280,11 +321,12 @@ def usage(session: TraceSessionArg = None) -> None:
     """Show per-turn and cumulative token usage for a session."""
     console = Console()
     settings = load_settings()
-    resolved = _resolve_trace_or_exit(console, settings.traces_dir, session)
-    if resolved is None:
-        return
-    sid, trace_file = resolved
-    print_usage(console, trace_file, sid)
+    with _cli_error_guard(console):
+        resolved = _resolve_trace_or_exit(console, settings.traces_dir, session)
+        if resolved is None:
+            return
+        sid, trace_file = resolved
+        print_usage(console, trace_file, sid)
 
 
 @app.command()
@@ -292,11 +334,12 @@ def traces(session: TraceSessionArg = None) -> None:
     """Show recent tool-call traces for a session."""
     console = Console()
     settings = load_settings()
-    resolved = _resolve_trace_or_exit(console, settings.traces_dir, session)
-    if resolved is None:
-        return
-    _, trace_file = resolved
-    print_traces(console, trace_file)
+    with _cli_error_guard(console):
+        resolved = _resolve_trace_or_exit(console, settings.traces_dir, session)
+        if resolved is None:
+            return
+        _, trace_file = resolved
+        print_traces(console, trace_file)
 
 
 @app.command()
@@ -331,11 +374,8 @@ def reset(
     settings = load_settings()
     scope: ResetScope = "all" if all_data else ("kb" if include_kb else "personal")
 
-    try:
+    with _cli_error_guard(console, label="Reset failed"):
         counts = inspect_reset_scope(settings)
-    except (sqlite3.OperationalError, RuntimeError) as exc:
-        console.print(f"[bold red]Reset failed:[/bold red] {escape(str(exc))}")
-        raise typer.Exit(code=1) from exc
 
     if not has_anything_to_reset(counts, scope):
         console.print(
@@ -348,11 +388,8 @@ def reset(
         console.print("[dim]Reset cancelled.[/dim]")
         return
 
-    try:
+    with _cli_error_guard(console, label="Reset failed"):
         reset_local_data(settings, scope=scope)
-    except (sqlite3.OperationalError, RuntimeError) as exc:
-        console.print(f"[bold red]Reset failed:[/bold red] {escape(str(exc))}")
-        raise typer.Exit(code=1) from exc
     if scope == "personal":
         console.print(
             "[green]Reset complete.[/green] Cleared personal memory, sessions, traces, "
@@ -375,14 +412,16 @@ def _channels_root(ctx: typer.Context) -> None:
     """List configured trusted YouTube channels (default when no subcommand is given)."""
     if ctx.invoked_subcommand is None:
         console, _, db = _load_storage()
-        print_channels(console, db)
+        with _cli_error_guard(console):
+            print_channels(console, db)
 
 
 @channels_app.command("list")
 def channels_list() -> None:
     """List configured trusted YouTube channels."""
     console, _, db = _load_storage()
-    print_channels(console, db)
+    with _cli_error_guard(console):
+        print_channels(console, db)
 
 
 @channels_app.command("add")
@@ -405,16 +444,17 @@ def channels_add(
 ) -> None:
     """Add or update a trusted YouTube channel."""
     console, _, db = _load_storage()
-    try:
-        saved = db.upsert_trusted_channel(
-            name=name,
-            handle=handle,
-            channel_id=channel_id,
-            focus=focus,
-        )
-    except ValueError as exc:
-        console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
-        raise typer.Exit(code=1) from exc
+    with _cli_error_guard(console):
+        try:
+            saved = db.upsert_trusted_channel(
+                name=name,
+                handle=handle,
+                channel_id=channel_id,
+                focus=focus,
+            )
+        except ValueError as exc:
+            console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
+            raise typer.Exit(code=1) from exc
     handle_str = f" ({escape(saved['handle'])})" if saved["handle"] else ""
     console.print(
         f"[green]Saved trusted channel:[/green] [bold]{escape(saved['name'])}[/bold]{handle_str}"
@@ -430,7 +470,9 @@ def channels_remove(
 ) -> None:
     """Remove a trusted YouTube channel."""
     console, _, db = _load_storage()
-    if not db.remove_trusted_channel(identifier):
+    with _cli_error_guard(console):
+        removed = db.remove_trusted_channel(identifier)
+    if not removed:
         console.print(f"[yellow]Trusted channel '{escape(identifier)}' not found.[/yellow]")
         raise typer.Exit(code=1)
     console.print(f"[green]Removed trusted channel:[/green] [bold]{escape(identifier)}[/bold]")

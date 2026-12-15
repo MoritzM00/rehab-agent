@@ -37,10 +37,10 @@ DEFAULT_TRUSTED_CHANNELS: tuple[tuple[str, str, str], ...] = (
 
 def normalize_handle(raw: str) -> str:
     """Normalize a YouTube channel handle to always begin with '@' when non-empty."""
-    clean = raw.strip()
+    clean = raw.strip().lstrip("@").strip()
     if not clean:
         return ""
-    return clean if clean.startswith("@") else f"@{clean}"
+    return f"@{clean}"
 
 
 def hydrate_video_base(row: sqlite3.Row) -> VideoBase:
@@ -90,26 +90,32 @@ def is_channel_trusted_in_conn(
         if row is not None:
             return True
         if title:
+            norm_title_handle = normalize_handle(title)
             row = conn.execute(
                 """
                 SELECT 1 FROM trusted_channels
                 WHERE channel_id = ''
-                  AND (name = ? COLLATE NOCASE OR handle = ? COLLATE NOCASE)
+                  AND (
+                      name = ? COLLATE NOCASE
+                      OR (handle != '' AND handle = ? COLLATE NOCASE)
+                  )
                 LIMIT 1
                 """,
-                (title, normalize_handle(title)),
+                (title, norm_title_handle),
             ).fetchone()
             if row is not None:
                 return True
         return False
     if title:
+        norm_title_handle = normalize_handle(title)
         row = conn.execute(
             """
             SELECT 1 FROM trusted_channels
-            WHERE name = ? COLLATE NOCASE OR handle = ? COLLATE NOCASE
+            WHERE name = ? COLLATE NOCASE
+               OR (handle != '' AND handle = ? COLLATE NOCASE)
             LIMIT 1
             """,
-            (title, normalize_handle(title)),
+            (title, norm_title_handle),
         ).fetchone()
         if row is not None:
             return True
@@ -212,6 +218,33 @@ def upsert_trusted_channel_in_conn(
 
     if existing is not None:
         row_id = int(existing["id"])
+        conflict = conn.execute(
+            "SELECT name FROM trusted_channels WHERE id != ? AND name = ? COLLATE NOCASE LIMIT 1",
+            (row_id, clean_name),
+        ).fetchone()
+        if conflict is not None:
+            raise ValueError(
+                f"Trusted channel name '{clean_name}' already belongs to another channel."
+            )
+        if clean_handle:
+            conflict = conn.execute(
+                "SELECT name FROM trusted_channels WHERE id != ? AND handle = ? COLLATE NOCASE LIMIT 1",
+                (row_id, clean_handle),
+            ).fetchone()
+            if conflict is not None:
+                raise ValueError(
+                    f"Trusted channel handle '{clean_handle}' is already assigned to "
+                    f"'{conflict['name']}'."
+                )
+        if clean_cid:
+            conflict = conn.execute(
+                "SELECT name FROM trusted_channels WHERE id != ? AND channel_id = ? LIMIT 1",
+                (row_id, clean_cid),
+            ).fetchone()
+            if conflict is not None:
+                raise ValueError(
+                    f"Trusted channel ID '{clean_cid}' is already assigned to '{conflict['name']}'."
+                )
         conn.execute(
             """
             UPDATE trusted_channels
@@ -257,15 +290,25 @@ def remove_trusted_channel_in_conn(conn: sqlite3.Connection, identifier: str) ->
     if not clean:
         return False
     norm_handle = normalize_handle(clean)
-    cursor = conn.execute(
-        """
-        DELETE FROM trusted_channels
-        WHERE name = ? COLLATE NOCASE
-           OR handle = ? COLLATE NOCASE
-           OR channel_id = ?
-        """,
-        (clean, norm_handle, clean),
-    )
+    if norm_handle:
+        cursor = conn.execute(
+            """
+            DELETE FROM trusted_channels
+            WHERE name = ? COLLATE NOCASE
+               OR handle = ? COLLATE NOCASE
+               OR channel_id = ?
+            """,
+            (clean, norm_handle, clean),
+        )
+    else:
+        cursor = conn.execute(
+            """
+            DELETE FROM trusted_channels
+            WHERE name = ? COLLATE NOCASE
+               OR channel_id = ?
+            """,
+            (clean, clean),
+        )
     deleted = cursor.rowcount > 0
     if deleted:
         sync_video_trust_flags_in_conn(conn)

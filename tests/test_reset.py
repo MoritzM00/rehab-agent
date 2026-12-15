@@ -285,3 +285,61 @@ def test_reset_cli_prompt_cancel_and_flags(tmp_path: Path, monkeypatch: pytest.M
     again_res = runner.invoke(app, ["reset", "--all"])
     assert again_res.exit_code == 0
     assert "Nothing to reset" in again_res.output
+
+
+def test_reset_busy_db_aborts_before_deleting_any_rows(tmp_path: Path) -> None:
+    settings = _seed_full_local_state(tmp_path)
+
+    # Hold an open read transaction (simulating an active rehab-agent web process).
+    blocker = sqlite3.connect(settings.db_path)
+    try:
+        blocker.execute("BEGIN;")
+        blocker.execute("SELECT COUNT(*) FROM conditions;").fetchall()
+
+        with pytest.raises(RuntimeError, match="currently in use"):
+            reset_local_data(settings, scope="all")
+    finally:
+        blocker.close()
+
+    # Every single row and file must still be intact (no partial wipe!).
+    after = inspect_reset_scope(settings)
+    assert after["conditions"] == 1
+    assert after["plans"] == 1
+    assert after["checkins"] == 1
+    assert after["kb_topics"] == 1
+    assert after["exercise_cards"] == 1
+    assert after["papers"] == 1
+    assert after["videos"] == 1
+    assert after["sessions"] == 1
+    assert after["traces"] == 1
+    assert after["cli_history"] is True
+
+
+def test_reset_ignores_top_level_dir_symlinks_and_cleans_dangling_history_symlink(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    outside_target = tmp_path / "outside_precious"
+    outside_target.mkdir()
+    precious_file = outside_target / "keep.txt"
+    precious_file.write_text("do not delete", encoding="utf-8")
+
+    settings = Settings(gemini_api_key="", gemini_model_id="gemini-test", data_dir=data_dir)
+    settings.sessions_dir.symlink_to(outside_target, target_is_directory=True)
+    settings.kb_dir.symlink_to(outside_target, target_is_directory=True)
+    settings.history_path.symlink_to(tmp_path / "nonexistent_target")
+
+    counts = inspect_reset_scope(settings)
+    assert counts["sessions"] == 0
+    assert counts["kb_files"] == 0
+    assert counts["cli_history"] is True
+
+    reset_local_data(settings, scope="kb")
+
+    # Outside symlink target and its files must NEVER be cleared.
+    assert precious_file.exists()
+    assert precious_file.read_text(encoding="utf-8") == "do not delete"
+    # Dangling history symlink must be removed cleanly.
+    assert not settings.history_path.exists()
+    assert not settings.history_path.is_symlink()
