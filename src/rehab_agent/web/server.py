@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 
 import uvicorn
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 
 from rehab_agent.cli.sessions import sanitize_session_id
@@ -20,7 +21,7 @@ _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 def is_loopback_host(host: str) -> bool:
     """Return True when the bind address is restricted to the local machine."""
-    return host.strip().lower() in _LOOPBACK_HOSTS
+    return host.strip().lower().strip("[]") in _LOOPBACK_HOSTS
 
 
 def build_web_url(host: str, port: int, session: str | None = None) -> str:
@@ -66,9 +67,9 @@ def start_web_server(
     url = build_web_url(host, port, session=session)
 
     lines = [
-        f"[bold]URL:[/bold]      [cyan]{url}[/cyan]",
-        f"[bold]Model:[/bold]    {settings.gemini_model_id}",
-        f"[bold]Data Dir:[/bold] {settings.data_dir}",
+        f"[bold]URL:[/bold]      [cyan]{escape(url)}[/cyan]",
+        f"[bold]Model:[/bold]    {escape(settings.gemini_model_id)}",
+        f"[bold]Data Dir:[/bold] {escape(str(settings.data_dir))}",
         "[dim]Sessions & memory are shared live with the CLI. Press Ctrl+C to stop.[/dim]",
     ]
     if not settings.gemini_api_key:
@@ -78,7 +79,7 @@ def start_web_server(
     if not is_loopback_host(host):
         lines.append(
             "[bold red]Security warning:[/bold red] [yellow]Binding to a non-loopback host "
-            f"({host}) exposes local health data on your network without authentication.[/yellow]"
+            f"({escape(host)}) exposes local health data on your network without authentication.[/yellow]"
         )
 
     console.print(
@@ -89,9 +90,14 @@ def start_web_server(
         )
     )
 
+    timer: threading.Timer | None = None
     if open_browser:
         timer = threading.Timer(0.8, webbrowser.open, args=(url,))
         timer.daemon = True
         timer.start()
 
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+    try:
+        uvicorn.run(app, host=host, port=port, log_level="warning")
+    finally:
+        if timer is not None:
+            timer.cancel()

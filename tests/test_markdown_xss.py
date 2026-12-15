@@ -201,3 +201,97 @@ assert.deepEqual(events, [
 ]);
 """
     _run_node(script, str(STATIC_DIR / "sse.js"))
+
+
+def test_markdown_redos_balanced_parens_code_in_url_and_entity_autolinks() -> None:
+    script = """
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+
+const { renderMarkdown } = await import(pathToFileURL(process.argv[1]).href);
+
+// Linear-time link scanning resists ReDoS on unclosed '[' with many escaped brackets.
+const evil = "[" + "\\\\[".repeat(45);
+const t0 = performance.now();
+const evilHtml = renderMarkdown(evil);
+const elapsedMs = performance.now() - t0;
+assert.ok(elapsedMs < 200, `Expected linear-time render, took ${elapsedMs}ms`);
+assert.ok(!evilHtml.includes("<a "));
+
+// Balanced parentheses in DOI and Wikipedia URLs stay intact.
+const wiki = renderMarkdown("[Tendon](https://en.wikipedia.org/wiki/Tendon_(anatomy))");
+assert.ok(wiki.includes('href="https://en.wikipedia.org/wiki/Tendon_(anatomy)"'), wiki);
+
+const doi = renderMarkdown("[Paper](https://doi.org/10.1002/(SICI)1097-0142)");
+assert.ok(doi.includes('href="https://doi.org/10.1002/(SICI)1097-0142"'), doi);
+
+// Inline code spans must never be restored inside href attributes.
+const codeInLink = renderMarkdown("[click](https://example.com/`foo`)");
+assert.ok(!codeInLink.includes("<a "), codeInLink);
+assert.ok(!codeInLink.includes('href="'), codeInLink);
+
+const codeInBare = renderMarkdown("Visit https://example.com/`foo` now");
+assert.ok(!codeInBare.includes("<a "), codeInBare);
+
+// Angle-bracketed and quoted autolinks must not absorb HTML entities into href.
+const angle = renderMarkdown("See <https://example.com/a>.");
+assert.ok(angle.includes('href="https://example.com/a"'), angle);
+assert.ok(!angle.includes("&amp;gt"), angle);
+"""
+    _run_node(script, str(STATIC_DIR / "markdown.js"))
+
+
+def test_sse_null_payload_reader_release_and_sync_slash_keydown() -> None:
+    script = """
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+
+const { parseSseBlock, streamSseResponse } = await import(pathToFileURL(process.argv[1]).href);
+const { handleSlashKeydown } = await import(pathToFileURL(process.argv[2]).href);
+
+assert.deepEqual(parseSseBlock("event: test\\ndata: null"), {
+  event: "test",
+  data: { raw: null },
+});
+
+const enc = new TextEncoder();
+const stream = new ReadableStream({
+  start(controller) {
+    controller.enqueue(enc.encode('event: text_delta\\ndata: {"text":"hi"}\\n\\n'));
+    controller.close();
+  },
+});
+let threw = false;
+try {
+  await streamSseResponse({ body: stream }, () => {
+    throw new Error("handler boom");
+  });
+} catch (err) {
+  threw = err.message === "handler boom";
+}
+assert.equal(threw, true);
+assert.equal(stream.locked, false, "Reader lock must be released on handler error");
+
+// handleSlashKeydown must be synchronous so e.preventDefault() runs during dispatch.
+let prevented = false;
+const els = { slashMenu: { hidden: true }, messageInput: { value: "" } };
+const state = { slashMatches: [], slashSelectedIndex: 0 };
+const res = handleSlashKeydown(
+  { key: "Enter", shiftKey: false, isComposing: false, preventDefault() { prevented = true; } },
+  els,
+  state,
+  () => {}
+);
+assert.equal(res, false);
+assert.equal(prevented, false);
+
+const composingRes = handleSlashKeydown(
+  { key: "Enter", shiftKey: false, isComposing: true, preventDefault() { prevented = true; } },
+  { slashMenu: { hidden: false }, messageInput: { value: "/h" } },
+  { slashMatches: [{ label: "/help", insertText: "/help", autoSubmit: true }], slashSelectedIndex: 0 },
+  () => {}
+);
+assert.equal(composingRes, false);
+assert.equal(prevented, false);
+"""
+    _run_node(script, str(STATIC_DIR / "sse.js"), str(STATIC_DIR / "slash.js"))

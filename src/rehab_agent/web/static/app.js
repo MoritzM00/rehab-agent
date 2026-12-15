@@ -21,6 +21,7 @@ const state = {
   messages: [],
   usage: null,
   streaming: false,
+  commandRunning: false,
   abortController: null,
   sessionLoadSeq: 0,
   sessionLoadAbort: null,
@@ -225,8 +226,11 @@ async function applySlashItem(item, { submitIfReady = false } = {}) {
 }
 
 async function runSlashCommand(rawCommand) {
-  if (!rawCommand || state.streaming || !state.sessionId) return;
+  if (!rawCommand || state.streaming || state.commandRunning || !state.sessionId) return;
 
+  const targetSessionId = state.sessionId;
+  const startLoadSeq = state.sessionLoadSeq;
+  state.commandRunning = true;
   hideSlashMenu(els, state);
   const welcomeCard = els.messagesInner.querySelector(".welcome-card");
   if (welcomeCard) {
@@ -235,7 +239,7 @@ async function runSlashCommand(rawCommand) {
 
   try {
     const res = await fetch(
-      `/api/sessions/${encodeURIComponent(state.sessionId)}/command`,
+      `/api/sessions/${encodeURIComponent(targetSessionId)}/command`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -248,6 +252,13 @@ async function runSlashCommand(rawCommand) {
     }
 
     const data = await res.json();
+    if (
+      state.streaming ||
+      state.sessionId !== targetSessionId ||
+      state.sessionLoadSeq !== startLoadSeq
+    ) {
+      return;
+    }
 
     if (
       (data.action === "switch_session" || data.action === "new_session") &&
@@ -272,6 +283,13 @@ async function runSlashCommand(rawCommand) {
       await Promise.all(tasks);
     }
   } catch (err) {
+    if (
+      state.streaming ||
+      state.sessionId !== targetSessionId ||
+      state.sessionLoadSeq !== startLoadSeq
+    ) {
+      return;
+    }
     els.messagesInner.appendChild(createUserMessageElement(rawCommand));
     els.messagesInner.appendChild(
       createCommandResultElement({
@@ -282,6 +300,7 @@ async function runSlashCommand(rawCommand) {
     );
     scrollToBottom(true);
   } finally {
+    state.commandRunning = false;
     els.messageInput.focus();
   }
 }
@@ -295,26 +314,26 @@ async function selectSession(sessionId) {
   state.sessionLoadAbort = controller;
 
   let res;
+  let data;
   try {
     res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
       signal: controller.signal,
     });
+    if (reqSeq !== state.sessionLoadSeq) return false;
+    if (!res.ok) {
+      showBanner(`Could not load session '${sessionId}'.`, { isError: true });
+      return false;
+    }
+    data = await res.json();
   } catch (err) {
-    if (err && err.name === "AbortError") return;
+    if (err && err.name === "AbortError") return false;
     if (reqSeq === state.sessionLoadSeq) {
       showBanner(`Could not load session '${sessionId}'.`, { isError: true });
     }
-    return;
+    return false;
   }
 
-  if (reqSeq !== state.sessionLoadSeq) return;
-  if (!res.ok) {
-    showBanner(`Could not load session '${sessionId}'.`, { isError: true });
-    return;
-  }
-
-  const data = await res.json();
-  if (reqSeq !== state.sessionLoadSeq) return;
+  if (reqSeq !== state.sessionLoadSeq) return false;
 
   state.sessionId = sessionId;
   els.activeSessionLabel.textContent = sessionId;
@@ -323,21 +342,28 @@ async function selectSession(sessionId) {
   updateUsagePill(data.usage);
   renderSessionList();
   renderMessages();
+  return true;
 }
 
 async function createNewSession(optionalName = "") {
-  const res = await fetch("/api/sessions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ session_id: optionalName || null }),
-  });
-  if (!res.ok) {
+  try {
+    const res = await fetch("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: optionalName || null }),
+    });
+    if (!res.ok) {
+      showBanner("Failed to create a new session.", { isError: true });
+      return false;
+    }
+    const data = await res.json();
+    const ok = await selectSession(data.session_id);
+    els.messageInput.focus();
+    return ok;
+  } catch {
     showBanner("Failed to create a new session.", { isError: true });
-    return;
+    return false;
   }
-  const data = await res.json();
-  await selectSession(data.session_id);
-  els.messageInput.focus();
 }
 
 async function sendMessage(text) {
@@ -385,9 +411,11 @@ function bindEvents() {
     els.refreshSessionsBtn.classList.remove("spinning");
     void els.refreshSessionsBtn.offsetWidth;
     els.refreshSessionsBtn.classList.add("spinning");
-    fetchSessions();
+    fetchSessions().catch(() => {
+      showBanner("Could not refresh sessions.", { isError: true });
+    });
     if (state.sessionId && !state.streaming) {
-      selectSession(state.sessionId);
+      void selectSession(state.sessionId);
     }
   });
 
@@ -405,8 +433,9 @@ function bindEvents() {
     updateSlashMenu(els, state, applySlashItem);
   });
 
-  els.messageInput.addEventListener("keydown", async (e) => {
-    if (await handleSlashKeydown(e, els, state, applySlashItem)) {
+  els.messageInput.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    if (handleSlashKeydown(e, els, state, applySlashItem)) {
       return;
     }
     if (e.key === "Enter" && !e.shiftKey) {
@@ -418,7 +447,7 @@ function bindEvents() {
   els.composerForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const text = els.messageInput.value.trim();
-    if (!text || state.streaming) return;
+    if (!text || state.streaming || state.commandRunning) return;
     hideSlashMenu(els, state);
     els.messageInput.value = "";
     autoResizeTextarea();
@@ -443,12 +472,16 @@ async function bootstrap() {
     await Promise.all([fetchHealth(), fetchSessions(), fetchCommands()]);
 
     const urlSession = new URLSearchParams(window.location.search).get("session");
+    let loaded = false;
     if (urlSession) {
-      await selectSession(urlSession);
-    } else if (state.sessions.length > 0) {
-      await selectSession(state.sessions[0].session_id);
-    } else {
-      await createNewSession();
+      loaded = await selectSession(urlSession);
+    }
+    if (!loaded) {
+      if (state.sessions.length > 0) {
+        await selectSession(state.sessions[0].session_id);
+      } else {
+        await createNewSession();
+      }
     }
   } catch {
     showBanner("Failed to connect to local rehab-agent server.", { isError: true });

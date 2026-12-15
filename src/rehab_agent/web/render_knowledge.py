@@ -199,11 +199,13 @@ def render_kb_list_md(kb: TopicKnowledgeBase) -> str:
         if not item["file_exists"]:
             status = "missing file"
         elif item["is_stale"]:
-            status = f"stale ({item['age_days']}d)"
+            age_label = f"{item['age_days']}d" if item["age_days"] is not None else "unknown date"
+            status = f"stale ({age_label})"
         elif item["is_low_evidence"]:
             status = "fresh · lower tier"
         else:
-            status = f"fresh ({item['age_days']}d)"
+            age_label = f"{item['age_days']}d" if item["age_days"] is not None else "0d"
+            status = f"fresh ({age_label})"
 
         lines.append(
             f"| `{format_gfm_cell(item['slug'])}` | {format_gfm_cell(item['topic'])} | "

@@ -36,6 +36,13 @@ export const STARTER_PROMPTS = [
   },
 ];
 
+const ALLOWED_TOOL_STATUSES = new Set(["running", "ok", "error", "cancelled", "interrupted"]);
+
+function sanitizeToolStatus(rawStatus, fallback = "running") {
+  const status = String(rawStatus || "").toLowerCase();
+  return ALLOWED_TOOL_STATUSES.has(status) ? status : fallback;
+}
+
 export function icon(name) {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
@@ -46,7 +53,7 @@ export function icon(name) {
   svg.setAttribute("stroke-linecap", "round");
   svg.setAttribute("stroke-linejoin", "round");
   svg.setAttribute("aria-hidden", "true");
-  svg.innerHTML = ICONS[name] || "";
+  svg.innerHTML = Object.hasOwn(ICONS, name) ? ICONS[name] : "";
   return svg;
 }
 
@@ -111,8 +118,9 @@ export function createToolCardElement(tc) {
 
   const summary = document.createElement("summary");
 
+  const safeStatus = sanitizeToolStatus(tc.status, "running");
   const dot = document.createElement("span");
-  dot.className = `tool-dot ${tc.status || "running"}`;
+  dot.className = `tool-dot ${safeStatus}`;
 
   const name = document.createElement("span");
   name.className = "tool-name";
@@ -166,7 +174,7 @@ export function createToolCardElement(tc) {
 }
 
 export function updateToolCardElement(details, tc) {
-  const status = tc.status || "ok";
+  const status = sanitizeToolStatus(tc.status, "ok");
   const dot = details.querySelector(".tool-dot");
   if (dot) {
     dot.className = `tool-dot ${status}`;

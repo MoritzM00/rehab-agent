@@ -265,6 +265,7 @@ def test_session_endpoints_and_validation(tmp_path: Path) -> None:
     empty_resp = client.get("/api/sessions/brand-new/messages")
     assert empty_resp.status_code == 200
     assert empty_resp.json()["messages"] == []
+    assert not (settings.sessions_dir / "session_brand-new").exists()
 
     bad_resp = client.get("/api/sessions/bad%20name/messages")
     assert bad_resp.status_code == 400
@@ -399,7 +400,10 @@ def test_chat_sse_result_fallback_and_errors(tmp_path: Path) -> None:
     err_resp = client.post("/api/sessions/s1/chat", json={"message": "explode"})
     assert err_resp.status_code == 200
     err_events = _parse_sse_events(err_resp.text)
-    assert err_events == [("error", {"message": "Upstream model timeout"})]
+    assert len(err_events) == 1
+    assert err_events[0][0] == "error"
+    assert "Upstream model timeout" not in err_events[0][1]["message"]
+    assert "error occurred" in err_events[0][1]["message"].lower()
 
     blank_resp = client.post("/api/sessions/s1/chat", json={"message": "   "})
     assert blank_resp.status_code == 400

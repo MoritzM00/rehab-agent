@@ -301,3 +301,85 @@ def test_web_runtime_lru_eviction_failed_init_cleanup_and_trace_attribution(
     assert "p-research" in sub_by_parent
     assert "p-other" not in sub_by_parent
     assert sub_by_parent["p-research"][0]["tool_name"] == "researcher:search_pubmed"
+
+    # Active parents reset across top-level invocations, and incomplete tools are marked interrupted.
+    crashed_events: list[dict[str, object]] = [
+        {"event": "invocation_start", "is_subagent": False},
+        {
+            "event": "tool_start",
+            "tool_use_id": "crashed-p",
+            "tool_name": "research_topic",
+            "is_subagent": False,
+        },
+        {"event": "invocation_start", "is_subagent": False},
+        {
+            "event": "tool_start",
+            "tool_use_id": "new-p",
+            "tool_name": "research_topic",
+            "is_subagent": False,
+        },
+        {
+            "event": "tool_start",
+            "tool_use_id": "sub-incomplete",
+            "tool_name": "search_pubmed",
+            "agent": "researcher",
+            "is_subagent": True,
+            "tool_input": {},
+        },
+    ]
+    _, sub_after_crash = _index_trace_tools(crashed_events)
+    assert "crashed-p" not in sub_after_crash
+    assert sub_after_crash["new-p"][0]["status"] == "interrupted"
+
+
+def test_web_runtime_lock_stability_and_init_serialization(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    db = RehabDatabase(settings.db_path)
+
+    init_started = threading.Event()
+    init_release = threading.Event()
+    init_calls = 0
+
+    class DummyAgent:
+        async def stream_async(
+            self,
+            prompt: Any = None,
+            *,
+            cancel_signal: threading.Event | None = None,
+            **kwargs: Any,
+        ) -> AsyncIterator[Any]:
+            yield {"data": "ok"}
+
+    def slow_factory(session_id: str) -> tuple[DummyAgent, SimpleTraceHook]:
+        nonlocal init_calls
+        init_calls += 1
+        init_started.set()
+        init_release.wait(timeout=2.0)
+        return DummyAgent(), SimpleTraceHook(
+            session_id=session_id, traces_dir=settings.traces_dir, show_in_cli=False
+        )
+
+    app = create_web_app(settings=settings, db=db, agent_factory=slow_factory)
+
+    async def _run() -> None:
+        # Lock identity survives LRU eviction while referenced.
+        runtime = app.state.runtime
+        lock_s1 = runtime.get_lock("s1")
+        runtime.invalidate("s1")
+        assert runtime.get_lock("s1") is lock_s1
+
+        # Concurrent POST during slow get_or_create gets 409 and does not invoke factory twice.
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            t1 = asyncio.create_task(
+                client.post("/api/sessions/s-init/chat", json={"message": "1"})
+            )
+            await asyncio.to_thread(init_started.wait, 2.0)
+            r2 = await client.post("/api/sessions/s-init/chat", json={"message": "2"})
+            assert r2.status_code == 409
+            init_release.set()
+            r1 = await t1
+            assert r1.status_code == 200
+            assert init_calls == 1
+
+    asyncio.run(_run())
