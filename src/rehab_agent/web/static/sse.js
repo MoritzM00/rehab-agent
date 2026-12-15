@@ -27,10 +27,15 @@ export function parseSseBlock(rawBlock) {
     }
   }
   if (dataLines.length === 0) return null;
+  const rawPayload = dataLines.join("\n");
   try {
-    return { event: eventName, data: JSON.parse(dataLines.join("\n")) };
+    const parsed = JSON.parse(rawPayload);
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return { event: eventName, data: parsed };
+    }
+    return { event: eventName, data: { raw: parsed } };
   } catch {
-    return { event: eventName, data: { raw: dataLines.join("\n") } };
+    return { event: eventName, data: { raw: rawPayload } };
   }
 }
 
@@ -60,40 +65,51 @@ export async function streamSseResponse(response, onEvent) {
   let buffer = "";
   let pendingCR = false;
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
 
-    let chunk = decoder.decode(value, { stream: true });
+      let chunk = decoder.decode(value, { stream: true });
+      if (pendingCR) {
+        chunk = `\r${chunk}`;
+        pendingCR = false;
+      }
+      if (chunk.endsWith("\r")) {
+        pendingCR = true;
+        chunk = chunk.slice(0, -1);
+      }
+
+      buffer += chunk;
+      buffer = buffer.replace(/\r\n?/g, "\n");
+      buffer = drainSseBlocks(buffer, onEvent);
+    }
+
+    // Flush final UTF-8 bytes and any trailing CR/event without a closing blank line.
+    const trailing = decoder.decode();
     if (pendingCR) {
-      chunk = `\r${chunk}`;
-      pendingCR = false;
+      buffer += "\r";
     }
-    if (chunk.endsWith("\r")) {
-      pendingCR = true;
-      chunk = chunk.slice(0, -1);
+    if (trailing) {
+      buffer += trailing;
     }
-
-    buffer += chunk;
     buffer = buffer.replace(/\r\n?/g, "\n");
     buffer = drainSseBlocks(buffer, onEvent);
-  }
 
-  // Flush final UTF-8 bytes and any trailing CR/event without a closing blank line.
-  const trailing = decoder.decode();
-  if (pendingCR) {
-    buffer += "\r";
-  }
-  if (trailing) {
-    buffer += trailing;
-  }
-  buffer = buffer.replace(/\r\n?/g, "\n");
-  buffer = drainSseBlocks(buffer, onEvent);
-
-  if (buffer.trim()) {
-    const parsed = parseSseBlock(buffer);
-    if (parsed) {
-      onEvent(parsed.event, parsed.data);
+    if (buffer.trim()) {
+      const parsed = parseSseBlock(buffer);
+      if (parsed) {
+        onEvent(parsed.event, parsed.data);
+      }
     }
+  } catch (err) {
+    try {
+      await reader.cancel();
+    } catch {
+      // Ignore secondary cancel failures.
+    }
+    throw err;
+  } finally {
+    reader.releaseLock();
   }
 }

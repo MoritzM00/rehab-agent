@@ -57,8 +57,11 @@ export async function runChatTurn(text, { state, els, callbacks }) {
 
   let needsParagraphBreak = false;
   let sawTerminalEvent = false;
+  let streamStarted = false;
   let rafId = null;
   let markdownDirty = false;
+  const previousTurnCount =
+    state.usage && Array.isArray(state.usage.turns) ? state.usage.turns.length : 0;
   const toolCardsById = new Map();
   const pendingUnnamedIds = [];
 
@@ -107,6 +110,7 @@ export async function runChatTurn(text, { state, els, callbacks }) {
       throw new Error(await extractHttpError(response, "Request failed"));
     }
 
+    streamStarted = true;
     await streamSseResponse(response, (event, data) => {
       if (event === "text_delta" && typeof data.text === "string") {
         thinkingEl.hidden = true;
@@ -161,10 +165,15 @@ export async function runChatTurn(text, { state, els, callbacks }) {
         sawTerminalEvent = true;
         flushMarkdown();
         thinkingEl.remove();
+        finalizeRunningToolCards(
+          toolCardsById,
+          data.cancelled ? "cancelled" : "interrupted",
+          data.cancelled ? "Stopped by user." : "Tool did not emit a completion event."
+        );
         if (data.usage) {
           callbacks.updateUsagePill(data.usage);
-          const turns = data.usage.turns || [];
-          if (turns.length > 0) {
+          const turns = Array.isArray(data.usage.turns) ? data.usage.turns : [];
+          if (turns.length > previousTurnCount) {
             const last = turns[turns.length - 1];
             const footer = document.createElement("div");
             footer.className = "turn-footer";
@@ -207,6 +216,9 @@ export async function runChatTurn(text, { state, els, callbacks }) {
   } catch (err) {
     flushMarkdown();
     thinkingEl.remove();
+    if (!streamStarted) {
+      rollbackOptimisticMessages();
+    }
     const isAbort = err && err.name === "AbortError";
     finalizeRunningToolCards(
       toolCardsById,

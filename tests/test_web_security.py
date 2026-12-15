@@ -13,7 +13,7 @@ from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.tracing import SimpleTraceHook
 from rehab_agent.web.app import create_web_app
-from rehab_agent.web.server import allowed_hosts_for_bind
+from rehab_agent.web.server import allowed_hosts_for_bind, is_loopback_host
 
 
 def test_web_dns_rebinding_origin_csp_and_sse_no_store(tmp_path: Path) -> None:
@@ -109,3 +109,55 @@ def test_web_dns_rebinding_origin_csp_and_sse_no_store(tmp_path: Path) -> None:
     init_err = broken_client.post("/api/sessions/s1/chat", json={"message": "hi"})
     assert init_err.status_code == 500
     assert "/Users/secret" not in init_err.json()["detail"]
+
+    # Hardened middleware: malformed IPv6, userinfo/path host tricks, same-site, 403 headers, CSP.
+    assert is_loopback_host("[::1]") is True
+    assert "img-src 'self';" in csp
+    assert "img-src 'self' data:" not in csp
+
+    for bad_headers in (
+        {"Host": "[::1"},
+        {"Host": "evil.com@127.0.0.1:8000"},
+        {"Host": "127.0.0.1/evil"},
+        {"Origin": "http://[::1"},
+        {"Origin": "http://127.0.0.1:8000/extra"},
+        {"Sec-Fetch-Site": "same-site"},
+    ):
+        resp = client.get("/api/health", headers=bad_headers)
+        assert resp.status_code == 403, f"Expected 403 for {bad_headers}, got {resp.status_code}"
+        assert resp.headers["x-frame-options"] == "DENY"
+        assert resp.headers["x-content-type-options"] == "nosniff"
+        assert "no-store" in resp.headers["cache-control"].lower()
+
+    # GET /messages must never create empty session directories on disk.
+    probe = client.get("/api/sessions/never-created/messages")
+    assert probe.status_code == 200
+    assert probe.json()["messages"] == []
+    assert not (settings.sessions_dir / "session_never-created").exists()
+
+    # SSE stream errors must never leak raw internal paths or secrets.
+    class SecretCrashingAgent:
+        async def stream_async(
+            self,
+            prompt: Any = None,
+            *,
+            cancel_signal: threading.Event | None = None,
+            **kwargs: Any,
+        ) -> AsyncIterator[Any]:
+            raise RuntimeError("boom /Users/secret/rehab.db?key=SUPER_SECRET")
+            yield {}
+
+    secret_client = TestClient(
+        create_web_app(
+            settings=settings,
+            db=db,
+            agent_factory=lambda sid: (
+                SecretCrashingAgent(),
+                SimpleTraceHook(session_id=sid, traces_dir=settings.traces_dir, show_in_cli=False),
+            ),
+        )
+    )
+    sse_err = secret_client.post("/api/sessions/s-err/chat", json={"message": "hi"})
+    assert sse_err.status_code == 200
+    assert "SUPER_SECRET" not in sse_err.text
+    assert "/Users/secret" not in sse_err.text

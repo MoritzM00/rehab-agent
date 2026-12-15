@@ -1,49 +1,57 @@
-"""Session history loading, summaries, and concurrency management for the web UI."""
+"""Session history loading and cached session summaries for the web UI."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 import threading
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol, TypedDict
+from typing import TypedDict
 
 from strands.session.file_session_manager import FileSessionManager
 from strands.types.exceptions import SessionException
 
 from rehab_agent.cli.sessions import list_saved_sessions
 from rehab_agent.tracing import (
-    SimpleTraceHook,
     extract_tool_json_error,
     read_trace_events,
     summarize_usage_events,
 )
+from rehab_agent.web.runtime import (
+    DEFAULT_AGENT_ID,
+    DEFAULT_MAX_CACHED_AGENTS,
+    DiskFingerprint,
+    WebAgentFactory,
+    WebAgentProtocol,
+    WebSessionRuntime,
+    session_disk_fingerprint,
+)
 
-DEFAULT_AGENT_ID = "rehab_agent"
-DEFAULT_MAX_CACHED_AGENTS = 16
+__all__ = [
+    "ChatMessage",
+    "DEFAULT_AGENT_ID",
+    "DEFAULT_MAX_CACHED_AGENTS",
+    "DiskFingerprint",
+    "SessionSummary",
+    "ToolCallRecord",
+    "WebAgentFactory",
+    "WebAgentProtocol",
+    "WebSessionRuntime",
+    "list_session_summaries",
+    "load_session_history",
+    "session_disk_fingerprint",
+    "validate_session_id",
+]
+
 _VALID_SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,120}$")
+_MAX_SUMMARY_CACHE_ENTRIES = 256
 
-DiskFingerprint = tuple[int, int, int]
-
-
-class WebAgentProtocol(Protocol):
-    """Minimal async streaming contract implemented by Strands Agent and test doubles."""
-
-    def stream_async(
-        self,
-        prompt: Any = None,
-        *,
-        cancel_signal: threading.Event | None = None,
-        **kwargs: Any,
-    ) -> AsyncIterator[Any]: ...
-
-
-WebAgentFactory = Callable[[str], tuple[WebAgentProtocol, SimpleTraceHook]]
+_SummaryCacheKey = tuple[str, str, str, DiskFingerprint, int, int, float | None]
+_SUMMARY_CACHE: OrderedDict[_SummaryCacheKey, SessionSummary] = OrderedDict()
+_SUMMARY_CACHE_LOCK = threading.Lock()
 
 
 class ToolCallRecord(TypedDict):
@@ -148,6 +156,10 @@ def _index_trace_tools(
         tuid = ev.get("tool_use_id")
         tuid_str = tuid if isinstance(tuid, str) else ""
 
+        if not is_subagent and ev_type in ("invocation_start", "invocation_end"):
+            active_parents.clear()
+            continue
+
         if ev_type == "tool_start":
             raw_name = str(ev.get("tool_name", "unknown_tool"))
             if not is_subagent:
@@ -162,7 +174,7 @@ def _index_trace_tools(
                     "tool_use_id": tuid_str,
                     "tool_name": f"{agent_label}:{raw_name}",
                     "tool_input": _coerce_tool_input(ev.get("tool_input", {})),
-                    "status": "ok",
+                    "status": "interrupted",
                     "duration_ms": None,
                     "error": None,
                     "result_preview": "",
@@ -192,9 +204,10 @@ def load_session_history(
     agent_id: str = DEFAULT_AGENT_ID,
     trace_events: Sequence[Mapping[str, object]] | None = None,
 ) -> list[ChatMessage]:
-    """Load and normalize Strands FileSessionManager messages into UI chat turns."""
+    """Load and normalize Strands FileSessionManager messages into UI chat turns (read-only)."""
     validated_id = validate_session_id(session_id)
-    if not sessions_dir.exists():
+    session_file = sessions_dir / f"session_{validated_id}" / "session.json"
+    if not session_file.is_file():
         return []
 
     manager = FileSessionManager(session_id=validated_id, storage_dir=str(sessions_dir))
@@ -268,7 +281,7 @@ def load_session_history(
                         "tool_use_id": tuid,
                         "tool_name": str(tu.get("name", "unknown_tool")),
                         "tool_input": _coerce_tool_input(tu.get("input", {})),
-                        "status": "ok",
+                        "status": "interrupted",
                         "duration_ms": None,
                         "error": None,
                         "result_preview": "",
@@ -308,41 +321,6 @@ def load_session_history(
     return turns
 
 
-def session_disk_fingerprint(
-    sessions_dir: Path,
-    session_id: str,
-    *,
-    agent_id: str = DEFAULT_AGENT_ID,
-) -> DiskFingerprint:
-    """Compute a lightweight (file_count, max_mtime_ns, total_bytes) fingerprint for a session."""
-    messages_dir = (
-        sessions_dir / f"session_{session_id}" / "agents" / f"agent_{agent_id}" / "messages"
-    )
-    try:
-        dir_stat = messages_dir.stat()
-        if not messages_dir.is_dir():
-            return (0, 0, 0)
-        entries = list(messages_dir.iterdir())
-    except OSError:
-        return (0, 0, 0)
-
-    file_count = 0
-    max_mtime_ns = dir_stat.st_mtime_ns
-    total_bytes = 0
-    for entry in entries:
-        try:
-            if not entry.is_file():
-                continue
-            st = entry.stat()
-        except OSError:
-            continue
-        file_count += 1
-        total_bytes += st.st_size
-        if st.st_mtime_ns > max_mtime_ns:
-            max_mtime_ns = st.st_mtime_ns
-    return (file_count, max_mtime_ns, total_bytes)
-
-
 def _safe_mtime(path: Path) -> float | None:
     try:
         return path.stat().st_mtime
@@ -350,18 +328,26 @@ def _safe_mtime(path: Path) -> float | None:
         return None
 
 
-def _session_updated_at(sessions_dir: Path, traces_dir: Path, session_id: str) -> str:
+def _trace_file_fingerprint(trace_file: Path) -> tuple[int, int]:
+    try:
+        st = trace_file.stat()
+    except OSError:
+        return (0, 0)
+    return (st.st_mtime_ns, st.st_size)
+
+
+def _session_updated_at(
+    session_dir_mtime: float | None,
+    trace_mtime_ns: int,
+    msg_max_mtime_ns: int,
+) -> str:
     mtimes: list[float] = []
-    for candidate in (
-        sessions_dir / f"session_{session_id}",
-        traces_dir / f"trace_{session_id}.jsonl",
-    ):
-        mtime = _safe_mtime(candidate)
-        if mtime is not None:
-            mtimes.append(mtime)
-    _, max_mtime_ns, _ = session_disk_fingerprint(sessions_dir, session_id)
-    if max_mtime_ns > 0:
-        mtimes.append(max_mtime_ns / 1_000_000_000)
+    if session_dir_mtime is not None:
+        mtimes.append(session_dir_mtime)
+    if trace_mtime_ns > 0:
+        mtimes.append(trace_mtime_ns / 1_000_000_000)
+    if msg_max_mtime_ns > 0:
+        mtimes.append(msg_max_mtime_ns / 1_000_000_000)
     if not mtimes:
         return ""
     return datetime.fromtimestamp(max(mtimes), tz=UTC).isoformat(timespec="seconds")
@@ -370,10 +356,34 @@ def _session_updated_at(sessions_dir: Path, traces_dir: Path, session_id: str) -
 def list_session_summaries(sessions_dir: Path, traces_dir: Path) -> list[SessionSummary]:
     """List saved sessions with previews, counts, token totals, sorted newest first."""
     summaries: list[SessionSummary] = []
+    sessions_key = str(sessions_dir.resolve())
+    traces_key = str(traces_dir.resolve())
+
     for sid in list_saved_sessions(sessions_dir):
         if not _VALID_SESSION_ID_RE.match(sid):
             continue
-        trace_events = read_trace_events(traces_dir / f"trace_{sid}.jsonl", limit=None)
+        disk_fp = session_disk_fingerprint(sessions_dir, sid)
+        trace_file = traces_dir / f"trace_{sid}.jsonl"
+        trace_mtime_ns, trace_size = _trace_file_fingerprint(trace_file)
+        session_dir_mtime = _safe_mtime(sessions_dir / f"session_{sid}")
+        cache_key: _SummaryCacheKey = (
+            sessions_key,
+            traces_key,
+            sid,
+            disk_fp,
+            trace_mtime_ns,
+            trace_size,
+            session_dir_mtime,
+        )
+
+        with _SUMMARY_CACHE_LOCK:
+            cached = _SUMMARY_CACHE.get(cache_key)
+            if cached is not None:
+                _SUMMARY_CACHE.move_to_end(cache_key)
+                summaries.append(cached.copy())
+                continue
+
+        trace_events = read_trace_events(trace_file, limit=None)
         history = load_session_history(
             sessions_dir,
             traces_dir,
@@ -387,112 +397,22 @@ def list_session_summaries(sessions_dir: Path, traces_dir: Path) -> list[Session
                 break
         usage = summarize_usage_events(trace_events)
         totals = usage["totals"]
-        summaries.append(
-            {
-                "session_id": sid,
-                "updated_at": _session_updated_at(sessions_dir, traces_dir, sid),
-                "message_count": len(history),
-                "turn_count": totals["turn_count"],
-                "total_tokens": totals["total_tokens"],
-                "preview": preview,
-            }
-        )
+        summary: SessionSummary = {
+            "session_id": sid,
+            "updated_at": _session_updated_at(session_dir_mtime, trace_mtime_ns, disk_fp[1]),
+            "message_count": len(history),
+            "turn_count": totals["turn_count"],
+            "total_tokens": totals["total_tokens"],
+            "preview": preview,
+        }
+
+        with _SUMMARY_CACHE_LOCK:
+            _SUMMARY_CACHE[cache_key] = summary
+            _SUMMARY_CACHE.move_to_end(cache_key)
+            while len(_SUMMARY_CACHE) > _MAX_SUMMARY_CACHE_ENTRIES:
+                _SUMMARY_CACHE.popitem(last=False)
+
+        summaries.append(summary.copy())
 
     summaries.sort(key=lambda item: (item["updated_at"], item["session_id"]), reverse=True)
     return summaries
-
-
-@dataclass
-class _SessionRuntimeEntry:
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    agent: WebAgentProtocol | None = None
-    trace_hook: SimpleTraceHook | None = None
-    disk_fingerprint: DiskFingerprint | None = None
-
-
-class WebSessionRuntime:
-    """Caches per-session agents with per-session locks, LRU eviction, and CLI-change detection."""
-
-    def __init__(
-        self,
-        *,
-        sessions_dir: Path,
-        agent_factory: WebAgentFactory,
-        max_cached_agents: int = DEFAULT_MAX_CACHED_AGENTS,
-    ) -> None:
-        self._sessions_dir = sessions_dir
-        self._agent_factory = agent_factory
-        self._max_cached_agents = max(1, int(max_cached_agents))
-        self._entries: OrderedDict[str, _SessionRuntimeEntry] = OrderedDict()
-        self._cache_lock = threading.Lock()
-
-    def _get_or_insert_entry(self, session_id: str) -> _SessionRuntimeEntry:
-        entry = self._entries.get(session_id)
-        if entry is None:
-            entry = _SessionRuntimeEntry()
-            self._entries[session_id] = entry
-        else:
-            self._entries.move_to_end(session_id)
-        return entry
-
-    def _evict_if_needed(self, *, keep_session_id: str | None = None) -> None:
-        """Evict oldest unlocked entries when cache exceeds max_cached_agents (caller holds lock)."""
-        for sid in list(self._entries.keys()):
-            if len(self._entries) <= self._max_cached_agents:
-                break
-            if sid != keep_session_id and not self._entries[sid].lock.locked():
-                del self._entries[sid]
-
-    def get_lock(self, session_id: str) -> asyncio.Lock:
-        with self._cache_lock:
-            return self._get_or_insert_entry(session_id).lock
-
-    def get_or_create(self, session_id: str) -> tuple[WebAgentProtocol, SimpleTraceHook]:
-        current_fp = session_disk_fingerprint(self._sessions_dir, session_id)
-        with self._cache_lock:
-            entry = self._entries.get(session_id)
-            if (
-                entry is not None
-                and entry.agent is not None
-                and entry.trace_hook is not None
-                and entry.disk_fingerprint == current_fp
-            ):
-                self._entries.move_to_end(session_id)
-                return entry.agent, entry.trace_hook
-
-        try:
-            agent, trace_hook = self._agent_factory(session_id)
-        except Exception:
-            with self._cache_lock:
-                existing = self._entries.get(session_id)
-                if existing is not None and existing.agent is None and not existing.lock.locked():
-                    del self._entries[session_id]
-            raise
-
-        with self._cache_lock:
-            entry = self._get_or_insert_entry(session_id)
-            entry.agent = agent
-            entry.trace_hook = trace_hook
-            entry.disk_fingerprint = current_fp
-            self._evict_if_needed(keep_session_id=session_id)
-        return agent, trace_hook
-
-    def invalidate(self, session_id: str) -> None:
-        """Drop a cached Agent so a cancelled or failed turn is never reused."""
-        with self._cache_lock:
-            entry = self._entries.get(session_id)
-            if entry is None:
-                return
-            entry.agent = None
-            entry.trace_hook = None
-            entry.disk_fingerprint = None
-            if not entry.lock.locked():
-                del self._entries[session_id]
-
-    def mark_updated(self, session_id: str) -> None:
-        current_fp = session_disk_fingerprint(self._sessions_dir, session_id)
-        with self._cache_lock:
-            entry = self._entries.get(session_id)
-            if entry is not None:
-                entry.disk_fingerprint = current_fp
-                self._entries.move_to_end(session_id)

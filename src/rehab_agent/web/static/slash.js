@@ -162,8 +162,8 @@ export function updateSlashMenu(els, state, onSelectItem) {
   renderSlashMenu(els, state, onSelectItem);
 }
 
-export async function handleSlashKeydown(e, els, state, onSelectItem) {
-  if (els.slashMenu.hidden || state.slashMatches.length === 0) {
+export function handleSlashKeydown(e, els, state, onSelectItem) {
+  if (e.isComposing || els.slashMenu.hidden || state.slashMatches.length === 0) {
     return false;
   }
 
@@ -187,7 +187,7 @@ export async function handleSlashKeydown(e, els, state, onSelectItem) {
   }
   if (e.key === "Tab") {
     e.preventDefault();
-    await onSelectItem(state.slashMatches[state.slashSelectedIndex], { submitIfReady: false });
+    void onSelectItem(state.slashMatches[state.slashSelectedIndex], { submitIfReady: false });
     return true;
   }
   if (e.key === "Enter" && !e.shiftKey) {
@@ -198,7 +198,7 @@ export async function handleSlashKeydown(e, els, state, onSelectItem) {
       current.toLowerCase() === selected.insertText.trim().toLowerCase();
     if (!isExactCommand) {
       e.preventDefault();
-      await onSelectItem(selected, { submitIfReady: true });
+      void onSelectItem(selected, { submitIfReady: true });
       return true;
     }
   }
