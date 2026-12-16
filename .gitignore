@@ -7,6 +7,9 @@ dist/
 build/
 .pytest_cache/
 
+# Frontend
+frontend/node_modules/
+
 # Secrets & local health data (NEVER commit these!)
 .env
 data/

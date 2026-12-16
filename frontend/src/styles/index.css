@@ -1,0 +1,8 @@
+@import "./base.css";
+@import "./messages.css";
+@import "./components.css";
+@import "./composer.css";
+
+#root {
+  height: 100%;
+}

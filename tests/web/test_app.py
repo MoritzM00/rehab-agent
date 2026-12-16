@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections.abc import AsyncIterator, Callable
@@ -52,15 +53,25 @@ def test_static_assets_health_and_security_headers(
     assert index_resp.headers["x-frame-options"] == "DENY"
     assert index_resp.headers["referrer-policy"] == "no-referrer"
 
+    referenced_assets = re.findall(r'(?:src|href)="(/static/[^"]+)"', index_resp.text)
+    assert any(path.endswith(".js") for path in referenced_assets)
+    assert any(path.endswith(".css") for path in referenced_assets)
+
     for asset in (
-        "/static/app.js",
-        "/static/markdown.js",
-        "/static/styles.css",
+        *referenced_assets,
         "/static/logo-light.png",
         "/static/logo-dark.png",
     ):
         resp = client.get(asset)
-        assert resp.status_code == 200
+        assert resp.status_code == 200, f"Expected 200 for {asset}, got {resp.status_code}"
+
+    # Unbuilt frontend directory surfaces an actionable 503 error.
+    missing_client = TestClient(
+        create_web_app(settings=settings, db=db, static_dir=tmp_path / "missing-dist")
+    )
+    missing_resp = missing_client.get("/")
+    assert missing_resp.status_code == 503
+    assert "make web-build" in missing_resp.json()["detail"]
 
     health_resp = client.get("/api/health")
     assert health_resp.status_code == 200

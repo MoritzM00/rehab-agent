@@ -132,12 +132,16 @@
   background: var(--surface-raised);
   padding: 8px 8px 8px 18px;
   box-shadow: var(--shadow-md);
-  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+  transition:
+    border-color 0.15s var(--ease),
+    box-shadow 0.15s var(--ease);
 }
 
 .composer-form:focus-within {
   border-color: var(--accent);
-  box-shadow: var(--shadow-md), 0 0 0 4px var(--accent-ring);
+  box-shadow:
+    var(--shadow-md),
+    0 0 0 4px var(--accent-ring);
 }
 
 .composer-form textarea {
@@ -174,7 +178,10 @@
   border: 0;
   border-radius: 50%;
   cursor: pointer;
-  transition: transform 0.12s var(--ease), opacity 0.15s, background 0.15s;
+  transition:
+    transform 0.12s var(--ease),
+    opacity 0.15s,
+    background 0.15s;
 }
 
 .round-btn svg {
@@ -232,14 +239,25 @@ kbd {
   font-size: 13px;
   font-weight: 600;
   padding: 6px 13px;
-  transition: background 0.15s var(--ease), border-color 0.15s var(--ease),
-    color 0.15s var(--ease), opacity 0.15s, transform 0.12s var(--ease);
+  transition:
+    background 0.15s var(--ease),
+    border-color 0.15s var(--ease),
+    color 0.15s var(--ease),
+    opacity 0.15s,
+    transform 0.12s var(--ease);
 }
 
 .primary-btn {
   background: var(--accent-grad);
   color: #ffffff;
-  box-shadow: 0 2px 8px -3px var(--accent-ring), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 2px 8px -3px var(--accent-ring),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.primary-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .primary-btn:hover:not(:disabled) {
@@ -248,11 +266,6 @@ kbd {
 
 .primary-btn:active:not(:disabled) {
   transform: scale(0.97);
-}
-
-.primary-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .icon-btn {
@@ -362,9 +375,13 @@ kbd {
   *,
   *::before,
   *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: accessibility override for reduced motion */
     animation-duration: 0.01ms !important;
+    /* biome-ignore lint/complexity/noImportantStyles: accessibility override for reduced motion */
     animation-iteration-count: 1 !important;
+    /* biome-ignore lint/complexity/noImportantStyles: accessibility override for reduced motion */
     transition-duration: 0.01ms !important;
+    /* biome-ignore lint/complexity/noImportantStyles: accessibility override for reduced motion */
     scroll-behavior: auto !important;
   }
 }
