@@ -42,7 +42,7 @@ from rehab_agent.cli.sessions import (
     session_disk_fingerprint,
     validate_lookup_session_id,
 )
-from rehab_agent.cli.slash_helpers import allocate_new_session_id, parse_channels_add_args
+from rehab_agent.cli.slash import allocate_new_session_id, parse_channels_add_args
 from rehab_agent.cli.terminal import (
     AgentCallable,
     RichMarkdownStreamHandler,

@@ -7,17 +7,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from rehab_agent.storage import (
-    clinical_repo,
-    exercise_repo,
-    fts_index,
-    kb_repo,
-    paper_repo,
-    plan_repo,
-    search_repo,
-    video_repo,
-)
-from rehab_agent.storage.clinical_repo import VALID_CONDITION_SIDES, VALID_CONDITION_STATUSES
+from rehab_agent.storage import fts as fts_index
 from rehab_agent.storage.migrations import migrate_schema
 from rehab_agent.storage.models import (
     CheckinRecord,
@@ -35,7 +25,29 @@ from rehab_agent.storage.models import (
     TrustedChannelRecord,
     VideoRecord,
 )
-from rehab_agent.storage.video_repo import DEFAULT_TRUSTED_CHANNELS
+from rehab_agent.storage.repos import (
+    clinical as clinical_repo,
+)
+from rehab_agent.storage.repos import (
+    exercise as exercise_repo,
+)
+from rehab_agent.storage.repos import (
+    kb as kb_repo,
+)
+from rehab_agent.storage.repos import (
+    paper as paper_repo,
+)
+from rehab_agent.storage.repos import (
+    plan as plan_repo,
+)
+from rehab_agent.storage.repos import (
+    search as search_repo,
+)
+from rehab_agent.storage.repos import (
+    video as video_repo,
+)
+from rehab_agent.storage.repos.clinical import VALID_CONDITION_SIDES, VALID_CONDITION_STATUSES
+from rehab_agent.storage.repos.video import DEFAULT_TRUSTED_CHANNELS
 from rehab_agent.utils.fs import (
     ensure_private_dir,
     ensure_private_sqlite_files,

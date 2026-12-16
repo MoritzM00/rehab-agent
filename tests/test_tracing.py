@@ -1,11 +1,14 @@
-"""Unit tests for local JSONL tracing hook and agent wiring."""
+"""Tests for SimpleTraceHook JSONL tracing, sub-agent accounting, and agent wiring."""
 
 from __future__ import annotations
 
+import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import pytest
 from rich.console import Console
 
 from rehab_agent.agent import create_rehab_agent
@@ -368,3 +371,97 @@ def test_trace_hook_marks_cancelled_plain_text_tool_result_as_error(tmp_path: Pa
     assert "failed:" in rendered
     assert "ok search_pubmed" not in rendered
     assert "()" not in rendered
+
+
+def test_tracing_validation_thread_safety_markup_and_orphan_subagent_reset(
+    tmp_path: Path,
+) -> None:
+    for bad_id in ("", "../escape", "a/b", "a\\b"):
+        with pytest.raises(ValueError):
+            SimpleTraceHook(session_id=bad_id, traces_dir=tmp_path, show_in_cli=False)
+
+    console = Console(record=True, force_terminal=False)
+    hook = SimpleTraceHook(
+        session_id="parallel-safe",
+        traces_dir=tmp_path,
+        console=console,
+        show_in_cli=True,
+        agent_name="agent[/bold]",
+    )
+    child = hook.create_child_hook(agent_name="sub[/cyan]")
+
+    errors: list[Exception] = []
+
+    def _worker(idx: int) -> None:
+        try:
+            target = child if idx % 2 else hook
+            target.on_before_tool(
+                cast(
+                    Any,
+                    SimpleNamespace(
+                        tool_use={
+                            "toolUseId": f"tu-{idx}",
+                            "name": f"tool[/red]-{idx}",
+                            "input": {"q": "[/bold]"},
+                        }
+                    ),
+                )
+            )
+            target.on_after_tool(
+                cast(
+                    Any,
+                    SimpleNamespace(
+                        tool_use={"toolUseId": f"tu-{idx}", "name": f"tool[/red]-{idx}"},
+                        result={"status": "ok", "content": [{"text": "ok"}]},
+                        exception=RuntimeError("err [/green]") if idx == 0 else None,
+                        duration=0.01,
+                    ),
+                )
+            )
+        except Exception as exc:  # pragma: no cover
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_worker, args=(i,)) for i in range(12)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    events = read_trace_events(hook.trace_file, limit=None)
+    assert len(events) == 24
+    assert "tool[/red]-0" in console.export_text()
+
+    # Orphaned subagent tokens from a crashed turn must NOT bleed into the next turn.
+    orphan_trace = tmp_path / "trace_orphan.jsonl"
+    records = [
+        {"event": "invocation_start"},
+        {"event": "subagent_invocation_end", "usage": {"input_tokens": 500, "output_tokens": 50}},
+        # Turn 1 crashed (no invocation_end); Turn 2 starts fresh:
+        {"event": "invocation_start"},
+        {
+            "event": "invocation_end",
+            "timestamp": "2026-01-01T00:00:01+00:00",
+            "usage": {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120},
+            "context_size": 100,
+        },
+    ]
+    orphan_trace.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+    summary = summarize_session_usage(orphan_trace)
+    assert summary["totals"]["turn_count"] == 1
+    assert summary["totals"]["subagent_tokens"] == 550
+    assert summary["turns"][0]["total_tokens"] == 120
+
+
+def test_trace_hook_listener_errors_do_not_break_tracing(tmp_path: Path) -> None:
+    def broken_listener(payload: dict[str, object]) -> None:
+        raise RuntimeError("UI closed")
+
+    hook = SimpleTraceHook(
+        session_id="resilient",
+        traces_dir=tmp_path,
+        show_in_cli=False,
+        event_listener=broken_listener,
+    )
+    hook.on_before_invocation(cast(Any, SimpleNamespace()))
+    assert hook.trace_file.exists()
+    assert "invocation_start" in hook.trace_file.read_text(encoding="utf-8")

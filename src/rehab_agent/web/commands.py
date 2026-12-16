@@ -7,14 +7,14 @@ from typing import Literal, TypedDict
 
 from rehab_agent.cli.render import SLASH_COMMANDS
 from rehab_agent.cli.sessions import list_saved_sessions, validate_lookup_session_id
-from rehab_agent.cli.slash_helpers import allocate_new_session_id, parse_channels_add_args
+from rehab_agent.cli.slash import allocate_new_session_id, parse_channels_add_args
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
-from rehab_agent.web.render_knowledge import (
+from rehab_agent.web.render import (
     format_gfm_cell as _cell,
 )
-from rehab_agent.web.render_knowledge import (
+from rehab_agent.web.render import (
     render_channels_table_md,
     render_context_md,
     render_exercise_card_md,

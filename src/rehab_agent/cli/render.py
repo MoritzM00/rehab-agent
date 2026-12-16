@@ -14,7 +14,7 @@ from rehab_agent.cli.sessions import list_saved_sessions
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
-from rehab_agent.storage.kb_format import FRONTMATTER_RE
+from rehab_agent.storage.kb.format import FRONTMATTER_RE
 from rehab_agent.storage.models import ExerciseCardRecord, KBTopicDetail, KnowledgeSearchHit
 from rehab_agent.storage.reset import ResetCounts, ResetScope
 from rehab_agent.tracing import read_trace_events, summarize_session_usage

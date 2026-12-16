@@ -7,10 +7,11 @@ import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
 
-from rehab_agent.storage.fts_index import (
+from rehab_agent.storage.fts import (
     index_video_fields_in_conn,
     rebuild_search_index_in_conn,
 )
+from rehab_agent.storage.repos.video import DEFAULT_TRUSTED_CHANNELS
 from rehab_agent.storage.schema import (
     SCHEMA_SQL,
     SCHEMA_V2_SQL,
@@ -20,7 +21,6 @@ from rehab_agent.storage.schema import (
     SCHEMA_VERSION,
     split_sql_statements,
 )
-from rehab_agent.storage.video_repo import DEFAULT_TRUSTED_CHANNELS
 from rehab_agent.utils.time import utc_now
 
 
@@ -72,7 +72,7 @@ def _normalize_legacy_paper_identifiers(conn: sqlite3.Connection) -> None:
 
 def _backfill_video_chapters(conn: sqlite3.Connection) -> None:
     """Reparse chapter timestamps for legacy cached videos with empty chapters_json."""
-    from rehab_agent.clients.youtube_helpers import parse_chapters_from_description
+    from rehab_agent.clients.youtube.parsers import parse_chapters_from_description
 
     rows = conn.execute(
         """
