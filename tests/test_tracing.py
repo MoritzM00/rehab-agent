@@ -311,3 +311,60 @@ def test_trace_hook_marks_json_error_tool_payload_as_error(tmp_path: Path) -> No
     assert events[-1]["error"] == "PubMed HTTP error: 429 Too Many Requests"
     assert received[-1]["status"] == "error"
     assert "failed" in console.export_text()
+
+
+def test_trace_hook_marks_cancelled_plain_text_tool_result_as_error(tmp_path: Path) -> None:
+    console = Console(record=True)
+    received: list[dict[str, Any]] = []
+    hook = SimpleTraceHook(
+        session_id="cancelled-tool-trace",
+        traces_dir=tmp_path / "traces",
+        console=console,
+        show_in_cli=True,
+        event_listener=received.append,
+    )
+
+    hook.on_before_tool(
+        cast(
+            Any,
+            SimpleNamespace(
+                tool_use={
+                    "toolUseId": "tu-cancel",
+                    "name": "search_pubmed",
+                    "input": {"query": "shoulder crepitus"},
+                }
+            ),
+        )
+    )
+    hook.on_after_tool(
+        cast(
+            Any,
+            SimpleNamespace(
+                tool_use={"toolUseId": "tu-cancel", "name": "search_pubmed"},
+                result={
+                    "status": "error",
+                    "content": [
+                        {
+                            "text": (
+                                "Research tool-call budget reached (16 calls). "
+                                "You still have 1 final reserved call for `save_topic_kb`."
+                            )
+                        }
+                    ],
+                },
+                exception=None,
+                duration=None,
+            ),
+        )
+    )
+
+    events = read_trace_events(hook.trace_file)
+    assert events[-1]["event"] == "tool_end"
+    assert events[-1]["status"] == "error"
+    assert events[-1]["duration_ms"] is None
+    assert "budget reached" in str(events[-1]["error"])
+    assert received[-1]["error"] == events[-1]["error"]
+    rendered = console.export_text()
+    assert "failed:" in rendered
+    assert "ok search_pubmed" not in rendered
+    assert "()" not in rendered

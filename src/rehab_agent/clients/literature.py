@@ -282,6 +282,19 @@ class LiteratureClient:
             else self.db.get_cached_paper(doi=clean_id)
         )
         if cached:
+            cached_pmid = str(cached.get("pmid") or "").strip()
+            if (
+                cached_pmid
+                and not str(cached.get("pmcid") or "").strip()
+                and should_refresh_missing_pmcid(cached)
+            ):
+                try:
+                    with self._client() as client:
+                        refreshed = self._efetch_pmids(client, [cached_pmid], force_refresh=True)
+                    if refreshed:
+                        return "pubmed", _strip_full_text(refreshed[0])
+                except (httpx.HTTPError, ET.ParseError, ValueError):
+                    pass
             return "local_cache", _strip_full_text(cached)
 
         with self._client() as client:
@@ -340,6 +353,7 @@ class LiteratureClient:
         identifier: str,
         *,
         max_chars: int = DEFAULT_MAX_FULL_TEXT_CHARS,
+        start_char: int = 0,
     ) -> dict[str, object]:
         """Fetch open-access full text from PubMed Central (PMC) with SQLite caching.
 
@@ -367,6 +381,7 @@ class LiteratureClient:
                         full_text=existing_ft,
                         max_chars=max_chars,
                         paper=_strip_full_text(cached),
+                        start_char=start_char,
                     )
         else:
             fetched = self.fetch_paper(identifier)
@@ -387,6 +402,7 @@ class LiteratureClient:
                     full_text=existing_ft,
                     max_chars=max_chars,
                     paper=_strip_full_text(paper),
+                    start_char=start_char,
                 )
 
         with self._client() as client:
@@ -477,4 +493,5 @@ class LiteratureClient:
                 full_text=full_text,
                 max_chars=max_chars,
                 paper=_strip_full_text(paper) if paper is not None else None,
+                start_char=start_char,
             )

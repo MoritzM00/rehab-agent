@@ -255,3 +255,71 @@ def test_schema_v4_to_v5_migration_adds_pmcid_and_full_text_and_preserves_cache(
     reopened_paper = reopened.get_cached_paper(pmcid="PMC7654321")
     assert reopened_paper is not None
     assert reopened_paper.get("full_text") == "## Methods\nHeavy slow load."
+
+
+def test_schema_v7_to_v8_migration_backfills_legacy_video_chapters_and_fts(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "legacy_v7.db"
+    RehabDatabase(db_path)
+
+    # Insert a legacy video row with trailing-timestamp chapters in description but empty chapters_json.
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO video_cache (
+                video_id, title, channel_id, channel_title, published_at,
+                duration_seconds, description, chapters_json, transcript,
+                transcript_language, extracted_citations_json, url,
+                is_trusted_channel, fetched_at
+            ) VALUES (
+                'GWCNfJCjvvY',
+                'Upright Rows Are NOT Bad',
+                'UCkb9jgRxR2D5bc1fSDofwtA',
+                'E3 Rehab',
+                '2023-05-01',
+                500,
+                'Intro (0:00)\nShoulder Kinematics (2:34)\nSummary (7:47)',
+                '[]',
+                '',
+                '',
+                '[]',
+                'https://www.youtube.com/watch?v=GWCNfJCjvvY',
+                1,
+                '2026-12-13T17:02:58+00:00'
+            )
+            """
+        )
+        conn.execute("PRAGMA user_version = 7;")
+        conn.commit()
+
+    migrated = RehabDatabase(db_path)
+    assert migrated.get_schema_version() == SCHEMA_VERSION
+
+    video = migrated.get_cached_video("GWCNfJCjvvY")
+    assert video is not None
+    assert [ch["title"] for ch in video["chapters"]] == [
+        "Intro",
+        "Shoulder Kinematics",
+        "Summary",
+    ]
+    assert video["chapters"][1]["url"] == "https://www.youtube.com/watch?v=GWCNfJCjvvY&t=154s"
+
+    # Backfilled chapter titles are immediately searchable via FTS5.
+    hits = migrated.search_knowledge("kinematics", scope="videos")
+    assert len(hits) == 1
+    assert hits[0]["entity_id"] == "GWCNfJCjvvY"
+    assert hits[0]["metadata"]["chapters_count"] == 3
+    matching = hits[0]["metadata"]["matching_chapters"]
+    assert isinstance(matching, list)
+    assert matching[0]["title"] == "Shoulder Kinematics"
+
+    # Re-running the v8 migration step is idempotent if user_version is reset to 7.
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA user_version = 7;")
+        conn.commit()
+    reopened = RehabDatabase(db_path)
+    assert reopened.get_schema_version() == SCHEMA_VERSION
+    video_again = reopened.get_cached_video("GWCNfJCjvvY")
+    assert video_again is not None
+    assert len(video_again["chapters"]) == 3
