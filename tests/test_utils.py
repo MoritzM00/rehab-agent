@@ -1,10 +1,11 @@
-"""Unit tests for shared utility modules (fs permissions, identifiers, timestamps)."""
+"""Tests for private filesystem permissions, canonical citations, timestamps, and test isolation."""
 
 from __future__ import annotations
 
 import stat
 from pathlib import Path
 
+from rehab_agent.config import load_settings
 from rehab_agent.utils.fs import (
     append_private_line,
     ensure_private_dir,
@@ -16,6 +17,8 @@ from rehab_agent.utils.identifiers import (
     canonical_paper_url,
     format_canonical_citation,
     parse_identifier,
+    parse_youtube_timestamp,
+    parse_youtube_video_ref,
 )
 from rehab_agent.utils.time import utc_now
 
@@ -59,3 +62,37 @@ def test_format_canonical_citation_and_utc_now() -> None:
     ts_ms = utc_now(timespec="milliseconds")
     assert ts_sec.endswith("+00:00")
     assert "." in ts_ms and ts_ms.endswith("+00:00")
+
+
+def test_conftest_isolates_env_while_allowing_explicit_env_path(tmp_path: Path) -> None:
+    """Default load_settings() ignores developer .env, while explicit env_path still loads."""
+    default_settings = load_settings()
+    assert default_settings.gemini_api_key == ""
+
+    env_file = tmp_path / "custom.env"
+    env_file.write_text(
+        f"GEMINI_API_KEY=explicit-test-key\nREHAB_DATA_DIR={tmp_path / 'data'}\n",
+        encoding="utf-8",
+    )
+    loaded = load_settings(env_path=env_file)
+    assert loaded.gemini_api_key == "explicit-test-key"
+    assert loaded.data_dir == (tmp_path / "data").resolve()
+
+
+def test_parse_youtube_timestamp_and_video_ref() -> None:
+    assert parse_youtube_timestamp("90") == 90
+    assert parse_youtube_timestamp("345s") == 345
+    assert parse_youtube_timestamp("5m45s") == 345
+    assert parse_youtube_timestamp("1h2m5s") == 3725
+    assert parse_youtube_timestamp("5:45") == 345
+    assert parse_youtube_timestamp("1:02:05") == 3725
+    assert parse_youtube_timestamp("invalid") is None
+
+    vid = "e3Vid000001"
+    assert parse_youtube_video_ref(f"https://www.youtube.com/watch?v={vid}&t=345s") == (vid, 345)
+    assert parse_youtube_video_ref(f"https://youtu.be/{vid}?t=5m45s") == (vid, 345)
+    assert parse_youtube_video_ref(f"https://www.youtube.com/watch?v={vid}&start=120") == (vid, 120)
+    assert parse_youtube_video_ref(f"YT:{vid}@345") == (vid, 345)
+    assert parse_youtube_video_ref(f"YT:{vid}@5:45") == (vid, 345)
+    assert parse_youtube_video_ref(f"YT:{vid}") == (vid, 0)
+    assert parse_youtube_video_ref("not-a-video") is None

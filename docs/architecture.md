@@ -15,7 +15,7 @@ flowchart TB
 
     subgraph AGENTS["Coach + Researcher Agents"]
         COACH["Coach Agent (agent.py)<br/>Personalized, Stateful, 2-Pillar Plans"]
-        RES["Researcher Sub-Agent (tools/research.py)<br/>Stateless, Anonymized Evidence Synthesis"]
+        RES["Researcher Sub-Agent (tools/research/)<br/>Stateless, Anonymized Evidence Synthesis"]
         PROMPT["prompts.py<br/>Clinical Boundaries & Injection Guards"]
         TRACE["tracing.py<br/>SimpleTraceHook -> JSONL"]
     end
@@ -30,15 +30,15 @@ flowchart TB
 
     subgraph STORAGE["Local Storage (./data/ · 0700/0600)"]
         DB["storage/db.py<br/>SQLite schema v7 + FTS5"]
-        KB["storage/kb.py<br/>data/kb/*.md"]
+        KB["storage/kb/<br/>data/kb/*.md"]
         RST["storage/reset.py<br/>Scoped data reset"]
         SESS["FileSessionManager<br/>data/sessions/"]
         LOGS["Trace Logs<br/>data/traces/*.jsonl"]
     end
 
     subgraph CLIENTS["External Clients (src/rehab_agent/clients/)"]
-        LIT_C["literature.py + literature_parsers.py<br/>NCBI PubMed/PMC + Crossref"]
-        YT_C["youtube.py + youtube_helpers.py<br/>YouTube Data API v3 + oEmbed + Transcripts"]
+        LIT_C["clients/literature/<br/>NCBI PubMed/PMC + Crossref"]
+        YT_C["clients/youtube/<br/>YouTube Data API v3 + oEmbed + Transcripts"]
     end
 
     CLI --> COACH
@@ -84,7 +84,7 @@ src/rehab_agent/
 ├── cli/
 │   ├── commands.py              # Typer app & offline subcommands (context, kb, exercises, search, channels, reset, web, ...)
 │   ├── repl.py                  # Interactive REPL loop & slash-command dispatcher
-│   ├── slash_helpers.py         # Shared slash-command argument & session-ID allocation helpers
+│   ├── slash.py                 # Shared slash-command argument & session-ID allocation helpers
 │   ├── terminal.py              # prompt_toolkit session, Tab completer, status bar, Rich Markdown streamer
 │   ├── render.py                # Rich tables, panels, banners, and Markdown renderers
 │   └── sessions.py              # Session ID sanitization and trace/session discovery
@@ -94,7 +94,7 @@ src/rehab_agent/
 │   ├── runtime.py               # Per-session Web Agent LRU cache, disk-change fingerprinting, and lock management
 │   ├── server.py                # Uvicorn launcher & security banner for `rehab-agent web`
 │   ├── commands.py              # Offline web slash-command execution (parity with CLI)
-│   ├── render_knowledge.py      # Markdown renderers for web slash commands (KB, exercises, search, context, usage)
+│   ├── render.py                # Markdown renderers for web slash commands (KB, exercises, search, context, usage)
 │   ├── sessions.py              # Shared session history & trace hydration compatible with FileSessionManager
 │   └── static/
 │       ├── index.html           # Accessible single-page chat shell
@@ -114,35 +114,41 @@ src/rehab_agent/
 │   ├── memory.py                # get_patient_overview, get_condition_details, save_condition, save_rehab_plan, log_checkin
 │   ├── exercises.py             # list_exercise_cards, get_exercise_cards, save_exercise_card
 │   ├── kb.py                    # search_local_knowledge, list_topic_kbs, read_topic_kb, save_topic_kb
-│   ├── research.py              # Stateless Researcher sub-agent (`research_topic` tool)
-│   ├── research_guard.py        # Tool-call budget, cooperative cancellation, and observed-source hook
+│   ├── research/
+│   │   ├── agent.py             # Stateless Researcher sub-agent (`research_topic` tool)
+│   │   └── guard.py             # Tool-call budget, cooperative cancellation, and observed-source hook
 │   ├── literature.py            # search_pubmed, fetch_paper_details, fetch_paper_full_text
 │   ├── youtube.py               # list_trusted_youtube_channels, search_youtube, get_youtube_video
 │   └── responses.py             # Consistent JSON envelope & credential-redacting HTTP error helpers
 ├── storage/
-│   ├── schema.py                # Versioned SQLite DDL (SCHEMA_VERSION = 7) + FTS5 virtual table
-│   ├── migrations.py            # Idempotent PRAGMA user_version migration pipeline (v1 -> v7)
+│   ├── schema.py                # Versioned SQLite DDL + FTS5 virtual table
+│   ├── migrations.py            # Idempotent PRAGMA user_version migration pipeline
 │   ├── db.py                    # RehabDatabase facade composing repositories & WAL-safe connection helpers
-│   ├── clinical_repo.py         # Conditions, check-ins, and Tier-1/Tier-2 progressive disclosure queries
-│   ├── plan_repo.py             # Versioned rehab plans with strict citation & video verification
-│   ├── paper_repo.py            # PubMed/PMC/Crossref paper cache lookup, upsert, and deduplication
-│   ├── video_repo.py            # Trusted YouTube channels, video cache, and channel-trust synchronization
-│   ├── kb_repo.py               # Topic KB metadata index and source/video link tables
-│   ├── exercise_repo.py         # Exercise Cards CRUD, timestamp validation, and batch lookup
-│   ├── fts_index.py             # SQLite FTS5 indexing, query tokenization, and full rebuild helpers
-│   ├── search_repo.py           # Unified BM25 search across Topic KBs, Exercise Cards, videos, and papers
-│   ├── kb.py                    # TopicKnowledgeBase (file I/O, freshness, evidence tier, atomic persistence)
-│   ├── kb_format.py             # Deterministic YAML frontmatter and Verified Sources Markdown rendering
+│   ├── fts.py                   # SQLite FTS5 indexing, query tokenization, and full rebuild helpers
 │   ├── reset.py                 # Scoped reset helpers (`personal`, `kb`, `all`) with read-only dry-run counts
-│   └── models.py                # TypedDict definitions for DB records, Exercise Cards, KB summaries, and search hits
+│   ├── models.py                # TypedDict definitions for DB records, Exercise Cards, KB summaries, and search hits
+│   ├── kb/
+│   │   ├── store.py             # TopicKnowledgeBase (file I/O, freshness, evidence tier, atomic persistence)
+│   │   └── format.py            # Deterministic YAML frontmatter and Verified Sources Markdown rendering
+│   └── repos/
+│       ├── clinical.py          # Conditions, check-ins, and Tier-1/Tier-2 progressive disclosure queries
+│       ├── plan.py              # Versioned rehab plans with strict citation & video verification
+│       ├── paper.py             # PubMed/PMC/Crossref paper cache lookup, upsert, and deduplication
+│       ├── video.py             # Trusted YouTube channels, video cache, and channel-trust synchronization
+│       ├── kb.py                # Topic KB metadata index and source/video link tables
+│       ├── exercise.py          # Exercise Cards CRUD, timestamp validation, and batch lookup
+│       └── search.py            # Unified BM25 search across Topic KBs, Exercise Cards, videos, and papers
 ├── clients/
-│   ├── http_utils.py            # Shared HTTP retry/backoff, size caps, cancellation, and redirect guards
-│   ├── literature.py            # Rate-limited NCBI PubMed/PMC + Crossref client with SQLite caching
-│   ├── literature_parsers.py    # PubMed XML and Crossref metadata parsers + safe URL normalization
-│   ├── pmc_parser.py            # JATS PMC full-text XML parser (sections, boxed-text, appendices)
-│   ├── youtube.py               # Trusted-channel YouTube Data API v3 client with oEmbed fallback & citation checks
-│   ├── youtube_channels.py      # Trusted channel resolution, handle matching, and channel-search helpers
-│   └── youtube_helpers.py       # ISO-8601 duration, chapter parsing, and timeout-protected transcript fetcher
+│   ├── http.py                  # Shared HTTP retry/backoff, size caps, cancellation, and redirect guards
+│   ├── literature/
+│   │   ├── client.py            # Rate-limited NCBI PubMed/PMC + Crossref client with SQLite caching
+│   │   ├── parsers.py           # PubMed XML and Crossref metadata parsers + safe URL normalization
+│   │   └── pmc.py               # JATS PMC full-text XML parser (sections, boxed-text, appendices)
+│   └── youtube/
+│       ├── client.py            # Trusted-channel YouTube Data API v3 client with oEmbed fallback & citation checks
+│       ├── channels.py          # Trusted channel resolution, handle matching, and channel-search helpers
+│       ├── parsers.py           # ISO-8601 duration, chapter parsing, and API/oEmbed payload formatters
+│       └── transcripts.py       # Timeout-protected YouTube transcript fetcher
 └── utils/
     ├── fs.py                    # Owner-only (0700/0600) directory/file helpers & atomic writes
     ├── identifiers.py           # Canonical PMID, DOI, PMCID, and YouTube ID/URL normalization & extraction
@@ -153,12 +159,12 @@ src/rehab_agent/
 
 ## Core Architectural Patterns
 
-### 1. Coach + Stateless Researcher Sub-Agent (`tools/research.py`)
+### 1. Coach + Stateless Researcher Sub-Agent (`tools/research/`)
 
 Deep PubMed/PMC reading and multi-video transcript synthesis can easily consume tens of thousands of tokens of intermediate tool output. Separating the system into two roles keeps the main conversation lean and safe:
 
 - **Coach Agent (`agent.py`):** Stateful (`FileSessionManager`), holds patient memory tools, Exercise Card tools, read-only KB/search tools, quick `search_youtube`, and `research_topic`. Delivers personalized 2-pillar plans while respecting every doctor precaution across all active conditions.
-- **Researcher Sub-Agent (`tools/research.py`):** Invoked on demand via `research_topic(...)` with strictly clinical, anonymized inputs (never personal patient history). Runs in a fresh, stateless context with PubMed, PMC full-text, curated YouTube, and `save_topic_kb` tools—and can optionally use a separate `GEMINI_RESEARCH_MODEL_ID`. It persists the verified Topic KB on disk and returns a compact ~250–450 word synthesis with verified `PMID:` / `YT:` IDs to the Coach, while forwarding nested tool traces and token usage into the parent session's JSONL trace.
+- **Researcher Sub-Agent (`tools/research/`):** Invoked on demand via `research_topic(...)` with strictly clinical, anonymized inputs (never personal patient history). Runs in a fresh, stateless context with PubMed, PMC full-text, curated YouTube, and `save_topic_kb` tools—and can optionally use a separate `GEMINI_RESEARCH_MODEL_ID`. It persists the verified Topic KB on disk and returns a compact ~250–450 word synthesis with verified `PMID:` / `YT:` IDs to the Coach, while forwarding nested tool traces and token usage into the parent session's JSONL trace.
 
 ### 2. Progressive Memory Disclosure (Tier 1 → Tier 2)
 
@@ -183,8 +189,8 @@ Reusable clinical science and exercise form knowledge live outside personal hist
 
 ### 5. Curated YouTube & Literature Hardening
 
-- **PubMed & PMC (`clients/literature.py`):** Thread-safe NCBI E-utilities rate limiting with shared backoff cooldowns, automatic retry on 429/5xx/timeouts, PMC JATS full-text extraction (including `<boxed-text>` and `<back>/<app-group>` appendices), and SQLite full-text caching with configurable response truncation (`max_chars`, default 24,000).
-- **YouTube (`clients/youtube.py`):** Sends `YOUTUBE_API_KEY` via `X-Goog-Api-Key` header (never query params), caps channel fan-out to preserve quota, filters chapter timestamps against video duration, falls back cleanly to keyless oEmbed if YouTube Data API quota is exhausted (403/429/5xx), enforces socket timeouts on transcript fetches, and auto-verifies up to 5 description PMIDs/DOIs via `LiteratureClient`.
+- **PubMed & PMC (`clients/literature/`):** Thread-safe NCBI E-utilities rate limiting with shared backoff cooldowns, automatic retry on 429/5xx/timeouts, PMC JATS full-text extraction (including `<boxed-text>` and `<back>/<app-group>` appendices), and SQLite full-text caching with configurable response truncation (`max_chars`, default 24,000).
+- **YouTube (`clients/youtube/`):** Sends `YOUTUBE_API_KEY` via `X-Goog-Api-Key` header (never query params), caps channel fan-out to preserve quota, filters chapter timestamps against video duration, falls back cleanly to keyless oEmbed if YouTube Data API quota is exhausted (403/429/5xx), enforces socket timeouts on transcript fetches, and auto-verifies up to 5 description PMIDs/DOIs via `LiteratureClient`.
 
 ---
 

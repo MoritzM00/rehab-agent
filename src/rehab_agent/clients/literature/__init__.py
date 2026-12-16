@@ -1,0 +1,56 @@
+"""PubMed, PMC, and Crossref literature client package."""
+
+from __future__ import annotations
+
+from rehab_agent.clients.literature.client import (
+    CROSSREF_WORKS_URL,
+    DEFAULT_NCBI_BACKOFF_SECONDS,
+    DEFAULT_NCBI_MAX_RETRIES,
+    DEFAULT_NCBI_MIN_INTERVAL_SECONDS,
+    HIGH_EVIDENCE_FILTER,
+    PUBMED_EFETCH_URL,
+    PUBMED_ESEARCH_URL,
+    RETRYABLE_NCBI_STATUS_CODES,
+    LiteratureClient,
+)
+from rehab_agent.clients.literature.parsers import MAX_RETRY_AFTER_SECONDS, parse_pubmed_xml
+from rehab_agent.clients.literature.pmc import (
+    DEFAULT_MAX_FULL_TEXT_CHARS,
+    MAX_FULL_TEXT_CHARS,
+    MAX_PMC_RECURSION_DEPTH,
+    MIN_FULL_TEXT_CHARS,
+    PMCID_REFRESH_COOLDOWN_SECONDS,
+    build_full_text_ok_payload,
+    canonical_pmc_url,
+    format_full_text,
+    parse_pmc_full_text_root,
+    parse_pmc_full_text_xml,
+    parse_pmc_metadata_fallback_root,
+    should_refresh_missing_pmcid,
+)
+
+__all__ = [
+    "CROSSREF_WORKS_URL",
+    "DEFAULT_MAX_FULL_TEXT_CHARS",
+    "DEFAULT_NCBI_BACKOFF_SECONDS",
+    "DEFAULT_NCBI_MAX_RETRIES",
+    "DEFAULT_NCBI_MIN_INTERVAL_SECONDS",
+    "HIGH_EVIDENCE_FILTER",
+    "LiteratureClient",
+    "MAX_FULL_TEXT_CHARS",
+    "MAX_PMC_RECURSION_DEPTH",
+    "MAX_RETRY_AFTER_SECONDS",
+    "MIN_FULL_TEXT_CHARS",
+    "PMCID_REFRESH_COOLDOWN_SECONDS",
+    "PUBMED_EFETCH_URL",
+    "PUBMED_ESEARCH_URL",
+    "RETRYABLE_NCBI_STATUS_CODES",
+    "build_full_text_ok_payload",
+    "canonical_pmc_url",
+    "format_full_text",
+    "parse_pmc_full_text_root",
+    "parse_pmc_full_text_xml",
+    "parse_pmc_metadata_fallback_root",
+    "parse_pubmed_xml",
+    "should_refresh_missing_pmcid",
+]
