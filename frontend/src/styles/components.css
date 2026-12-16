@@ -205,12 +205,7 @@
 }
 
 .thinking-label {
-  background: linear-gradient(
-    90deg,
-    var(--text-muted) 0%,
-    var(--text) 50%,
-    var(--text-muted) 100%
-  );
+  background: linear-gradient(90deg, var(--text-muted) 0%, var(--text) 50%, var(--text-muted) 100%);
   background-size: 200% 100%;
   -webkit-background-clip: text;
   background-clip: text;
@@ -406,4 +401,3 @@
   color: var(--danger);
   font-size: 13px;
 }
-

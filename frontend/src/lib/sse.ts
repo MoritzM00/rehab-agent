@@ -2,11 +2,25 @@
  * Server-Sent Events (SSE) stream reader and shared HTTP error extractor.
  */
 
-export async function extractHttpError(response, fallback) {
+export interface SseEvent {
+  event: string;
+  data: Record<string, unknown>;
+}
+
+export async function extractHttpError(
+  response: Pick<Response, "status" | "json">,
+  fallback: string,
+): Promise<string> {
   let detail = `${fallback} (${response.status})`;
   try {
-    const errJson = await response.json();
-    if (errJson && errJson.detail) {
+    const errJson: unknown = await response.json();
+    if (
+      errJson !== null &&
+      typeof errJson === "object" &&
+      "detail" in errJson &&
+      errJson.detail != null &&
+      errJson.detail !== ""
+    ) {
       detail = String(errJson.detail);
     }
   } catch {
@@ -15,9 +29,9 @@ export async function extractHttpError(response, fallback) {
   return detail;
 }
 
-export function parseSseBlock(rawBlock) {
+export function parseSseBlock(rawBlock: string): SseEvent | null {
   let eventName = "message";
-  const dataLines = [];
+  const dataLines: string[] = [];
   for (const line of rawBlock.split("\n")) {
     if (!line || line.startsWith(":")) continue;
     if (line.startsWith("event:")) {
@@ -29,9 +43,9 @@ export function parseSseBlock(rawBlock) {
   if (dataLines.length === 0) return null;
   const rawPayload = dataLines.join("\n");
   try {
-    const parsed = JSON.parse(rawPayload);
+    const parsed: unknown = JSON.parse(rawPayload);
     if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return { event: eventName, data: parsed };
+      return { event: eventName, data: parsed as Record<string, unknown> };
     }
     return { event: eventName, data: { raw: parsed } };
   } catch {
@@ -39,7 +53,10 @@ export function parseSseBlock(rawBlock) {
   }
 }
 
-function drainSseBlocks(buffer, onEvent) {
+function drainSseBlocks(
+  buffer: string,
+  onEvent: (event: string, data: Record<string, unknown>) => void,
+): string {
   let remaining = buffer;
   let sepIdx = remaining.indexOf("\n\n");
   while (sepIdx !== -1) {
@@ -55,7 +72,10 @@ function drainSseBlocks(buffer, onEvent) {
   return remaining;
 }
 
-export async function streamSseResponse(response, onEvent) {
+export async function streamSseResponse(
+  response: { body: ReadableStream<Uint8Array> | null },
+  onEvent: (event: string, data: Record<string, unknown>) => void,
+): Promise<void> {
   if (!response.body) {
     throw new Error("Streaming response body is unavailable in this browser.");
   }

@@ -10,7 +10,7 @@ This document describes how **`rehab-agent`** is structured under the hood—its
 flowchart TB
     subgraph SURFACES["User Surfaces"]
         CLI["CLI & REPL (src/rehab_agent/cli/)<br/>Typer + prompt_toolkit + Rich"]
-        WEB["Local Web UI (src/rehab_agent/web/)<br/>FastAPI + SSE + Vanilla ES Modules"]
+        WEB["Local Web UI (frontend/ + src/rehab_agent/web/)<br/>FastAPI + SSE + React/TypeScript (Vite)"]
     end
 
     subgraph AGENTS["Coach + Researcher Agents"]
@@ -96,20 +96,7 @@ src/rehab_agent/
 │   ├── commands.py              # Offline web slash-command execution (parity with CLI)
 │   ├── render.py                # Markdown renderers for web slash commands (KB, exercises, search, context, usage)
 │   ├── sessions.py              # Shared session history & trace hydration compatible with FileSessionManager
-│   └── static/
-│       ├── index.html           # Accessible single-page chat shell
-│       ├── app.js               # State, session switching, event wiring, and bootstrap
-│       ├── chat.js              # Streaming chat turn controller (rAF throttling, Stop/EOF cleanup)
-│       ├── render.js            # Message, tool card, command card, and copy-button DOM builders
-│       ├── slash.js             # Slash-command & slug autocomplete menu with ARIA support
-│       ├── sse.js               # Chunk-safe SSE parser & HTTP error extractor
-│       ├── markdown.js          # Zero-dependency, XSS-safe Markdown renderer
-│       ├── styles.css           # Stylesheet entrypoint importing modular CSS layers
-│       └── styles/
-│           ├── base.css         # Theme tokens, light/dark variables, layout shell, and typography
-│           ├── components.css   # Sidebar, header, usage pill, tool cards, and modal/popover styles
-│           ├── composer.css     # Chat input composer, Stop/Send controls, and slash-autocomplete menu
-│           └── messages.css     # Message bubbles, Markdown content formatting, and code/table styles
+│   └── dist/                    # Built Vite production bundle (gitignored, packaged in wheels; built from frontend/)
 ├── tools/
 │   ├── memory.py                # get_patient_overview, get_condition_details, save_condition, save_rehab_plan, log_checkin
 │   ├── exercises.py             # list_exercise_cards, get_exercise_cards, save_exercise_card
@@ -179,13 +166,13 @@ Reusable clinical science and exercise form knowledge live outside personal hist
 - **Exercise Cards (`exercise_cards`, `exercise_videos`, `exercise_papers`):** Reusable, patient-agnostic exercise sheets storing aliases, target tissues, movement pattern, equipment, execution cues, regressions/progressions, precautions, and verified YouTube chapter timestamp URLs (`&t=...s`). Patient-specific sets/reps/RPE stay in personalized plans.
 - **Unified SQLite FTS5 Search (`knowledge_fts`):** BM25-ranked local full-text search (Porter stemming + Unicode tokenizer) across Topic KBs, Exercise Cards, cached video descriptions/chapters, and cached paper titles/abstracts. Used by `search_local_knowledge`, `rehab-agent search`, and `/search <query>`, with offline reindexing via `rehab-agent kb --reindex`.
 
-### 4. Local Web UI (`src/rehab_agent/web/`)
+### 4. Local Web UI (`frontend/` + `src/rehab_agent/web/`)
 
-`rehab-agent web` runs a local FastAPI server bound to `127.0.0.1` by default, sharing the exact same `data/rehab.db`, `data/kb/`, `data/sessions/`, and `data/traces/` files as the CLI:
+`rehab-agent web` runs a local FastAPI server bound to `127.0.0.1` by default, serving the React + TypeScript Vite SPA (`frontend/`, built into `src/rehab_agent/web/dist/`) and sharing the exact same `data/rehab.db`, `data/kb/`, `data/sessions/`, and `data/traces/` files as the CLI:
 
 - **Live Streaming & Tool Cards:** Streams tokens and nested Coach/Researcher tool calls over Server-Sent Events (`POST /api/sessions/{id}/chat`) with abort/Stop support and collapsible tool cards.
 - **Zero-Token Offline Slash Commands:** All local slash commands (`/context`, `/kb`, `/exercises`, `/search`, `/channels`, `/usage`, `/traces`, `/sessions`, `/resume`, `/new`, `/help`) execute locally via `POST /api/sessions/{id}/command`.
-- **Browser Hardening:** Enforces strict `Content-Security-Policy` (`script-src 'self'`), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on `/api/*`, Host/Origin/Sec-Fetch-Site validation against cross-site/DNS-rebinding requests, and an XSS-safe Markdown renderer (`markdown.js`).
+- **Browser Hardening:** Enforces strict `Content-Security-Policy` (`script-src 'self'`), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on `/api/*`, Host/Origin/Sec-Fetch-Site validation against cross-site/DNS-rebinding requests, and an XSS-safe zero-dependency Markdown renderer (`frontend/src/lib/markdown/`).
 
 ### 5. Curated YouTube & Literature Hardening
 

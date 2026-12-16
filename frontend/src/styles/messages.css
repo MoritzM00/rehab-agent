@@ -11,8 +11,7 @@
   min-height: 0;
   background:
     radial-gradient(1200px 520px at 85% -10%, var(--bg-grad-a), transparent 60%),
-    radial-gradient(900px 480px at -10% 110%, var(--bg-grad-b), transparent 60%),
-    var(--bg);
+    radial-gradient(900px 480px at -10% 110%, var(--bg-grad-b), transparent 60%), var(--bg);
 }
 
 .topbar {
@@ -144,7 +143,9 @@
   border-radius: 18px;
   background: var(--accent-grad);
   color: #ffffff;
-  box-shadow: 0 16px 36px -12px var(--accent-ring), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  box-shadow:
+    0 16px 36px -12px var(--accent-ring),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
 .welcome-mark svg {
@@ -207,7 +208,9 @@
   line-height: 1.45;
   color: var(--text-muted);
   box-shadow: var(--shadow-xs);
-  transition: border-color 0.15s var(--ease), transform 0.15s var(--ease),
+  transition:
+    border-color 0.15s var(--ease),
+    transform 0.15s var(--ease),
     box-shadow 0.15s var(--ease);
 }
 
@@ -318,7 +321,10 @@
   font-weight: 500;
   cursor: pointer;
   opacity: 0;
-  transition: opacity 0.15s var(--ease), background 0.15s, color 0.15s;
+  transition:
+    opacity 0.15s var(--ease),
+    background 0.15s,
+    color 0.15s;
 }
 
 .copy-btn svg {
@@ -326,18 +332,17 @@
   height: 14px;
 }
 
-.message-row:hover .copy-btn,
-.copy-btn:focus-visible,
-.copy-btn.copied {
-  opacity: 1;
-}
-
 .copy-btn:hover {
   background: var(--surface-hover);
   color: var(--text);
 }
 
+.copy-btn:focus-visible,
+.copy-btn.copied,
+.message-row:hover .copy-btn {
+  opacity: 1;
+}
+
 .copy-btn.copied {
   color: var(--ok);
 }
-

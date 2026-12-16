@@ -1,0 +1,147 @@
+import { type ReactElement, useEffect, useRef, useState } from "react";
+import type { Theme } from "../hooks/useTheme.ts";
+import { formatNumber } from "../lib/format.ts";
+import type { SessionSummary, UsageSummary } from "../types/api.ts";
+import { ChevronDownIcon, MoonIcon, SunIcon } from "./Icons.tsx";
+import { SessionPopover } from "./SessionPopover.tsx";
+
+interface TopbarProps {
+  sessionId: string | null;
+  sessions: readonly SessionSummary[];
+  activeMessageCount: number;
+  modelId: string;
+  usage: UsageSummary | null;
+  streaming: boolean;
+  theme: Theme;
+  onToggleTheme: () => void;
+  onSelectSession: (sessionId: string) => void;
+  onCreateSession: (optionalName: string) => Promise<void>;
+  onRefreshSessions: () => void;
+}
+
+function formatUsagePill(usage: UsageSummary | null): string {
+  const totals = usage?.totals;
+  if (!totals || (!totals.total_tokens && totals.latest_context_size == null)) {
+    return "";
+  }
+  const parts: string[] = [];
+  if (totals.latest_context_size != null) {
+    parts.push(`ctx ${formatNumber(totals.latest_context_size)}`);
+  }
+  if (totals.total_tokens > 0) {
+    parts.push(`total ${formatNumber(totals.total_tokens)} tok`);
+  }
+  return parts.join(" · ");
+}
+
+export function Topbar({
+  sessionId,
+  sessions,
+  activeMessageCount,
+  modelId,
+  usage,
+  streaming,
+  theme,
+  onToggleTheme,
+  onSelectSession,
+  onCreateSession,
+  onRefreshSessions,
+}: TopbarProps): ReactElement {
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!popoverOpen) return;
+    const handleDocumentClick = (e: MouseEvent) => {
+      if (menuRef.current && e.target instanceof Node && !menuRef.current.contains(e.target)) {
+        setPopoverOpen(false);
+      }
+    };
+    const handleKeydown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPopoverOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("click", handleDocumentClick);
+    document.addEventListener("keydown", handleKeydown);
+    return () => {
+      document.removeEventListener("click", handleDocumentClick);
+      document.removeEventListener("keydown", handleKeydown);
+    };
+  }, [popoverOpen]);
+
+  const usageText = formatUsagePill(usage);
+  const baseUrl = import.meta.env.BASE_URL;
+
+  return (
+    <header className="topbar">
+      <div className="topbar-left">
+        <a href="/" className="brand-logo-link" aria-label="Rehab Agent">
+          <img
+            src={`${baseUrl}logo-light.png`}
+            alt="rehab-agent"
+            className="brand-logo logo-light"
+          />
+          <img src={`${baseUrl}logo-dark.png`} alt="rehab-agent" className="brand-logo logo-dark" />
+        </a>
+
+        <span className="topbar-divider" aria-hidden="true" />
+
+        <div className="session-menu" id="session-menu" ref={menuRef}>
+          <button
+            ref={triggerRef}
+            id="session-menu-btn"
+            className="session-trigger"
+            type="button"
+            aria-haspopup="true"
+            aria-expanded={popoverOpen}
+            aria-controls="session-popover"
+            title="Switch or create a session"
+            onClick={(e) => {
+              e.stopPropagation();
+              setPopoverOpen((prev) => !prev);
+            }}
+          >
+            <span id="active-session-label" className="session-pill">
+              {sessionId ?? "Loading…"}
+            </span>
+            <ChevronDownIcon className="chevron" />
+          </button>
+
+          <SessionPopover
+            open={popoverOpen}
+            sessions={sessions}
+            activeSessionId={sessionId}
+            activeMessageCount={activeMessageCount}
+            streaming={streaming}
+            onSelectSession={onSelectSession}
+            onCreateSession={onCreateSession}
+            onRefresh={onRefreshSessions}
+            onClose={() => setPopoverOpen(false)}
+          />
+        </div>
+      </div>
+
+      <div className="topbar-right">
+        <span id="model-badge" className="meta-badge" title="Configured Gemini model">
+          {modelId}
+        </span>
+        <span id="usage-pill" className="usage-pill" hidden={!usageText}>
+          {usageText}
+        </span>
+        <button
+          id="theme-toggle-btn"
+          className="icon-btn"
+          type="button"
+          aria-label="Toggle color theme"
+          title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+          onClick={onToggleTheme}
+        >
+          {theme === "dark" ? <SunIcon /> : <MoonIcon />}
+        </button>
+      </div>
+    </header>
+  );
+}

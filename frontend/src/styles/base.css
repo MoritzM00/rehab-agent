@@ -39,8 +39,9 @@
   --radius-lg: 18px;
   --content-w: 780px;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto,
-    "Helvetica Neue", sans-serif;
+  --font-sans:
+    "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue",
+    sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
@@ -125,6 +126,7 @@ svg {
 }
 
 [hidden] {
+  /* biome-ignore lint/complexity/noImportantStyles: ensure [hidden] wins over flex/grid display rules */
   display: none !important;
 }
 
@@ -154,8 +156,13 @@ svg {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  height: 100dvh;
   overflow: hidden;
+}
+
+@supports (height: 100dvh) {
+  .app-shell {
+    height: 100dvh;
+  }
 }
 
 /* ==========================================================================
@@ -217,7 +224,9 @@ svg {
   border-radius: 10px;
   background: transparent;
   cursor: pointer;
-  transition: background 0.15s var(--ease), border-color 0.15s var(--ease);
+  transition:
+    background 0.15s var(--ease),
+    border-color 0.15s var(--ease);
 }
 
 .session-trigger:hover,
@@ -272,7 +281,10 @@ svg {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface-subtle);
-  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease), background 0.15s;
+  transition:
+    border-color 0.15s var(--ease),
+    box-shadow 0.15s var(--ease),
+    background 0.15s;
 }
 
 .new-session-form:focus-within {
@@ -376,14 +388,14 @@ svg {
   line-height: 1.35;
 }
 
-.session-item.active .session-item-id {
-  color: var(--accent-strong);
-}
-
 .session-item-id {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.session-item.active .session-item-id {
+  color: var(--accent-strong);
 }
 
 .session-item-badge {
@@ -446,4 +458,3 @@ svg {
   border-radius: 5px;
   background: var(--surface);
 }
-

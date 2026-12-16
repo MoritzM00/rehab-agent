@@ -41,7 +41,7 @@ from rehab_agent.web.sessions import (
 
 logger = logging.getLogger(__name__)
 
-STATIC_DIR = Path(__file__).resolve().parent / "static"
+STATIC_DIR = Path(__file__).resolve().parent / "dist"
 
 _SSE_POLL_INTERVAL_SECONDS = 0.25
 _SSE_KEEPALIVE_TICKS = 60  # 60 * 0.25s = 15s keep-alive interval
@@ -93,6 +93,7 @@ def create_web_app(
     db: RehabDatabase,
     agent_factory: WebAgentFactory | None = None,
     allowed_hosts: Sequence[str] | None = None,
+    static_dir: Path | None = None,
 ) -> FastAPI:
     """Create the local-first FastAPI web application."""
     settings.ensure_dirs()
@@ -120,14 +121,21 @@ def create_web_app(
     app.state.runtime = runtime
     install_security_middleware(app, allowed_hosts=allowed_hosts)
 
-    if STATIC_DIR.is_dir():
-        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    resolved_static_dir = static_dir if static_dir is not None else STATIC_DIR
+    if resolved_static_dir.is_dir():
+        app.mount("/static", StaticFiles(directory=str(resolved_static_dir)), name="static")
 
     @app.get("/", include_in_schema=False)
     async def index() -> FileResponse:
-        index_path = STATIC_DIR / "index.html"
+        index_path = resolved_static_dir / "index.html"
         if not index_path.is_file():
-            raise HTTPException(status_code=500, detail="Web UI assets are missing.")
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Web UI assets are not built. "
+                    "Run 'make web-build' (or 'pnpm --dir frontend build')."
+                ),
+            )
         return FileResponse(index_path, media_type="text/html; charset=utf-8")
 
     @app.get("/api/health")

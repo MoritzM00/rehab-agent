@@ -40,6 +40,34 @@ jobs:
       - name: Run ty type check
         run: uv run ty check
 
+  frontend:
+    name: Frontend Check & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        run: pnpm --dir frontend install --frozen-lockfile
+
+      - name: Run frontend lint, typecheck, and tests
+        run: pnpm --dir frontend run check
+
+      - name: Build frontend bundle
+        run: pnpm --dir frontend run build
+
   secrets:
     name: Secret Scan (Gitleaks)
     runs-on: ubuntu-latest
@@ -74,6 +102,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Build frontend assets
+        run: |
+          pnpm --dir frontend install --frozen-lockfile
+          pnpm --dir frontend run build
+
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
         with:
@@ -93,6 +138,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Build frontend assets
+        run: |
+          pnpm --dir frontend install --frozen-lockfile
+          pnpm --dir frontend run build
+
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
         with:
@@ -102,7 +164,8 @@ jobs:
       - name: Build sdist and wheel
         run: uv build
 
-      - name: Smoke-test built wheel CLI entrypoint
+      - name: Smoke-test built wheel CLI entrypoint and bundled web assets
         run: |
           WHEEL=$(ls dist/*.whl)
+          python3 -c "import sys, zipfile; names = set(zipfile.ZipFile(sys.argv[1]).namelist()); assert 'rehab_agent/web/dist/index.html' in names, sorted(names)" "$WHEEL"
           uv run --isolated --no-project --with "$WHEEL" rehab-agent --help

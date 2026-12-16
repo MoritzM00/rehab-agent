@@ -1,5 +1,0 @@
-/* Modular stylesheets for the Rehab Agent local web UI. */
-@import url("/static/styles/base.css");
-@import url("/static/styles/messages.css");
-@import url("/static/styles/components.css");
-@import url("/static/styles/composer.css");
