@@ -48,6 +48,7 @@ def test_static_assets_health_and_security_headers(
     index_resp = client.get("/")
     assert index_resp.status_code == 200
     assert "Rehab Agent" in index_resp.text
+    assert "no-store" in index_resp.headers["cache-control"].lower()
     assert "default-src 'self'" in index_resp.headers["content-security-policy"]
     assert index_resp.headers["x-content-type-options"] == "nosniff"
     assert index_resp.headers["x-frame-options"] == "DENY"
