@@ -2,6 +2,7 @@
 @import "./messages.css";
 @import "./components.css";
 @import "./composer.css";
+@import "./knowledge.css";
 
 #root {
   height: 100%;

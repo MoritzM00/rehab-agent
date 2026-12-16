@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from rehab_agent.agent import create_rehab_agent
-from rehab_agent.cli.sessions import default_session_id, list_saved_sessions, sanitize_session_id
+from rehab_agent.cli.sessions import sanitize_session_id
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
@@ -29,11 +29,13 @@ from rehab_agent.tracing import (
     summarize_usage_events,
 )
 from rehab_agent.web.commands import execute_web_slash_command, list_web_slash_commands
+from rehab_agent.web.knowledge import create_knowledge_router
 from rehab_agent.web.security import install_security_middleware
 from rehab_agent.web.sessions import (
     WebAgentFactory,
     WebAgentProtocol,
     WebSessionRuntime,
+    allocate_unique_default_session_id,
     list_session_summaries,
     load_session_history,
     validate_session_id,
@@ -76,17 +78,6 @@ def _require_valid_session_id(raw: str) -> str:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-def _allocate_unique_default_session_id(sessions_dir: Path) -> str:
-    existing = set(list_saved_sessions(sessions_dir))
-    base_id = default_session_id()
-    candidate = base_id
-    suffix = 2
-    while candidate in existing:
-        candidate = f"{base_id}-{suffix}"
-        suffix += 1
-    return candidate
-
-
 def create_web_app(
     *,
     settings: Settings,
@@ -120,6 +111,7 @@ def create_web_app(
     )
     app.state.runtime = runtime
     install_security_middleware(app, allowed_hosts=allowed_hosts)
+    app.include_router(create_knowledge_router(settings=settings, db=db))
 
     resolved_static_dir = static_dir if static_dir is not None else STATIC_DIR
     if resolved_static_dir.is_dir():
@@ -213,7 +205,7 @@ def create_web_app(
             session_id = sanitize_session_id(raw_name)
         else:
             session_id = await asyncio.to_thread(
-                _allocate_unique_default_session_id, settings.sessions_dir
+                allocate_unique_default_session_id, settings.sessions_dir
             )
         return {"session_id": session_id}
 

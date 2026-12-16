@@ -1,0 +1,248 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../App.tsx";
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function mockBaseEndpoints(extra?: (url: string) => Response | null) {
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = typeof input === "string" ? input : input.toString();
+
+    if (extra) {
+      const custom = extra(url);
+      if (custom) return custom;
+    }
+
+    if (url === "/api/health") {
+      return jsonResponse({ status: "ok", model_id: "gemini-test", api_key_configured: true });
+    }
+    if (url === "/api/sessions") {
+      return jsonResponse({
+        sessions: [{ session_id: "s1", message_count: 0, total_tokens: 0, preview: "" }],
+      });
+    }
+    if (url === "/api/commands") {
+      return jsonResponse({ commands: [], kb_slugs: ["rotator-cuff"], exercise_slugs: ["er"] });
+    }
+    if (url === "/api/sessions/s1/messages") {
+      return jsonResponse({ session_id: "s1", messages: [], usage: null });
+    }
+    if (url === "/api/knowledge/topics") {
+      return jsonResponse({
+        topics: [
+          {
+            slug: "rotator-cuff",
+            title: "Rotator Cuff Tendinopathy",
+            evidence_tier: "clinical_practice_guideline",
+            revision: 2,
+            source_count: 3,
+            last_verified_at: "2026-06-01",
+            age_days: 10,
+            is_stale: false,
+            is_low_evidence: false,
+            freshness_warning: null,
+          },
+        ],
+      });
+    }
+    if (url === "/api/knowledge/exercises") {
+      return jsonResponse({
+        exercises: [
+          {
+            slug: "side-lying-er",
+            title: "Side-Lying External Rotation",
+            body_area: "shoulder",
+            equipment: "Light dumbbell",
+            revision: 1,
+            demo_video_count: 1,
+            paper_count: 1,
+          },
+        ],
+      });
+    }
+    if (url === "/api/knowledge/topics/rotator-cuff") {
+      return jsonResponse({
+        slug: "rotator-cuff",
+        title: "Rotator Cuff Tendinopathy",
+        evidence_tier: "clinical_practice_guideline",
+        revision: 2,
+        source_count: 3,
+        last_verified_at: "2026-06-01",
+        age_days: 200,
+        is_stale: true,
+        is_low_evidence: false,
+        freshness_warning: "STALE: last verified 200 days ago.",
+        markdown:
+          "# Rotator Cuff Tendinopathy\n\nProgressive **loading** reduces pain.\n\n- Keep elbow pinned",
+      });
+    }
+    if (url === "/api/knowledge/exercises/side-lying-er") {
+      return jsonResponse({
+        slug: "side-lying-er",
+        title: "Side-Lying External Rotation",
+        body_area: "shoulder",
+        equipment: "Light dumbbell",
+        revision: 1,
+        demo_video_count: 1,
+        paper_count: 1,
+        markdown: "### Side-Lying External Rotation\n\n**Execution Cues**\n- Pin elbow with towel",
+      });
+    }
+    if (url.startsWith("/api/knowledge/search?")) {
+      return jsonResponse({
+        query: "rotator",
+        scope: "all",
+        hits: [
+          {
+            entity_type: "topic",
+            id: "rotator-cuff",
+            title: "Rotator Cuff Tendinopathy",
+            snippet: "Progressive rotator cuff loading...",
+            badges: ["fresh", "clinical_practice_guideline"],
+            url: null,
+          },
+          {
+            entity_type: "video",
+            id: "e3Vid000001",
+            title: "Shoulder Rehab Guide",
+            snippet: "Evidence-based shoulder rehab...",
+            badges: ["E3 Rehab", "trusted"],
+            url: "https://www.youtube.com/watch?v=e3Vid000001",
+          },
+          {
+            entity_type: "paper",
+            id: "pmid:32456789",
+            title: "Rotator Cuff Guideline",
+            snippet: "Systematic review...",
+            badges: ["PMID:32456789", "2020"],
+            url: "javascript:alert(1)",
+          },
+        ],
+      });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  });
+}
+
+describe("KnowledgePanel", () => {
+  beforeEach(() => {
+    window.history.replaceState({}, "", "/");
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("opens from the topbar, persists open state, browses lists, and renders Markdown details", async () => {
+    mockBaseEndpoints();
+    const { unmount } = render(<App />);
+
+    expect(screen.queryByRole("complementary", { name: "Local knowledge base" })).toBeNull();
+
+    const toggle = screen.getByRole("button", { name: /knowledge/i });
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      expect(screen.getByText("Rotator Cuff Tendinopathy")).toBeInTheDocument();
+      expect(screen.getByText("Side-Lying External Rotation")).toBeInTheDocument();
+    });
+    expect(window.localStorage.getItem("rehab-agent-knowledge-panel-open")).toBe("1");
+
+    // Scope chip filters browse view.
+    fireEvent.click(screen.getByRole("button", { name: "Exercises" }));
+    expect(screen.queryByText("Rotator Cuff Tendinopathy")).toBeNull();
+    expect(screen.getByText("Side-Lying External Rotation")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Videos" }));
+    expect(screen.getByText("Type to search cached videos.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+
+    // Clicking a topic renders Markdown + freshness warning.
+    fireEvent.click(screen.getByText("Rotator Cuff Tendinopathy"));
+    await waitFor(() => {
+      expect(screen.getByText("STALE: last verified 200 days ago.")).toBeInTheDocument();
+      expect(screen.getByText("loading")).toBeInTheDocument();
+      expect(screen.getByText("Keep elbow pinned")).toBeInTheDocument();
+    });
+
+    // Escape goes back to the browse list.
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.getByLabelText("Search local knowledge")).toBeInTheDocument();
+    });
+
+    // Clicking an exercise card renders its Markdown.
+    fireEvent.click(screen.getByText("Side-Lying External Rotation"));
+    await waitFor(() => {
+      expect(screen.getByText("Pin elbow with towel")).toBeInTheDocument();
+    });
+
+    // Remounting keeps the panel open.
+    unmount();
+    render(<App />);
+    await waitFor(() => {
+      expect(
+        screen.getByRole("complementary", { name: "Local knowledge base" }),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("searches with debounce, opens safe external links, and blocks unsafe URLs", async () => {
+    mockBaseEndpoints();
+    render(<App />);
+
+    // Cmd/Ctrl+K opens the panel and focuses search.
+    fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+
+    const searchInput = await screen.findByLabelText("Search local knowledge");
+    fireEvent.change(searchInput, { target: { value: "rotator" } });
+
+    await waitFor(() => {
+      expect(screen.getByText("Shoulder Rehab Guide")).toBeInTheDocument();
+      expect(screen.getByText("Rotator Cuff Guideline")).toBeInTheDocument();
+    });
+
+    const videoLink = screen.getByText("Shoulder Rehab Guide").closest("a");
+    expect(videoLink).not.toBeNull();
+    expect(videoLink?.getAttribute("href")).toBe("https://www.youtube.com/watch?v=e3Vid000001");
+    expect(videoLink?.getAttribute("target")).toBe("_blank");
+    expect(videoLink?.getAttribute("rel")).toBe("noopener noreferrer");
+
+    // Unsafe javascript: URL is not rendered as an anchor.
+    const unsafePaper = screen.getByText("Rotator Cuff Guideline").closest("a");
+    expect(unsafePaper).toBeNull();
+
+    // Clicking a topic search hit opens its Markdown detail.
+    fireEvent.click(screen.getByText("Rotator Cuff Tendinopathy"));
+    await waitFor(() => {
+      expect(screen.getByText("Keep elbow pinned")).toBeInTheDocument();
+    });
+  });
+
+  it("shows an error status when search fails", async () => {
+    mockBaseEndpoints((url) =>
+      url.startsWith("/api/knowledge/search?")
+        ? jsonResponse({ detail: "Search query must contain at least one alphanumeric term." }, 400)
+        : null,
+    );
+    render(<App />);
+
+    fireEvent.click(screen.getByRole("button", { name: /knowledge/i }));
+    const searchInput = await screen.findByLabelText("Search local knowledge");
+    fireEvent.change(searchInput, { target: { value: "---" } });
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Search query must contain at least one alphanumeric term."),
+      ).toBeInTheDocument();
+    });
+  });
+});

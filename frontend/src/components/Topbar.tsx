@@ -2,7 +2,7 @@ import { type ReactElement, useEffect, useRef, useState } from "react";
 import type { Theme } from "../hooks/useTheme.ts";
 import { formatNumber } from "../lib/format.ts";
 import type { SessionSummary, UsageSummary } from "../types/api.ts";
-import { ChevronDownIcon, MoonIcon, SunIcon } from "./Icons.tsx";
+import { BookIcon, ChevronDownIcon, MoonIcon, SunIcon } from "./Icons.tsx";
 import { SessionPopover } from "./SessionPopover.tsx";
 
 interface TopbarProps {
@@ -13,6 +13,8 @@ interface TopbarProps {
   usage: UsageSummary | null;
   streaming: boolean;
   theme: Theme;
+  knowledgeOpen: boolean;
+  onToggleKnowledge: () => void;
   onToggleTheme: () => void;
   onSelectSession: (sessionId: string) => void;
   onCreateSession: (optionalName: string) => Promise<void>;
@@ -42,6 +44,8 @@ export function Topbar({
   usage,
   streaming,
   theme,
+  knowledgeOpen,
+  onToggleKnowledge,
   onToggleTheme,
   onSelectSession,
   onCreateSession,
@@ -131,6 +135,18 @@ export function Topbar({
         <span id="usage-pill" className="usage-pill" hidden={!usageText}>
           {usageText}
         </span>
+        <button
+          id="knowledge-toggle-btn"
+          className={`topbar-kb-btn${knowledgeOpen ? " active" : ""}`}
+          type="button"
+          aria-expanded={knowledgeOpen}
+          aria-controls="knowledge-panel"
+          title="Toggle local knowledge base (⌘K / Ctrl+K)"
+          onClick={onToggleKnowledge}
+        >
+          <BookIcon />
+          <span>Knowledge</span>
+        </button>
         <button
           id="theme-toggle-btn"
           className="icon-btn"

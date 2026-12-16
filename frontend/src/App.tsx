@@ -1,8 +1,10 @@
-import { type ReactElement, useCallback, useRef, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 import { Composer } from "./components/Composer.tsx";
+import { KnowledgePanel } from "./components/knowledge/KnowledgePanel.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { Topbar } from "./components/Topbar.tsx";
 import { useChatApp } from "./hooks/useChatApp.ts";
+import { useKnowledgePanel } from "./hooks/useKnowledgePanel.ts";
 import { useTheme } from "./hooks/useTheme.ts";
 
 export function App(): ReactElement {
@@ -10,12 +12,41 @@ export function App(): ReactElement {
   const [composerValue, setComposerValue] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const messagesContainerRef = useRef<HTMLElement>(null);
+  const knowledgeSearchRef = useRef<HTMLInputElement>(null);
 
   const focusComposer = useCallback(() => {
     inputRef.current?.focus();
   }, []);
 
   const chat = useChatApp(focusComposer);
+  const knowledge = useKnowledgePanel();
+
+  // Refresh the docked panel when a streamed agent turn finishes (may have saved KBs/cards).
+  const prevStreamingRef = useRef(false);
+  useEffect(() => {
+    const finishedTurn = prevStreamingRef.current && !chat.streaming;
+    prevStreamingRef.current = chat.streaming;
+    if (finishedTurn && knowledge.open) {
+      knowledge.refresh();
+    }
+  }, [chat.streaming, knowledge.open, knowledge.refresh]);
+
+  // Cmd/Ctrl+K opens the knowledge panel and focuses its search bar.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        knowledge.setOpen(true);
+        knowledge.select(null);
+        requestAnimationFrame(() => {
+          knowledgeSearchRef.current?.focus();
+          knowledgeSearchRef.current?.select();
+        });
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [knowledge.setOpen, knowledge.select]);
 
   const handleSelectStarter = useCallback(
     (prompt: string) => {
@@ -39,6 +70,8 @@ export function App(): ReactElement {
           usage={chat.usage}
           streaming={chat.streaming}
           theme={theme}
+          knowledgeOpen={knowledge.open}
+          onToggleKnowledge={knowledge.toggleOpen}
           onToggleTheme={toggleTheme}
           onSelectSession={(id) => {
             void chat.selectSession(id);
@@ -80,6 +113,8 @@ export function App(): ReactElement {
           onStop={chat.stopStreaming}
         />
       </main>
+
+      <KnowledgePanel panel={knowledge} searchInputRef={knowledgeSearchRef} />
     </div>
   );
 }
