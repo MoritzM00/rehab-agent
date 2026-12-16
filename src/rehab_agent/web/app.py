@@ -136,7 +136,11 @@ def create_web_app(
                     "Run 'make web-build' (or 'pnpm --dir frontend build')."
                 ),
             )
-        return FileResponse(index_path, media_type="text/html; charset=utf-8")
+        return FileResponse(
+            index_path,
+            media_type="text/html; charset=utf-8",
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        )
 
     @app.get("/api/health")
     async def health() -> dict[str, object]:
