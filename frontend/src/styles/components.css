@@ -227,7 +227,7 @@
    ========================================================================== */
 
 .markdown-body {
-  word-break: break-word;
+  overflow-wrap: break-word;
   line-height: 1.7;
 }
 
@@ -288,6 +288,10 @@
 .markdown-body li {
   margin: 0.3em 0;
   padding-left: 0.2em;
+}
+
+.markdown-body li > p {
+  margin: 0.25em 0;
 }
 
 .markdown-body li::marker {
@@ -366,6 +370,7 @@
 .markdown-body td {
   border-bottom: 1px solid var(--border);
   padding: 9px 12px;
+  min-width: 7ch;
   text-align: left;
   vertical-align: top;
 }
