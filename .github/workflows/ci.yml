@@ -68,6 +68,14 @@ jobs:
       - name: Build frontend bundle
         run: pnpm --dir frontend run build
 
+      - name: Upload built frontend bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: src/rehab_agent/web/dist
+          if-no-files-found: error
+          retention-days: 1
+
   secrets:
     name: Secret Scan (Gitleaks)
     runs-on: ubuntu-latest
@@ -102,23 +110,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 12
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "pnpm"
-          cache-dependency-path: frontend/pnpm-lock.yaml
-
-      - name: Build frontend assets
-        run: |
-          pnpm --dir frontend install --frozen-lockfile
-          pnpm --dir frontend run build
-
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
         with:
@@ -133,27 +124,17 @@ jobs:
 
   build:
     name: Package Build
+    needs: frontend
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
+      - name: Download built frontend bundle
+        uses: actions/download-artifact@v4
         with:
-          version: 12
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "pnpm"
-          cache-dependency-path: frontend/pnpm-lock.yaml
-
-      - name: Build frontend assets
-        run: |
-          pnpm --dir frontend install --frozen-lockfile
-          pnpm --dir frontend run build
+          name: web-dist
+          path: src/rehab_agent/web/dist
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
@@ -167,5 +148,13 @@ jobs:
       - name: Smoke-test built wheel CLI entrypoint and bundled web assets
         run: |
           WHEEL=$(ls dist/*.whl)
-          python3 -c "import sys, zipfile; names = set(zipfile.ZipFile(sys.argv[1]).namelist()); assert 'rehab_agent/web/dist/index.html' in names, sorted(names)" "$WHEEL"
+          python3 -c "
+          import sys, zipfile
+          names = set(zipfile.ZipFile(sys.argv[1]).namelist())
+          assert 'rehab_agent/web/dist/index.html' in names, sorted(names)
+          assert any(n.startswith('rehab_agent/web/dist/assets/') and n.endswith('.js') for n in names), sorted(names)
+          assert any(n.startswith('rehab_agent/web/dist/assets/') and n.endswith('.css') for n in names), sorted(names)
+          assert 'rehab_agent/web/dist/logo-light.png' in names, sorted(names)
+          assert 'rehab_agent/web/dist/logo-dark.png' in names, sorted(names)
+          " "$WHEEL"
           uv run --isolated --no-project --with "$WHEEL" rehab-agent --help

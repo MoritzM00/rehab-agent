@@ -42,7 +42,23 @@ def test_static_assets_health_and_security_headers(
 ) -> None:
     settings = make_web_settings(tmp_path)
     db = RehabDatabase(settings.db_path)
-    app = create_web_app(settings=settings, db=db)
+
+    dist_dir = tmp_path / "dist"
+    assets_dir = dist_dir / "assets"
+    assets_dir.mkdir(parents=True)
+    (dist_dir / "index.html").write_text(
+        "<!DOCTYPE html><html><head><title>Rehab Agent</title>"
+        '<script type="module" src="/static/assets/index-abc.js"></script>'
+        '<link rel="stylesheet" href="/static/assets/index-abc.css" />'
+        '</head><body><div id="root"></div></body></html>',
+        encoding="utf-8",
+    )
+    (assets_dir / "index-abc.js").write_text("console.log('ok');", encoding="utf-8")
+    (assets_dir / "index-abc.css").write_text("body { margin: 0; }", encoding="utf-8")
+    (dist_dir / "logo-light.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (dist_dir / "logo-dark.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    app = create_web_app(settings=settings, db=db, static_dir=dist_dir)
     client = TestClient(app)
 
     index_resp = client.get("/")
