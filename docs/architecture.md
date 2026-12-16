@@ -172,7 +172,7 @@ Reusable clinical science and exercise form knowledge live outside personal hist
 
 - **Live Streaming & Tool Cards:** Streams tokens and nested Coach/Researcher tool calls over Server-Sent Events (`POST /api/sessions/{id}/chat`) with abort/Stop support and collapsible tool cards.
 - **Zero-Token Offline Slash Commands:** All local slash commands (`/context`, `/kb`, `/exercises`, `/search`, `/channels`, `/usage`, `/traces`, `/sessions`, `/resume`, `/new`, `/help`) execute locally via `POST /api/sessions/{id}/command`.
-- **Browser Hardening:** Enforces strict `Content-Security-Policy` (`script-src 'self'`), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on `/api/*`, Host/Origin/Sec-Fetch-Site validation against cross-site/DNS-rebinding requests, and an XSS-safe zero-dependency Markdown renderer (`frontend/src/lib/markdown/`).
+- **Browser Hardening:** Enforces strict `Content-Security-Policy` (`script-src 'self'`), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on `/api/*`, Host/Origin/Sec-Fetch-Site validation against cross-site/DNS-rebinding requests, and an XSS-safe CommonMark Markdown renderer (`frontend/src/lib/markdown/`, `markdown-it` with raw HTML disabled, http/https/mailto-only links, and images rendered as links).
 
 ### 5. Curated YouTube & Literature Hardening
 
