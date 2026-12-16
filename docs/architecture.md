@@ -94,6 +94,7 @@ src/rehab_agent/
 │   ├── runtime.py               # Per-session Web Agent LRU cache, disk-change fingerprinting, and lock management
 │   ├── server.py                # Uvicorn launcher & security banner for `rehab-agent web`
 │   ├── commands.py              # Offline web slash-command execution (parity with CLI)
+│   ├── knowledge.py             # Read-only `/api/knowledge` endpoints for the knowledge side panel
 │   ├── render.py                # Markdown renderers for web slash commands (KB, exercises, search, context, usage)
 │   ├── sessions.py              # Shared session history & trace hydration compatible with FileSessionManager
 │   └── dist/                    # Built Vite production bundle (gitignored, packaged in wheels; built from frontend/)

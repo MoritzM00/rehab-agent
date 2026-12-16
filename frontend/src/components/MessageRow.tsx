@@ -1,8 +1,8 @@
-import { type ReactElement, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactElement, useEffect, useRef, useState } from "react";
 import { formatNumber } from "../lib/format.ts";
-import { renderMarkdown } from "../lib/markdown/index.ts";
 import type { TimelineItem } from "../types/api.ts";
 import { CheckIcon, CopyIcon, PulseIcon, TerminalIcon } from "./Icons.tsx";
+import { MarkdownProse } from "./MarkdownProse.tsx";
 import { ToolCard } from "./ToolCard.tsx";
 
 interface CopyButtonProps {
@@ -50,15 +50,6 @@ function CopyButton({ rawMarkdown, ariaLabel }: CopyButtonProps): ReactElement {
       <span>{copied ? "Copied" : "Copy"}</span>
     </button>
   );
-}
-
-interface MarkdownProseProps {
-  source: string;
-}
-
-function MarkdownProse({ source }: MarkdownProseProps): ReactElement {
-  const html = useMemo(() => (source ? renderMarkdown(source) : ""), [source]);
-  return <div className="markdown-body" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 interface MessageRowProps {

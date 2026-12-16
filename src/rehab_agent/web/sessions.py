@@ -14,7 +14,7 @@ from typing import TypedDict
 from strands.session.file_session_manager import FileSessionManager
 from strands.types.exceptions import SessionException
 
-from rehab_agent.cli.sessions import list_saved_sessions
+from rehab_agent.cli.sessions import default_session_id, list_saved_sessions
 from rehab_agent.tracing import (
     extract_tool_json_error,
     read_trace_events,
@@ -40,6 +40,7 @@ __all__ = [
     "WebAgentFactory",
     "WebAgentProtocol",
     "WebSessionRuntime",
+    "allocate_unique_default_session_id",
     "list_session_summaries",
     "load_session_history",
     "session_disk_fingerprint",
@@ -351,6 +352,18 @@ def _session_updated_at(
     if not mtimes:
         return ""
     return datetime.fromtimestamp(max(mtimes), tz=UTC).isoformat(timespec="seconds")
+
+
+def allocate_unique_default_session_id(sessions_dir: Path) -> str:
+    """Return a timestamped default session ID that does not collide with saved sessions."""
+    existing = set(list_saved_sessions(sessions_dir))
+    base_id = default_session_id()
+    candidate = base_id
+    suffix = 2
+    while candidate in existing:
+        candidate = f"{base_id}-{suffix}"
+        suffix += 1
+    return candidate
 
 
 def list_session_summaries(sessions_dir: Path, traces_dir: Path) -> list[SessionSummary]:

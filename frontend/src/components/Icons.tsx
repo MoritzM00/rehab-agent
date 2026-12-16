@@ -148,3 +148,47 @@ export function ArrowUpIcon({ className }: IconProps): ReactElement {
     </svg>
   );
 }
+
+export function BookIcon({ className }: IconProps): ReactElement {
+  return (
+    <svg {...baseProps} aria-hidden="true" className={className}>
+      <path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2V5z" />
+      <path d="M4 19a2 2 0 0 1 2-2h13" />
+      <path d="M9 7h6" />
+    </svg>
+  );
+}
+
+export function SearchIcon({ className }: IconProps): ReactElement {
+  return (
+    <svg {...baseProps} aria-hidden="true" className={className}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-3.5-3.5" />
+    </svg>
+  );
+}
+
+export function ArrowLeftIcon({ className }: IconProps): ReactElement {
+  return (
+    <svg {...baseProps} aria-hidden="true" className={className}>
+      <path d="M19 12H5M12 19l-7-7 7-7" />
+    </svg>
+  );
+}
+
+export function CloseIcon({ className }: IconProps): ReactElement {
+  return (
+    <svg {...baseProps} aria-hidden="true" className={className}>
+      <path d="M6 6l12 12M18 6L6 18" />
+    </svg>
+  );
+}
+
+export function ExternalLinkIcon({ className }: IconProps): ReactElement {
+  return (
+    <svg {...baseProps} aria-hidden="true" className={className}>
+      <path d="M14 4h6v6M20 4l-9 9" />
+      <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+    </svg>
+  );
+}

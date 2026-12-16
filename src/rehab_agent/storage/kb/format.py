@@ -206,10 +206,14 @@ def strip_existing_verified_sources_section(body_md: str) -> str:
     return body_md.strip()
 
 
+def strip_frontmatter(markdown_text: str) -> str:
+    """Remove the leading YAML frontmatter block from a KB Markdown document."""
+    return FRONTMATTER_RE.sub("", markdown_text, count=1).strip()
+
+
 def extract_kb_indexable_body(markdown_text: str) -> str:
     """Strip YAML frontmatter and Verified Sources footer to yield indexable KB body text."""
-    stripped = FRONTMATTER_RE.sub("", markdown_text).strip()
-    return strip_existing_verified_sources_section(stripped)
+    return strip_existing_verified_sources_section(strip_frontmatter(markdown_text))
 
 
 def yaml_escape(value: str) -> str:
