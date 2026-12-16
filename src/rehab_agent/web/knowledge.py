@@ -193,7 +193,7 @@ def create_knowledge_router(*, settings: Settings, db: RehabDatabase) -> APIRout
         return [_hit_view(hit) for hit in _kb().search(query, scope=scope, limit=limit)]
 
     @router.get("/topics")
-    async def list_topics() -> dict[str, object]:
+    async def list_topics() -> dict[str, list[TopicListView]]:
         try:
             return {"topics": await asyncio.to_thread(_list_topics)}
         except (OSError, sqlite3.Error) as exc:
@@ -201,7 +201,7 @@ def create_knowledge_router(*, settings: Settings, db: RehabDatabase) -> APIRout
             raise HTTPException(status_code=500, detail=_STORAGE_ERROR_DETAIL) from exc
 
     @router.get("/topics/{slug}")
-    async def get_topic(slug: str) -> dict[str, object]:
+    async def get_topic(slug: str) -> TopicDetailView:
         try:
             topic = await asyncio.to_thread(_read_topic, slug)
         except (OSError, UnicodeDecodeError, sqlite3.Error) as exc:
@@ -209,10 +209,10 @@ def create_knowledge_router(*, settings: Settings, db: RehabDatabase) -> APIRout
             raise HTTPException(status_code=500, detail=_STORAGE_ERROR_DETAIL) from exc
         if topic is None:
             raise HTTPException(status_code=404, detail=f"Topic KB '{slug}' not found.")
-        return dict(topic)
+        return topic
 
     @router.get("/exercises")
-    async def list_exercises() -> dict[str, object]:
+    async def list_exercises() -> dict[str, list[ExerciseListView]]:
         try:
             return {"exercises": await asyncio.to_thread(_list_exercises)}
         except sqlite3.Error as exc:
@@ -220,7 +220,7 @@ def create_knowledge_router(*, settings: Settings, db: RehabDatabase) -> APIRout
             raise HTTPException(status_code=500, detail=_STORAGE_ERROR_DETAIL) from exc
 
     @router.get("/exercises/{slug}")
-    async def get_exercise(slug: str) -> dict[str, object]:
+    async def get_exercise(slug: str) -> ExerciseDetailView:
         try:
             card = await asyncio.to_thread(_read_exercise, slug)
         except sqlite3.Error as exc:
@@ -228,7 +228,7 @@ def create_knowledge_router(*, settings: Settings, db: RehabDatabase) -> APIRout
             raise HTTPException(status_code=500, detail=_STORAGE_ERROR_DETAIL) from exc
         if card is None:
             raise HTTPException(status_code=404, detail=f"Exercise Card '{slug}' not found.")
-        return dict(card)
+        return card
 
     @router.get("/search")
     async def search(

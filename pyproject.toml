@@ -3,7 +3,7 @@ name = "rehab-agent"
 version = "0.1.0"
 description = "Local-first personalized physiotherapy & rehab agent built with Strands Agents and Gemini"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "strands-agents[gemini]>=1.0.0",
     "fastapi>=0.115.0",
@@ -38,7 +38,7 @@ dev = [
 ]
 
 [tool.ruff]
-target-version = "py311"
+target-version = "py312"
 line-length = 100
 
 [tool.ruff.lint]

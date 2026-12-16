@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/MoritzM00/rehab-agent/actions/workflows/ci.yml"><img src="https://github.com/MoritzM00/rehab-agent/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+">
+  <img src="https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white" alt="Python 3.12+">
   <img src="https://img.shields.io/badge/Strands%20Agents-Gemini-0EA5E9" alt="Strands Agents + Gemini">
   <img src="https://img.shields.io/badge/storage-local%20SQLite%20%2B%20Markdown-0D9488" alt="Local SQLite + Markdown">
   <img src="https://img.shields.io/badge/code%20style-ruff%20%2B%20ty-1E293B" alt="Ruff + ty">
@@ -103,7 +103,7 @@ Every rehab plan is structured around two connected pillars so you always unders
 ## Quickstart
 
 ### Prerequisites
-- Python **3.11+** and [`uv`](https://docs.astral.sh/uv/)
+- Python **3.12+** and [`uv`](https://docs.astral.sh/uv/)
 - A free [Google AI Studio API key](https://aistudio.google.com/apikey)
 
 ### Setup & Run
