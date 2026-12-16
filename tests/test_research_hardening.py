@@ -46,6 +46,7 @@ def test_research_guard_grace_call_after_rejected_tool_and_hook_order(tmp_path: 
     rejected = cast(Any, SimpleNamespace(tool_use={"name": "search_youtube"}, cancel_tool=False))
     guard.on_before_tool(rejected)
     assert isinstance(rejected.cancel_tool, str)
+    assert "save_topic_kb" in rejected.cancel_tool
     assert guard.tool_call_count == 2
     assert guard.grace_save_used is False
 
@@ -57,6 +58,7 @@ def test_research_guard_grace_call_after_rejected_tool_and_hook_order(tmp_path: 
     second_save = cast(Any, SimpleNamespace(tool_use={"name": "save_topic_kb"}, cancel_tool=False))
     guard.on_before_tool(second_save)
     assert isinstance(second_save.cancel_tool, str)
+    assert "Stop calling tools" in second_save.cancel_tool
 
     # 2. Hook registration order: guard_hook BEFORE child trace hook (no dangling tool_start on cancel).
     settings = _make_settings(tmp_path)
@@ -197,8 +199,16 @@ def test_research_topic_surfaces_stale_warning_and_fallback_sources(tmp_path: Pa
     res = json.loads(research_fallback(topic="achilles tendinopathy"))
     assert res["status"] == "ok"
     assert res["kb_updated"] is False
+    assert "kb_not_saved_warning" not in res
     assert [s["citation"] for s in res["verified_sources"]] == ["PMID:11223344"]
     assert [v["citation"] for v in res["verified_videos"]] == ["YT:vid12345678"]
+
+    # When refresh_kb=True and no KB is saved, research_topic surfaces kb_not_saved_warning.
+    res_refresh = json.loads(research_fallback(topic="achilles tendinopathy", refresh_kb=True))
+    assert res_refresh["status"] == "ok"
+    assert res_refresh["kb_updated"] is False
+    assert "kb_not_saved_warning" in res_refresh
+    assert "save_topic_kb" in res_refresh["kb_not_saved_warning"]
 
     # Case 2: Existing stale KB -> surfaces is_stale and freshness_warning.
     db.cache_paper(

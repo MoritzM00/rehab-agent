@@ -106,10 +106,19 @@ class ResearchGuardHook(HookProvider):
                 ):
                     self.grace_save_used = True
                     return
-                event.cancel_tool = (
-                    f"Research tool-call budget reached ({self.max_tool_calls} calls). "
-                    "Stop calling tools and synthesize your final concise research brief now."
-                )
+                if not self.saved_slugs and not self.grace_save_used:
+                    event.cancel_tool = (
+                        f"Research tool-call budget reached ({self.max_tool_calls} calls). "
+                        "You still have 1 final reserved call for `save_topic_kb` — call "
+                        "`save_topic_kb` now to persist the Topic Knowledge Base (unless "
+                        "no KB update is needed), then synthesize your final concise "
+                        "research brief."
+                    )
+                else:
+                    event.cancel_tool = (
+                        f"Research tool-call budget reached ({self.max_tool_calls} calls). "
+                        "Stop calling tools and synthesize your final concise research brief now."
+                    )
                 return
 
             self.tool_call_count += 1

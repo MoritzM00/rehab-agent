@@ -105,6 +105,7 @@ def create_literature_tools(
     def fetch_paper_full_text(
         identifier: str,
         max_chars: int = DEFAULT_MAX_FULL_TEXT_CHARS,
+        start_char: int = 0,
     ) -> str:
         """Read the full text of an open-access PubMed Central (PMC) paper by PMID, DOI, or PMCID.
 
@@ -112,19 +113,28 @@ def create_literature_tools(
         fits the clinical topic and `has_pmc_full_text` is True, so you can extract exact rehab
         protocols, exercise dosing, progression criteria, timelines, and tables.
         Checks local SQLite `paper_cache` first before making network requests, caches the
-        complete full text locally, truncates the returned text to `max_chars` (default 24,000),
-        and returns `status: "unavailable"` cleanly if the paper is not open-access in PMC XML.
+        complete full text locally, returns up to `max_chars` (default 24,000) starting at
+        `start_char`, and returns `status: "unavailable"` cleanly if the paper is not
+        open-access in PMC XML. When `full_text_truncated` is True, pass
+        `start_char=next_start_char` on a follow-up call to continue reading from cache
+        instead of repeating `start_char=0`.
 
         Args:
             identifier: A PMID (e.g., "32456789", "PMID:32456789"), DOI, or PMCID/PMC URL (e.g., "PMC7654321").
             max_chars: Maximum characters of full text returned in this call (clamped between 1,000 and 80,000).
+            start_char: Character offset into the full text to start reading from (default 0; use `next_start_char` to paginate).
 
         Returns:
-            JSON string with section-headed Markdown full text (or an unavailable notice with the
-            paper's full abstract).
+            JSON string with section-headed Markdown full text, pagination metadata
+            (`start_char`, `next_start_char`, `remaining_chars`), or an unavailable notice
+            with the paper's full abstract.
         """
         try:
-            result = lit_client.fetch_full_text(identifier, max_chars=max_chars)
+            result = lit_client.fetch_full_text(
+                identifier,
+                max_chars=max_chars,
+                start_char=start_char,
+            )
         except json.JSONDecodeError as exc:
             return tool_error(f"Failed to parse PMC JSON: {exc}")
         except ValueError as exc:

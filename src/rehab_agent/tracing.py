@@ -241,13 +241,14 @@ class SimpleTraceHook(HookProvider):
         tool_use_id = tool_use.get("toolUseId", "")
         duration_ms = round(float(event.duration) * 1000, 1) if event.duration is not None else None
         result_text = _extract_tool_result_text(event.result)
+        raw_status = (
+            str(event.result.get("status", "ok")) if isinstance(event.result, dict) else "ok"
+        )
         json_error = None if event.exception else extract_tool_json_error(result_text)
         error_msg = str(event.exception) if event.exception else json_error
-        status = (
-            "error"
-            if error_msg is not None
-            else (event.result.get("status", "ok") if isinstance(event.result, dict) else "ok")
-        )
+        if error_msg is None and raw_status.lower() == "error":
+            error_msg = _preview_text(result_text, max_chars=240) or "Tool returned error status."
+        status = "error" if error_msg is not None else raw_status
 
         self._write_event(
             {
@@ -262,17 +263,17 @@ class SimpleTraceHook(HookProvider):
         )
 
         if self.show_in_cli and not self._is_cancelled():
-            dur_str = f"{duration_ms:.0f}ms" if duration_ms is not None else ""
+            dur_suffix = f" ({duration_ms:.0f}ms)" if duration_ms is not None else ""
             indent = "      " if self.is_subagent else "    "
             safe_tool_name = escape(tool_name)
             if error_msg is not None:
                 err_preview = escape(_preview_text(error_msg, max_chars=160))
                 self.console.print(
-                    f"{indent}[red]x {safe_tool_name} failed ({dur_str}): {err_preview}[/red]"
+                    f"{indent}[red]x {safe_tool_name} failed{dur_suffix}: {err_preview}[/red]"
                 )
             else:
                 self.console.print(
-                    f"{indent}[dim green]ok[/dim green] [dim]{safe_tool_name} ({dur_str})[/dim]"
+                    f"{indent}[dim green]ok[/dim green] [dim]{safe_tool_name}{dur_suffix}[/dim]"
                 )
 
     def on_after_invocation(self, event: AfterInvocationEvent) -> None:

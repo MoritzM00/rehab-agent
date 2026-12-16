@@ -112,7 +112,7 @@ def test_schema_v6_to_v7_migration_indexes_dedup_and_idempotency(tmp_path: Path)
         )
 
     db = RehabDatabase(db_path)
-    assert db.get_schema_version() == SCHEMA_VERSION == 7
+    assert db.get_schema_version() == SCHEMA_VERSION
     assert sorted(p["version"] for p in db.list_plans(condition_id=1)) == [1, 2]
     assert db.get_cached_paper(doi="10.1000/upper.doi") is not None
     assert db.get_cached_paper(pmcid="PMC987654") is not None
@@ -138,7 +138,10 @@ def test_schema_v6_to_v7_migration_indexes_dedup_and_idempotency(tmp_path: Path)
         conn.commit()
 
     reopened = RehabDatabase(db_path)
-    assert reopened.get_schema_version() == 7 and len(reopened.list_plans(condition_id=1)) == 2
+    assert (
+        reopened.get_schema_version() == SCHEMA_VERSION
+        and len(reopened.list_plans(condition_id=1)) == 2
+    )
 
 
 def test_full_v1_to_v7_migration_preserves_all_clinical_and_cache_data(tmp_path: Path) -> None:

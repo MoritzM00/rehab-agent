@@ -145,12 +145,12 @@ def test_pmc_full_text_truncation_caches_complete_text_and_not_found(tmp_path: P
     http_client = httpx.Client(transport=httpx.MockTransport(handler))
     tools = {t.tool_name: t for t in create_literature_tools(db, http_client=http_client)}
 
-    # Truncated response reports total chars, while SQLite stores complete full_text.
+    # Truncated response respects max_chars exactly, while SQLite stores complete full_text.
     res = json.loads(tools["fetch_paper_full_text"](identifier="PMC9876543", max_chars=1200))
     assert res["status"] == "ok"
     assert res["full_text_truncated"] is True
     assert res["full_text_total_chars"] > 1200
-    assert res["char_count"] <= 1203
+    assert res["char_count"] <= 1200
     cached = db.get_cached_paper(pmcid="PMC9876543")
     assert cached is not None
     assert len(str(cached.get("full_text") or "")) == res["full_text_total_chars"]

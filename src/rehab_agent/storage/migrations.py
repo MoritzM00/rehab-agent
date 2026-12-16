@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
 
-from rehab_agent.storage.fts_index import rebuild_search_index_in_conn
+from rehab_agent.storage.fts_index import (
+    index_video_fields_in_conn,
+    rebuild_search_index_in_conn,
+)
 from rehab_agent.storage.schema import (
     SCHEMA_SQL,
     SCHEMA_V2_SQL,
@@ -64,6 +68,44 @@ def _normalize_legacy_paper_identifiers(conn: sqlite3.Connection) -> None:
         WHERE doi IS NOT NULL AND doi != '' AND doi != LOWER(TRIM(doi))
         """
     )
+
+
+def _backfill_video_chapters(conn: sqlite3.Connection) -> None:
+    """Reparse chapter timestamps for legacy cached videos with empty chapters_json."""
+    from rehab_agent.clients.youtube_helpers import parse_chapters_from_description
+
+    rows = conn.execute(
+        """
+        SELECT video_id, title, channel_title, description, duration_seconds
+        FROM video_cache
+        WHERE (chapters_json IS NULL OR chapters_json = '' OR chapters_json = '[]')
+          AND description != ''
+        """
+    ).fetchall()
+    for row in rows:
+        video_id = str(row["video_id"])
+        description = str(row["description"])
+        raw_dur = row["duration_seconds"]
+        duration_seconds = int(raw_dur) if raw_dur is not None else None
+        chapters = parse_chapters_from_description(
+            description,
+            video_id,
+            duration_seconds=duration_seconds,
+        )
+        if not chapters:
+            continue
+        conn.execute(
+            "UPDATE video_cache SET chapters_json = ? WHERE video_id = ?",
+            (json.dumps(chapters), video_id),
+        )
+        index_video_fields_in_conn(
+            conn,
+            video_id=video_id,
+            title=str(row["title"]),
+            channel_title=str(row["channel_title"]),
+            description=description,
+            chapters=chapters,
+        )
 
 
 def migrate_schema(conn: sqlite3.Connection, *, kb_dir: Path | None = None) -> None:
@@ -127,6 +169,11 @@ def migrate_schema(conn: sqlite3.Connection, *, kb_dir: Path | None = None) -> N
         _execute_statements(conn, SCHEMA_V7_STATEMENTS)
         conn.execute("PRAGMA user_version = 7;")
         current_version = 7
+
+    if current_version < 8:
+        _backfill_video_chapters(conn)
+        conn.execute("PRAGMA user_version = 8;")
+        current_version = 8
 
     if current_version > SCHEMA_VERSION:
         raise RuntimeError(

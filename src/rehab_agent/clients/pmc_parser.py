@@ -32,13 +32,28 @@ def should_refresh_missing_pmcid(paper: PaperRecord) -> bool:
     return age_seconds >= PMCID_REFRESH_COOLDOWN_SECONDS
 
 
-def format_full_text(full_text: str, max_chars: int) -> tuple[str, bool, int]:
-    """Clamp and truncate PMC full text, returning (text, was_truncated, total_chars)."""
+def format_full_text(
+    full_text: str,
+    max_chars: int,
+    *,
+    start_char: int = 0,
+) -> tuple[str, bool, int, int, int | None]:
+    """Clamp, slice, and truncate PMC full text cleanly within max_chars.
+
+    Returns (text_out, was_truncated, total_chars, effective_start_char, next_start_char).
+    """
     total_chars = len(full_text)
     limit = max(MIN_FULL_TEXT_CHARS, min(int(max_chars), MAX_FULL_TEXT_CHARS))
-    if total_chars <= limit:
-        return full_text, False, total_chars
-    return full_text[:limit].rstrip() + "...", True, total_chars
+    offset = max(0, min(int(start_char), total_chars))
+    window = full_text[offset:]
+    if len(window) <= limit:
+        return window, False, total_chars, offset, None
+    cut = max(1, limit - 3)
+    chunk = window[:cut].rstrip()
+    if not chunk:
+        chunk = window[:cut]
+    next_offset = offset + len(chunk)
+    return chunk + "...", True, total_chars, offset, next_offset
 
 
 def build_full_text_ok_payload(
@@ -48,20 +63,38 @@ def build_full_text_ok_payload(
     full_text: str,
     max_chars: int,
     paper: PaperRecord | None,
+    start_char: int = 0,
 ) -> dict[str, object]:
     """Build a normalized ``status='ok'`` response dict for ``LiteratureClient.fetch_full_text``."""
-    text_out, truncated, total_chars = format_full_text(full_text, max_chars)
-    return {
+    text_out, truncated, total_chars, offset, next_offset = format_full_text(
+        full_text,
+        max_chars,
+        start_char=start_char,
+    )
+    remaining_chars = (
+        max(0, total_chars - next_offset) if truncated and next_offset is not None else 0
+    )
+    payload: dict[str, object] = {
         "status": "ok",
         "source": source,
         "pmcid": pmcid,
         "pmc_url": canonical_pmc_url(pmcid) if pmcid else "",
+        "start_char": offset,
         "char_count": len(text_out),
         "full_text_total_chars": total_chars,
         "full_text_truncated": truncated,
+        "next_start_char": next_offset,
+        "remaining_chars": remaining_chars,
         "paper": paper,
         "full_text": text_out,
     }
+    if truncated and next_offset is not None:
+        payload["pagination_hint"] = (
+            f"Text truncated at char {next_offset} of {total_chars}. "
+            f"To read further from local cache, call fetch_paper_full_text again with "
+            f"start_char={next_offset} (do not repeat start_char={offset})."
+        )
+    return payload
 
 
 def canonical_pmc_url(pmcid: str) -> str:

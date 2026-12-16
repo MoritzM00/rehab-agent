@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 import httpx
@@ -429,3 +430,68 @@ def test_ncbi_429_exhausts_retries_and_returns_tool_error(tmp_path: Path) -> Non
     assert "429" in res["error"]
     assert calls["count"] == 3
     http_client.close()
+
+
+def test_pmc_pagination_and_legacy_pre_pmcid_fetch_paper_refresh(tmp_path: Path) -> None:
+    from rehab_agent.clients.literature import LiteratureClient
+
+    db = RehabDatabase(tmp_path / "rehab.db")
+    long_pmc = SAMPLE_PMC_XML.replace(
+        "Participants performed progressive <italic>external rotation</italic> loading 3x/week.",
+        "Progressive tendon loading protocol step. " * 120,
+    )
+    calls = {"pubmed": 0, "pmc": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "db=pmc" in url:
+            calls["pmc"] += 1
+            return httpx.Response(200, text=long_pmc)
+        if "db=pubmed" in url:
+            calls["pubmed"] += 1
+            return httpx.Response(200, text=SAMPLE_PUBMED_XML)
+        return httpx.Response(404)
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    tools = {t.tool_name: t for t in create_literature_tools(db, http_client=http_client)}
+
+    p1 = json.loads(tools["fetch_paper_full_text"](identifier="PMID:32456789", max_chars=1200))
+    assert p1["status"] == "ok" and p1["start_char"] == 0 and p1["char_count"] <= 1200
+    assert p1["full_text_truncated"] is True and isinstance(p1["next_start_char"], int)
+    assert p1["remaining_chars"] == p1["full_text_total_chars"] - p1["next_start_char"]
+    assert "start_char=" in p1["pagination_hint"]
+
+    p2 = json.loads(
+        tools["fetch_paper_full_text"](
+            identifier="PMID:32456789", max_chars=20000, start_char=p1["next_start_char"]
+        )
+    )
+    assert p2["status"] == "ok" and p2["source"] == "local_cache"
+    assert p2["full_text_truncated"] is False and p2["next_start_char"] is None
+    assert p2["remaining_chars"] == 0 and "Isometric ER 5x45s" in p2["full_text"]
+    assert calls["pmc"] == 1
+
+    # 2. Stale (>24h old) cached paper missing pmcid refreshes via fetch_paper() and falls back offline.
+    with sqlite3.connect(tmp_path / "rehab.db") as conn:
+        conn.execute(
+            "UPDATE paper_cache SET pmcid = '', fetched_at = '2020-01-01T00:00:00+00:00' "
+            "WHERE pmid = '32456789'"
+        )
+    refreshed = json.loads(tools["fetch_paper_details"](identifier="PMID:32456789"))
+    assert refreshed["source"] == "pubmed"
+    assert refreshed["paper"]["pmcid"] == "PMC7654321"
+    assert refreshed["paper"]["has_pmc_full_text"] is True
+
+    with sqlite3.connect(tmp_path / "rehab.db") as conn:
+        conn.execute(
+            "UPDATE paper_cache SET pmcid = '', fetched_at = '2020-01-01T00:00:00+00:00' "
+            "WHERE pmid = '32456789'"
+        )
+    fail_http = httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(503)))
+    offline_lit = LiteratureClient(
+        db, http_client=fail_http, min_request_interval=0.0, max_retries=0
+    )
+    fallback = offline_lit.fetch_paper("PMID:32456789")
+    assert fallback is not None and fallback[0] == "local_cache"
+    http_client.close()
+    fail_http.close()

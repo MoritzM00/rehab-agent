@@ -117,7 +117,10 @@ def build_research_prompt(
             f"({'refresh required' if refresh_kb else 'inspect first and update if stale or incomplete'})."
         )
     elif refresh_kb:
-        lines.append("Create or refresh the Topic KB for this clinical topic.")
+        lines.append(
+            "You MUST call `save_topic_kb` to create or refresh the patient-agnostic "
+            "Topic KB for this clinical topic before finishing."
+        )
 
     valid_refs = [
         validated
@@ -325,6 +328,11 @@ def create_research_tool(
             payload["saved_slugs"] = unique_saved_slugs
         if kb_read_warning is not None:
             payload["kb_read_warning"] = kb_read_warning
+        if refresh_kb and not kb_updated:
+            payload["kb_not_saved_warning"] = (
+                "refresh_kb=True was requested, but the Researcher did not call save_topic_kb; "
+                "no Topic Knowledge Base was created or updated."
+            )
         if getattr(result, "stop_reason", None) == "limit_turns":
             payload["stop_reason"] = "limit_turns"
             payload["incomplete_warning"] = (
