@@ -86,7 +86,7 @@
 
 .command-avatar {
   background: var(--surface);
-  color: var(--accent);
+  color: var(--accent-secondary);
   border: 1px solid var(--border-strong);
   box-shadow: none;
 }
@@ -114,8 +114,8 @@
   font-weight: 500;
   padding: 2px 7px;
   border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--accent-secondary-soft);
+  color: var(--accent-secondary-strong);
 }
 
 .command-card.error .command-badge {

@@ -337,8 +337,8 @@
 }
 
 .kp-type-exercise {
-  background: var(--ok-soft);
-  color: var(--ok);
+  background: var(--accent-secondary-soft);
+  color: var(--accent-secondary-strong);
 }
 
 .kp-type-video {

@@ -3,24 +3,28 @@
    ========================================================================== */
 
 :root {
-  --bg: #f5f7f6;
-  --bg-grad-a: rgba(16, 163, 127, 0.08);
-  --bg-grad-b: rgba(56, 132, 255, 0.06);
+  --bg: #f4f8fb;
+  --bg-grad-a: rgba(22, 165, 234, 0.1);
+  --bg-grad-b: rgba(19, 149, 139, 0.08);
   --surface: #ffffff;
   --surface-raised: #ffffff;
-  --surface-subtle: #f1f4f3;
-  --surface-hover: #e9eeec;
-  --border: #e3e8e6;
-  --border-strong: #d2d9d6;
-  --text: #0f1f1a;
-  --text-muted: #5d6e68;
-  --text-faint: #8b9a95;
-  --accent: #0e9f7e;
-  --accent-strong: #0b8569;
-  --accent-soft: rgba(14, 159, 126, 0.1);
-  --accent-ring: rgba(14, 159, 126, 0.28);
-  --accent-grad: linear-gradient(135deg, #12b48d 0%, #0e8f9f 100%);
-  --user-bubble: linear-gradient(135deg, #12a884 0%, #0d8a8f 100%);
+  --surface-subtle: #edf3f8;
+  --surface-hover: #e3ecf4;
+  --border: #dbe5ee;
+  --border-strong: #c4d3e0;
+  --text: #11172a;
+  --text-muted: #4f6277;
+  --text-faint: #75889c;
+  --accent: #0a7bbe;
+  --accent-strong: #08649b;
+  --accent-soft: rgba(22, 165, 234, 0.11);
+  --accent-ring: rgba(22, 165, 234, 0.28);
+  --accent-secondary: #10847b;
+  --accent-secondary-strong: #0b6c65;
+  --accent-secondary-soft: rgba(19, 149, 139, 0.11);
+  --accent-secondary-ring: rgba(19, 149, 139, 0.28);
+  --accent-grad: linear-gradient(135deg, #1296dc 0%, #128c83 100%);
+  --user-bubble: linear-gradient(135deg, #0a7bbe 0%, #0e7e77 100%);
   --user-text: #ffffff;
   --ok: #16a34a;
   --ok-soft: rgba(22, 163, 74, 0.12);
@@ -29,11 +33,11 @@
   --warning-bg: #fffbeb;
   --warning-border: #f5d77a;
   --warning-text: #78480f;
-  --code-bg: #f2f5f4;
-  --shadow-xs: 0 1px 2px rgba(16, 24, 22, 0.05);
-  --shadow-sm: 0 1px 3px rgba(16, 24, 22, 0.06), 0 1px 2px rgba(16, 24, 22, 0.04);
-  --shadow-md: 0 8px 24px -8px rgba(16, 24, 22, 0.12), 0 2px 6px rgba(16, 24, 22, 0.04);
-  --shadow-lg: 0 20px 48px -16px rgba(16, 24, 22, 0.2);
+  --code-bg: #eef4f8;
+  --shadow-xs: 0 1px 2px rgba(17, 23, 42, 0.05);
+  --shadow-sm: 0 1px 3px rgba(17, 23, 42, 0.06), 0 1px 2px rgba(17, 23, 42, 0.04);
+  --shadow-md: 0 8px 24px -8px rgba(17, 23, 42, 0.12), 0 2px 6px rgba(17, 23, 42, 0.04);
+  --shadow-lg: 0 20px 48px -16px rgba(17, 23, 42, 0.2);
   --radius-sm: 8px;
   --radius: 12px;
   --radius-lg: 18px;
@@ -46,25 +50,29 @@
 }
 
 [data-theme="dark"] {
-  --bg: #0b1110;
-  --bg-grad-a: rgba(18, 180, 141, 0.09);
-  --bg-grad-b: rgba(56, 132, 255, 0.06);
-  --surface: #111a18;
-  --surface-raised: #15201d;
-  --surface-subtle: #18231f;
-  --surface-hover: #1f2d29;
-  --border: #22312c;
-  --border-strong: #2d3f39;
-  --text: #e7efec;
-  --text-muted: #98aaa4;
-  --text-faint: #6b7d77;
-  --accent: #2fd0a6;
-  --accent-strong: #4ee0b9;
-  --accent-soft: rgba(47, 208, 166, 0.12);
-  --accent-ring: rgba(47, 208, 166, 0.3);
-  --accent-grad: linear-gradient(135deg, #22c99c 0%, #1497a8 100%);
-  --user-bubble: linear-gradient(135deg, #138f72 0%, #0f6f7a 100%);
-  --user-text: #f2fbf8;
+  --bg: #11161d;
+  --bg-grad-a: rgba(43, 179, 241, 0.1);
+  --bg-grad-b: rgba(20, 154, 141, 0.09);
+  --surface: #151c25;
+  --surface-raised: #1a232e;
+  --surface-subtle: #18212c;
+  --surface-hover: #212c3a;
+  --border: #243140;
+  --border-strong: #314256;
+  --text: #edf3fa;
+  --text-muted: #93a6bc;
+  --text-faint: #6b7f96;
+  --accent: #2bb3f1;
+  --accent-strong: #5cc7f8;
+  --accent-soft: rgba(43, 179, 241, 0.14);
+  --accent-ring: rgba(43, 179, 241, 0.32);
+  --accent-secondary: #22b5a7;
+  --accent-secondary-strong: #4ad0c3;
+  --accent-secondary-soft: rgba(34, 181, 167, 0.14);
+  --accent-secondary-ring: rgba(34, 181, 167, 0.32);
+  --accent-grad: linear-gradient(135deg, #1896d6 0%, #138d82 100%);
+  --user-bubble: linear-gradient(135deg, #0d74b0 0%, #0e736c 100%);
+  --user-text: #f3f9fd;
   --ok: #4ade80;
   --ok-soft: rgba(74, 222, 128, 0.14);
   --danger: #f87171;
@@ -72,7 +80,7 @@
   --warning-bg: rgba(234, 179, 8, 0.1);
   --warning-border: rgba(234, 179, 8, 0.35);
   --warning-text: #fcd98a;
-  --code-bg: #0d1513;
+  --code-bg: #0e131a;
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
   --shadow-md: 0 10px 28px -10px rgba(0, 0, 0, 0.6);
@@ -361,7 +369,7 @@ svg {
   width: 3px;
   height: 0;
   border-radius: 3px;
-  background: var(--accent);
+  background: var(--accent-grad);
   transform: translateY(-50%);
   transition: height 0.2s var(--ease);
 }
@@ -448,7 +456,7 @@ svg {
 .privacy-note svg {
   width: 14px;
   height: 14px;
-  color: var(--accent);
+  color: var(--accent-secondary);
 }
 
 .privacy-note code {
