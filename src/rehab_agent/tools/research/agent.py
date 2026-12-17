@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-import re
 import threading
 from collections.abc import Callable, Sequence
 from typing import Protocol, cast
@@ -16,6 +15,7 @@ from strands.tools.decorator import DecoratedFunctionTool
 
 from rehab_agent.clients.http import OperationCancelledError
 from rehab_agent.clients.literature import LiteratureClient
+from rehab_agent.clients.youtube import YouTubeClient
 from rehab_agent.config import Settings
 from rehab_agent.prompts import RESEARCHER_SYSTEM_PROMPT
 from rehab_agent.storage.db import RehabDatabase
@@ -33,13 +33,21 @@ from rehab_agent.tools.research.guard import (
     merge_verified_sources,
     merge_verified_videos,
 )
+from rehab_agent.tools.research.pipeline import (
+    MAX_USER_REFERENCE_LENGTH,
+    StageLLMCallable,
+    run_research_pipeline,
+)
+from rehab_agent.tools.research.pipeline import (
+    validate_user_reference as _validate_user_reference,
+)
 from rehab_agent.tools.responses import format_http_error, redact_secrets, tool_error, tool_json
 from rehab_agent.tools.youtube import create_youtube_tools
 from rehab_agent.tracing import SimpleTraceHook
-from rehab_agent.utils.identifiers import parse_source_identifier
 
 __all__ = [
     "MAX_RESEARCH_TOOL_CALLS",
+    "MAX_USER_REFERENCE_LENGTH",
     "ResearchAgentCallable",
     "ResearchAgentFactory",
     "ResearchCancelledError",
@@ -49,9 +57,6 @@ __all__ = [
     "create_research_agent",
     "create_research_tool",
 ]
-
-MAX_USER_REFERENCE_LENGTH = 300
-_UNSAFE_REF_RE = re.compile(r"[\r\n<>]")
 
 
 class ResearchAgentCallable(Protocol):
@@ -89,18 +94,6 @@ def _invoke_researcher(
     if call_kwargs:
         return cast(_ConfigurableResearcherCallable, researcher)(prompt, **call_kwargs)
     return researcher(prompt)
-
-
-def _validate_user_reference(raw: str) -> str | None:
-    """Accept only single-line, recognized PMID/DOI/PMCID/YouTube references."""
-    cleaned = raw.strip()
-    if not cleaned or len(cleaned) > MAX_USER_REFERENCE_LENGTH:
-        return None
-    if _UNSAFE_REF_RE.search(cleaned) or len(cleaned.split()) > 2:
-        return None
-    if parse_source_identifier(cleaned) is None:
-        return None
-    return cleaned
 
 
 def build_research_prompt(
@@ -179,10 +172,12 @@ def create_research_tool(
     db: RehabDatabase,
     kb: TopicKnowledgeBase,
     literature_client: LiteratureClient | None = None,
+    youtube_client: YouTubeClient | None = None,
     parent_trace_hook: SimpleTraceHook | None = None,
     max_tool_calls: int = MAX_RESEARCH_TOOL_CALLS,
     agent_factory: ResearchAgentFactory | None = None,
     source_extractor: SourceExtractor | None = None,
+    stage_llm: StageLLMCallable | None = None,
 ) -> ResearchToolList:
     """Build the `research_topic` tool that delegates evidence gathering to a stateless sub-agent."""
     configured_secrets = (
@@ -265,6 +260,25 @@ def create_research_tool(
         if cancel_signal is not None and cancel_signal.is_set():
             return tool_error("Research cancelled by user.")
 
+        # Production default (agent_factory=None) or explicit stage_llm runs the deterministic staged pipeline.
+        if agent_factory is None or stage_llm is not None:
+            return run_research_pipeline(
+                topic=clean_topic,
+                clinical_questions=clinical_questions,
+                existing_slug=existing_slug,
+                user_references=user_references,
+                refresh_kb=refresh_kb,
+                settings=settings,
+                db=db,
+                kb=kb,
+                literature_client=literature_client,
+                youtube_client=youtube_client,
+                source_extractor=source_extractor,
+                stage_llm=stage_llm,
+                parent_trace_hook=parent_trace_hook,
+                cancel_signal=cancel_signal,
+            )
+
         guard_hook = ResearchGuardHook(
             max_tool_calls=max_tool_calls,
             cancel_signal=cancel_signal,
@@ -280,15 +294,7 @@ def create_research_tool(
             else clean_topic
         )
         subagent_tools = _build_subagent_tools(cancel_signal, default_focus=default_focus)
-        researcher: ResearchAgentCallable
-        if agent_factory is not None:
-            researcher = agent_factory(subagent_tools, hooks)
-        else:
-            researcher = create_research_agent(
-                settings=settings,
-                tools=subagent_tools,
-                hooks=hooks,
-            )
+        researcher: ResearchAgentCallable = agent_factory(subagent_tools, hooks)
 
         prompt = build_research_prompt(
             topic=clean_topic,
