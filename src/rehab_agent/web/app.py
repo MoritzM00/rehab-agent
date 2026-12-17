@@ -30,6 +30,7 @@ from rehab_agent.tracing import (
 )
 from rehab_agent.web.commands import execute_web_slash_command, list_web_slash_commands
 from rehab_agent.web.knowledge import create_knowledge_router
+from rehab_agent.web.rehab import create_rehab_router
 from rehab_agent.web.security import install_security_middleware
 from rehab_agent.web.sessions import (
     WebAgentFactory,
@@ -113,6 +114,7 @@ def create_web_app(
     app.state.runtime = runtime
     install_security_middleware(app, allowed_hosts=allowed_hosts)
     app.include_router(create_knowledge_router(settings=settings, db=db))
+    app.include_router(create_rehab_router(db=db))
 
     resolved_static_dir = static_dir if static_dir is not None else STATIC_DIR
     if resolved_static_dir.is_dir():

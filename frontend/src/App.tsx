@@ -5,6 +5,7 @@ import { MessageList } from "./components/MessageList.tsx";
 import { Topbar } from "./components/Topbar.tsx";
 import { useChatApp } from "./hooks/useChatApp.ts";
 import { useKnowledgePanel } from "./hooks/useKnowledgePanel.ts";
+import { useRehabPanel } from "./hooks/useRehabPanel.ts";
 import { useTheme } from "./hooks/useTheme.ts";
 import type { ToolOutcomeTarget } from "./lib/toolPresentation.ts";
 
@@ -21,23 +22,26 @@ export function App(): ReactElement {
 
   const chat = useChatApp(focusComposer);
   const knowledge = useKnowledgePanel();
+  const rehab = useRehabPanel(knowledge.open && knowledge.activeTab === "rehab");
 
-  // Refresh the docked panel when a streamed agent turn finishes (may have saved KBs/cards).
+  // Refresh docked side panel data when a streamed agent turn finishes (may have saved plans/check-ins/KBs).
   const prevStreamingRef = useRef(false);
   useEffect(() => {
     const finishedTurn = prevStreamingRef.current && !chat.streaming;
     prevStreamingRef.current = chat.streaming;
     if (finishedTurn && knowledge.open) {
       knowledge.refresh();
+      rehab.refresh();
     }
-  }, [chat.streaming, knowledge.open, knowledge.refresh]);
+  }, [chat.streaming, knowledge.open, knowledge.refresh, rehab.refresh]);
 
-  // Cmd/Ctrl+K opens the knowledge panel and focuses its search bar.
+  // Cmd/Ctrl+K opens the knowledge tab directly and focuses its search bar.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         knowledge.setOpen(true);
+        knowledge.setActiveTab("knowledge");
         knowledge.select(null);
         requestAnimationFrame(() => {
           knowledgeSearchRef.current?.focus();
@@ -47,7 +51,7 @@ export function App(): ReactElement {
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [knowledge.setOpen, knowledge.select]);
+  }, [knowledge.setOpen, knowledge.setActiveTab, knowledge.select]);
 
   const handleSelectStarter = useCallback(
     (prompt: string) => {
@@ -61,9 +65,10 @@ export function App(): ReactElement {
   const handleOpenKnowledge = useCallback(
     (target: ToolOutcomeTarget) => {
       knowledge.setOpen(true);
+      knowledge.setActiveTab("knowledge");
       knowledge.select(target);
     },
-    [knowledge.setOpen, knowledge.select],
+    [knowledge.setOpen, knowledge.setActiveTab, knowledge.select],
   );
 
   const activeMessageCount = chat.items.filter((item) => item.kind !== "command").length;
@@ -124,7 +129,12 @@ export function App(): ReactElement {
         />
       </main>
 
-      <KnowledgePanel panel={knowledge} searchInputRef={knowledgeSearchRef} />
+      <KnowledgePanel
+        panel={knowledge}
+        rehab={rehab}
+        searchInputRef={knowledgeSearchRef}
+        onPrefillPrompt={handleSelectStarter}
+      />
     </div>
   );
 }

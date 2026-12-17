@@ -1,0 +1,247 @@
+/* ==========================================================================
+   My Rehab SVG pain trend chart & recent check-ins readout
+   ========================================================================== */
+
+.rehab-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.rehab-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.rehab-legend-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 2px;
+  border-radius: 2px;
+}
+
+.rehab-legend-swatch.during {
+  background: var(--accent);
+}
+
+.rehab-legend-swatch.after {
+  border-top: 2px dashed var(--accent-secondary);
+  height: 0;
+}
+
+.rehab-chart-wrap {
+  width: 100%;
+  overflow: hidden;
+}
+
+.rehab-chart-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.rehab-chart-safe-zone {
+  fill: var(--ok-soft);
+  opacity: 0.55;
+}
+
+.rehab-chart-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.rehab-chart-threshold {
+  stroke: var(--ok);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+  opacity: 0.75;
+}
+
+.rehab-chart-active-guide {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+
+.rehab-chart-tick {
+  fill: var(--text-faint);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rehab-chart-tick-safe {
+  fill: var(--ok);
+  font-weight: 600;
+}
+
+.rehab-chart-zone-label {
+  fill: var(--ok);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+.rehab-line-during {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rehab-line-24h {
+  fill: none;
+  stroke: var(--accent-secondary);
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rehab-chart-point-group {
+  cursor: pointer;
+  outline: none;
+}
+
+.rehab-point-during {
+  fill: var(--accent);
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.rehab-point-24h {
+  fill: var(--accent-secondary);
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.rehab-chart-point-group.active .rehab-point-during,
+.rehab-chart-point-group:focus-visible .rehab-point-during {
+  stroke: var(--accent-ring);
+  stroke-width: 3;
+}
+
+.rehab-chart-point-group.active .rehab-point-24h,
+.rehab-chart-point-group:focus-visible .rehab-point-24h {
+  stroke: var(--accent-secondary-ring);
+  stroke-width: 3;
+}
+
+.rehab-checkin-detail {
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  font-size: 12.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rehab-checkin-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rehab-checkin-date {
+  font-weight: 650;
+  color: var(--text);
+}
+
+.rehab-checkin-scores {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.rehab-score-chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rehab-score-chip.during {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.rehab-score-chip.after {
+  background: var(--accent-secondary-soft);
+  color: var(--accent-secondary-strong);
+}
+
+.rehab-checkin-line {
+  margin: 0;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.rehab-checkin-line strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.rehab-checkin-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.rehab-checkin-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 0.12s var(--ease),
+    border-color 0.12s var(--ease);
+}
+
+.rehab-checkin-row:hover {
+  background: var(--surface-subtle);
+}
+
+.rehab-checkin-row.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-ring);
+}
+
+.rehab-checkin-row-date {
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.rehab-checkin-row-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.rehab-checkin-row-nums {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}

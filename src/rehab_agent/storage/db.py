@@ -201,6 +201,11 @@ class RehabDatabase:
         with self._connect() as conn:
             return plan_repo.get_latest_plan_in_conn(conn, condition_id)
 
+    def get_plan_by_version(self, condition_id: int, version: int) -> PlanRecord | None:
+        """Return a specific versioned plan for a condition."""
+        with self._connect() as conn:
+            return plan_repo.get_plan_by_version_in_conn(conn, condition_id, version)
+
     def list_plans(self, condition_id: int | None = None) -> list[PlanRecord]:
         """List saved plans for one condition or all conditions."""
         with self._connect() as conn:
