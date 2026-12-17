@@ -433,3 +433,47 @@ def test_research_topic_redaction_source_merging_limit_turns_and_ref_validation(
     assert disk_out["status"] == "ok"
     assert "kb_read_warning" in disk_out
     assert "corrupt disk" in disk_out["kb_read_warning"]
+
+
+def test_research_topic_excludes_uninspected_search_triage_hits_from_verified_lists(
+    tmp_path: Path,
+) -> None:
+    settings = _make_settings(tmp_path)
+    db = RehabDatabase(settings.db_path)
+    kb = TopicKnowledgeBase(db, settings.kb_dir)
+
+    def _ev(name: str, payload: dict[str, object]) -> Any:
+        return cast(
+            Any,
+            SimpleNamespace(
+                tool_use={"name": name},
+                exception=None,
+                result={"content": [{"text": json.dumps(payload)}]},
+            ),
+        )
+
+    def triage_factory(_tools: list[Any], hooks: list[HookProvider]) -> Any:
+        guard = next(h for h in hooks if isinstance(h, ResearchGuardHook))
+
+        def _run(prompt: str) -> str:
+            cpg = {"pmid": "40165544", "title": "Rotator Cuff CPG", "pub_year": "2025"}
+            noise = {"pmid": "26359841", "title": "Aquatics Athlete", "pub_year": "2015"}
+            guide_vid = {"video_id": "inspVid0001", "title": "Rotator Cuff Guide"}
+            noise_vid = {"video_id": "noiseVid002", "title": "Biceps Tendinopathy"}
+            guard.on_after_tool(_ev("search_pubmed", {"status": "ok", "papers": [cpg, noise]}))
+            guard.on_after_tool(_ev("fetch_papers", {"status": "ok", "papers": [cpg]}))
+            guard.on_after_tool(
+                _ev("search_youtube", {"status": "ok", "videos": [guide_vid, noise_vid]})
+            )
+            guard.on_after_tool(_ev("get_youtube_video", {"status": "ok", "video": guide_vid}))
+            return "Synthesized inspected sources only."
+
+        return _run
+
+    [research_topic] = create_research_tool(
+        settings=settings, db=db, kb=kb, agent_factory=triage_factory
+    )
+    out = json.loads(research_topic(topic="supraspinatus tendinopathy"))
+    assert out["status"] == "ok"
+    assert [s["citation"] for s in out["verified_sources"]] == ["PMID:40165544"]
+    assert [v["citation"] for v in out["verified_videos"]] == ["YT:inspVid0001"]

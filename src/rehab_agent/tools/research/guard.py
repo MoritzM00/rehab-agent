@@ -85,7 +85,9 @@ class ResearchGuardHook(HookProvider):
         self.grace_save_used = False
         self.saved_slugs: list[str] = []
         self.observed_sources: dict[str, VerifiedSourceSummary] = {}
+        self.search_observed_sources: dict[str, VerifiedSourceSummary] = {}
         self.observed_videos: dict[str, VerifiedVideoSummary] = {}
+        self.search_observed_videos: dict[str, VerifiedVideoSummary] = {}
         self._lock = threading.Lock()
 
     def register_hooks(self, registry: HookRegistry, **kwargs: object) -> None:
@@ -123,7 +125,12 @@ class ResearchGuardHook(HookProvider):
 
             self.tool_call_count += 1
 
-    def _record_paper(self, item: Mapping[str, object]) -> None:
+    def _record_paper(
+        self,
+        item: Mapping[str, object],
+        *,
+        target: dict[str, VerifiedSourceSummary] | None = None,
+    ) -> None:
         raw_pmid = item.get("pmid")
         raw_doi = item.get("doi")
         pmid = str(raw_pmid).strip() if isinstance(raw_pmid, str) and raw_pmid.strip() else None
@@ -136,7 +143,8 @@ class ResearchGuardHook(HookProvider):
         )
         if not citation:
             return
-        self.observed_sources[citation] = {
+        dest = self.observed_sources if target is None else target
+        dest[citation] = {
             "citation": citation,
             "title": str(item.get("title") or ""),
             "pub_year": str(item.get("pub_year") or ""),
@@ -144,7 +152,12 @@ class ResearchGuardHook(HookProvider):
             "url": str(item.get("url") or canonical_paper_url(pmid=pmid, doi=doi)),
         }
 
-    def _record_video(self, item: Mapping[str, object]) -> None:
+    def _record_video(
+        self,
+        item: Mapping[str, object],
+        *,
+        target: dict[str, VerifiedVideoSummary] | None = None,
+    ) -> None:
         raw_vid = item.get("video_id")
         video_id = str(raw_vid).strip() if isinstance(raw_vid, str) else ""
         if not video_id:
@@ -159,7 +172,8 @@ class ResearchGuardHook(HookProvider):
         duration_seconds = (
             int(raw_dur) if isinstance(raw_dur, int) and not isinstance(raw_dur, bool) else None
         )
-        self.observed_videos[citation] = {
+        dest = self.observed_videos if target is None else target
+        dest[citation] = {
             "citation": citation,
             "video_id": video_id,
             "title": str(item.get("title") or ""),
@@ -169,11 +183,12 @@ class ResearchGuardHook(HookProvider):
             "is_trusted_channel": bool(item.get("is_trusted_channel", False)),
             "url": str(item.get("url") or canonical_youtube_url(video_id)),
         }
-        verified_cits = item.get("verified_citations")
-        if isinstance(verified_cits, list):
-            for cit_item in verified_cits:
-                if isinstance(cit_item, dict):
-                    self._record_paper(cit_item)
+        if target is None:
+            verified_cits = item.get("verified_citations")
+            if isinstance(verified_cits, list):
+                for cit_item in verified_cits:
+                    if isinstance(cit_item, dict):
+                        self._record_paper(cit_item)
 
     def on_after_tool(self, event: AfterToolCallEvent) -> None:
         tool_use = event.tool_use or {}
@@ -220,7 +235,13 @@ class ResearchGuardHook(HookProvider):
             if status != "ok":
                 return
 
-            if tool_name in {"search_pubmed", "fetch_papers"}:
+            if tool_name == "search_pubmed":
+                papers = payload.get("papers")
+                if isinstance(papers, list):
+                    for paper in papers:
+                        if isinstance(paper, dict):
+                            self._record_paper(paper, target=self.search_observed_sources)
+            elif tool_name == "fetch_papers":
                 papers = payload.get("papers")
                 if isinstance(papers, list):
                     for paper in papers:
@@ -235,7 +256,7 @@ class ResearchGuardHook(HookProvider):
                 if isinstance(videos, list):
                     for video in videos:
                         if isinstance(video, dict):
-                            self._record_video(video)
+                            self._record_video(video, target=self.search_observed_videos)
             elif tool_name == "get_youtube_video":
                 video = payload.get("video")
                 if isinstance(video, dict):
