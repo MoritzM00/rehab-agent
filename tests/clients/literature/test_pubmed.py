@@ -380,3 +380,89 @@ def test_crossref_doi_path_traversal_encoding_and_url_sanitization(tmp_path: Pat
     assert "?" not in crossref_url
     assert "#" not in crossref_url
     http_client.close()
+
+
+def test_literature_tools_flag_scope_only_and_missing_non_pmc_abstracts(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "rehab.db")
+    scope_only_abstract = (
+        "This evidence-based clinical practice guideline (CPG) aims to guide clinicians with "
+        "recommendations covering the assessment, treatment, and prognosis of adults with "
+        "shoulder pain with suspected rotator cuff tendinopathy. This CPG includes "
+        "recommendations for managing RC tendinopathy with or without calcifications."
+    )
+    db.cache_paper(
+        {
+            "pmid": "40165544",
+            "doi": "10.2519/jospt.2025.13182",
+            "pmcid": "",
+            "title": "Rotator Cuff Tendinopathy CPG",
+            "authors": "Desmeules F et al.",
+            "journal": "JOSPT",
+            "pub_year": "2025",
+            "pub_types": "Practice Guideline",
+            "abstract": scope_only_abstract,
+            "url": "https://pubmed.ncbi.nlm.nih.gov/40165544/",
+        }
+    )
+    db.cache_paper(
+        {
+            "pmid": "40165545",
+            "doi": None,
+            "pmcid": "",
+            "title": "Empty Abstract Editorial",
+            "authors": "Smith A",
+            "journal": "BJSM",
+            "pub_year": "2025",
+            "pub_types": "Journal Article",
+            "abstract": "",
+            "url": "https://pubmed.ncbi.nlm.nih.gov/40165545/",
+        }
+    )
+    db.cache_paper(
+        {
+            "pmid": "40165546",
+            "doi": None,
+            "pmcid": "PMC1234567",
+            "title": "Scope Abstract With PMC Full Text",
+            "authors": "Lee B",
+            "journal": "JOSPT",
+            "pub_year": "2025",
+            "pub_types": "Practice Guideline",
+            "abstract": scope_only_abstract,
+            "url": "https://pubmed.ncbi.nlm.nih.gov/40165546/",
+        }
+    )
+    db.cache_paper(
+        {
+            "pmid": "40165547",
+            "doi": None,
+            "pmcid": "",
+            "title": "Results-Bearing Guideline",
+            "authors": "Jones C",
+            "journal": "JOSPT",
+            "pub_year": "2025",
+            "pub_types": "Practice Guideline",
+            "abstract": (
+                "This clinical practice guideline aims to guide rehab. "
+                "RESULTS: Progressive loading significantly improved pain (SMD 1.4, 95% CI 1.1-1.7)."
+            ),
+            "url": "https://pubmed.ncbi.nlm.nih.gov/40165547/",
+        }
+    )
+
+    tools = {t.tool_name: t for t in create_literature_tools(db, compact_search=True)}
+
+    single = json.loads(tools["fetch_paper_details"](identifier="PMID:40165544"))
+    assert single["status"] == "ok"
+    assert "Scope-only abstract" in single["paper"]["abstract_note"]
+
+    batch = json.loads(
+        tools["fetch_papers"](
+            identifiers=["PMID:40165544", "PMID:40165545", "PMID:40165546", "PMID:40165547"]
+        )
+    )
+    by_pmid = {p["pmid"]: p for p in batch["papers"]}
+    assert "Scope-only abstract" in by_pmid["40165544"]["abstract_note"]
+    assert "No abstract text retrieved" in by_pmid["40165545"]["abstract_note"]
+    assert "abstract_note" not in by_pmid["40165546"]
+    assert "abstract_note" not in by_pmid["40165547"]

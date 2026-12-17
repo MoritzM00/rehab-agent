@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import threading
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Generator
@@ -15,6 +14,7 @@ from rehab_agent.clients.http import (
     MAX_JSON_RESPONSE_BYTES,
     MAX_PMC_XML_BYTES,
     MAX_PUBMED_XML_BYTES,
+    CancelSignal,
     NcbiThrottle,
     check_cancel_signal,
     check_response_size,
@@ -79,7 +79,7 @@ class LiteratureClient:
         max_retries: int = DEFAULT_NCBI_MAX_RETRIES,
         retry_backoff_seconds: float | None = None,
         sleep_fn: Callable[[float], None] = time.sleep,
-        cancel_signal: threading.Event | None = None,
+        cancel_signal: CancelSignal | None = None,
     ) -> None:
         self.db = db
         self.ncbi_email = ncbi_email

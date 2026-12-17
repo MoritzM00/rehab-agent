@@ -90,19 +90,26 @@ def test_memory_tools_progressive_disclosure_and_strict_citations(tmp_path: Path
     assert malformed["status"] == "error"
     assert "made-up-study-2025" in malformed["error"]
 
-    # Cache the paper, then saving succeeds with verified URLs hydrated
+    # Cache the paper, then saving succeeds with a compact receipt (no echoed markdown blobs)
     _seed_guideline_paper(db)
-    plan = json.loads(
-        tools["save_rehab_plan"](
-            condition_id=knee_id,
-            title="PFPS Hip & Quad Loading Plan",
-            understanding_md="PERSONALIZED_UNDERSTANDING_WITH_LOW_BACK_NOTE",
-            action_plan_md="PERSONALIZED_ACTION_PLAN_EXERCISES",
-            cited_sources=["PMID:29945921"],
-        )
+    plan_raw = tools["save_rehab_plan"](
+        condition_id=knee_id,
+        title="PFPS Hip & Quad Loading Plan",
+        understanding_md="PERSONALIZED_UNDERSTANDING_WITH_LOW_BACK_NOTE",
+        action_plan_md="PERSONALIZED_ACTION_PLAN_EXERCISES",
+        cited_sources=["PMID:29945921"],
     )
+    plan = json.loads(plan_raw)
     assert plan["status"] == "saved"
     assert plan["plan"]["version"] == 1
+    assert "understanding_md" not in plan["plan"]
+    assert "action_plan_md" not in plan["plan"]
+    assert "PERSONALIZED_UNDERSTANDING_WITH_LOW_BACK_NOTE" not in plan_raw
+    assert "PERSONALIZED_ACTION_PLAN_EXERCISES" not in plan_raw
+    assert plan["plan"]["understanding_chars"] == len(
+        "PERSONALIZED_UNDERSTANDING_WITH_LOW_BACK_NOTE"
+    )
+    assert plan["plan"]["action_plan_chars"] == len("PERSONALIZED_ACTION_PLAN_EXERCISES")
     assert "evidence_warning" not in plan
     assert plan["plan"]["verified_sources"][0]["url"] == (
         "https://pubmed.ncbi.nlm.nih.gov/29945921/"

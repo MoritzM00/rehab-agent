@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import re
-import threading
 from typing import NamedTuple
 
 import httpx
 
-from rehab_agent.clients.http import check_cancel_signal
+from rehab_agent.clients.http import CancelSignal, check_cancel_signal
 from rehab_agent.clients.youtube.parsers import dict_field, dict_items, json_dict
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.models import TrustedChannelRecord
@@ -127,7 +126,7 @@ def resolve_target_channels(
     preferred_channels: list[str] | None,
     *,
     headers: dict[str, str],
-    cancel_signal: threading.Event | None = None,
+    cancel_signal: CancelSignal | None = None,
 ) -> list[ChannelTarget]:
     """Resolve target YouTube channels while isolating single-channel transient errors."""
     configured = db.list_trusted_channels()

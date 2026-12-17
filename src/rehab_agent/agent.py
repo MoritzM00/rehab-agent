@@ -10,7 +10,6 @@ from strands.models.gemini import GeminiModel
 from strands.session.file_session_manager import FileSessionManager
 from strands.tools.decorator import DecoratedFunctionTool
 
-from rehab_agent.clients.literature import LiteratureClient
 from rehab_agent.config import Settings
 from rehab_agent.prompts import SYSTEM_PROMPT
 from rehab_agent.storage.db import RehabDatabase
@@ -63,7 +62,6 @@ def create_rehab_agent(
     )
 
     kb = TopicKnowledgeBase(db, settings.kb_dir)
-    lit_client = LiteratureClient(db, ncbi_email=settings.ncbi_email)
 
     tools: Sequence[DecoratedFunctionTool[..., str]] = (
         *create_memory_tools(db),
@@ -72,14 +70,13 @@ def create_rehab_agent(
         *create_youtube_tools(
             db,
             api_key=settings.youtube_api_key,
-            literature_client=lit_client,
             search_only=True,
+            cancel_signal=lambda: trace_hook.active_cancel_signal,
         ),
         *create_research_tool(
             settings=settings,
             db=db,
             kb=kb,
-            literature_client=lit_client,
             parent_trace_hook=trace_hook,
         ),
     )
