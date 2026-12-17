@@ -20,6 +20,10 @@ from rehab_agent.config import Settings
 from rehab_agent.prompts import RESEARCHER_SYSTEM_PROMPT
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
+from rehab_agent.tools.extractor import (
+    SourceExtractor,
+    create_source_extractor,
+)
 from rehab_agent.tools.kb import create_kb_tools
 from rehab_agent.tools.literature import create_literature_tools
 from rehab_agent.tools.research.guard import (
@@ -178,6 +182,7 @@ def create_research_tool(
     parent_trace_hook: SimpleTraceHook | None = None,
     max_tool_calls: int = MAX_RESEARCH_TOOL_CALLS,
     agent_factory: ResearchAgentFactory | None = None,
+    source_extractor: SourceExtractor | None = None,
 ) -> ResearchToolList:
     """Build the `research_topic` tool that delegates evidence gathering to a stateless sub-agent."""
     configured_secrets = (
@@ -186,19 +191,37 @@ def create_research_tool(
         settings.ncbi_email,
     )
 
-    def _build_subagent_tools(cancel_signal: threading.Event | None) -> ResearchToolList:
+    def _build_subagent_tools(
+        cancel_signal: threading.Event | None,
+        *,
+        default_focus: str,
+    ) -> ResearchToolList:
         active_lit_client = literature_client or LiteratureClient(
             db,
             ncbi_email=settings.ncbi_email,
             cancel_signal=cancel_signal,
         )
+        active_extractor = source_extractor or create_source_extractor(
+            settings=settings,
+            parent_trace_hook=parent_trace_hook,
+            cancel_signal=cancel_signal,
+        )
         return [
-            *create_literature_tools(db, client=active_lit_client),
+            *create_literature_tools(
+                db,
+                client=active_lit_client,
+                compact_search=True,
+                extractor=active_extractor,
+                default_focus=default_focus,
+            ),
             *create_youtube_tools(
                 db,
                 api_key=settings.youtube_api_key,
                 literature_client=active_lit_client,
                 cancel_signal=cancel_signal,
+                compact_video=True,
+                extractor=active_extractor,
+                default_focus=default_focus,
             ),
             *create_kb_tools(kb),
         ]
@@ -251,7 +274,12 @@ def create_research_tool(
         if parent_trace_hook is not None:
             hooks.append(parent_trace_hook.create_child_hook(agent_name="researcher"))
 
-        subagent_tools = _build_subagent_tools(cancel_signal)
+        default_focus = (
+            f"{clean_topic} — {clinical_questions.strip()}"
+            if clinical_questions.strip()
+            else clean_topic
+        )
+        subagent_tools = _build_subagent_tools(cancel_signal, default_focus=default_focus)
         researcher: ResearchAgentCallable
         if agent_factory is not None:
             researcher = agent_factory(subagent_tools, hooks)

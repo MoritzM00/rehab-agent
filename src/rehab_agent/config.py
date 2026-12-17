@@ -22,6 +22,7 @@ class Settings:
     gemini_model_id: str
     data_dir: Path
     gemini_research_model_id: str | None = None
+    gemini_extractor_model_id: str | None = None
     ncbi_email: str | None = None
     youtube_api_key: str | None = None
 
@@ -29,6 +30,11 @@ class Settings:
     def research_model_id(self) -> str:
         """Model ID used by the Researcher sub-agent (defaults to DEFAULT_GEMINI_RESEARCH_MODEL_ID)."""
         return self.gemini_research_model_id or DEFAULT_GEMINI_RESEARCH_MODEL_ID
+
+    @property
+    def extractor_model_id(self) -> str:
+        """Model ID used by the stateless source extractor (defaults to research_model_id)."""
+        return self.gemini_extractor_model_id or self.research_model_id
 
     @property
     def db_path(self) -> Path:
@@ -71,6 +77,7 @@ def load_settings(env_path: Path | None = None) -> Settings:
         os.getenv("GEMINI_RESEARCH_MODEL_ID", DEFAULT_GEMINI_RESEARCH_MODEL_ID).strip()
         or DEFAULT_GEMINI_RESEARCH_MODEL_ID
     )
+    extractor_model_id = os.getenv("GEMINI_EXTRACTOR_MODEL_ID", "").strip() or None
     raw_data_dir = os.getenv("REHAB_DATA_DIR", "./data").strip() or "./data"
     ncbi_email = os.getenv("NCBI_EMAIL", "").strip() or None
     youtube_api_key = os.getenv("YOUTUBE_API_KEY", "").strip() or None
@@ -80,6 +87,7 @@ def load_settings(env_path: Path | None = None) -> Settings:
         gemini_model_id=model_id,
         data_dir=Path(raw_data_dir).expanduser().resolve(),
         gemini_research_model_id=research_model_id,
+        gemini_extractor_model_id=extractor_model_id,
         ncbi_email=ncbi_email,
         youtube_api_key=youtube_api_key,
     )
