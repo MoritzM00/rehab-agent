@@ -245,4 +245,116 @@ describe("KnowledgePanel", () => {
       ).toBeInTheDocument();
     });
   });
+
+  it("resizes via pointer drag, clamps to bounds, persists width, and resets on double-click", async () => {
+    mockBaseEndpoints();
+    Object.defineProperty(window, "innerWidth", {
+      value: 1200,
+      configurable: true,
+      writable: true,
+    });
+
+    const firePointer = (
+      target: Element | Window,
+      type: "pointerdown" | "pointermove" | "pointerup",
+      clientX = 0,
+      button = 0,
+    ) => {
+      fireEvent(target, new MouseEvent(type, { bubbles: true, cancelable: true, clientX, button }));
+    };
+
+    const { unmount } = render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /knowledge/i }));
+
+    const panel = await screen.findByRole("complementary", { name: "Local knowledge base" });
+    const handle = screen.getByRole("separator", { name: "Resize knowledge panel" });
+
+    // Default width uses CSS responsive fallback (no inline custom property yet).
+    expect(panel.style.getPropertyValue("--kp-width")).toBe("");
+    expect(window.localStorage.getItem("rehab-agent-knowledge-panel-width")).toBeNull();
+
+    // Non-primary clicks (e.g. right-click) do not start a drag.
+    firePointer(handle, "pointerdown", 800, 2);
+    expect(document.body.classList.contains("kp-resizing")).toBe(false);
+
+    // Clicking without moving does not persist a fixed pixel width.
+    firePointer(handle, "pointerdown", 800);
+    firePointer(window, "pointerup", 800);
+    expect(panel.style.getPropertyValue("--kp-width")).toBe("");
+    expect(window.localStorage.getItem("rehab-agent-knowledge-panel-width")).toBeNull();
+
+    // Drag left by 120px widens the panel from default 384px (32% of 1200px) to 504px.
+    firePointer(handle, "pointerdown", 800);
+    expect(document.body.classList.contains("kp-resizing")).toBe(true);
+    firePointer(window, "pointermove", 680);
+    expect(panel.style.getPropertyValue("--kp-width")).toBe("504px");
+    firePointer(window, "pointerup", 680);
+
+    expect(document.body.classList.contains("kp-resizing")).toBe(false);
+    expect(window.localStorage.getItem("rehab-agent-knowledge-panel-width")).toBe("504");
+
+    // Dragging far left clamps to viewportWidth - 360 = 840px.
+    firePointer(handle, "pointerdown", 700);
+    firePointer(window, "pointermove", 0);
+    expect(panel.style.getPropertyValue("--kp-width")).toBe("840px");
+    firePointer(window, "pointerup", 0);
+    expect(window.localStorage.getItem("rehab-agent-knowledge-panel-width")).toBe("840");
+
+    // Dragging far right clamps to MIN_PANEL_WIDTH = 300px.
+    firePointer(handle, "pointerdown", 300);
+    firePointer(window, "pointermove", 1100);
+    expect(panel.style.getPropertyValue("--kp-width")).toBe("300px");
+    firePointer(window, "pointerup", 1100);
+    expect(window.localStorage.getItem("rehab-agent-knowledge-panel-width")).toBe("300");
+
+    // Remounting restores persisted width.
+    unmount();
+    render(<App />);
+    const restoredPanel = await screen.findByRole("complementary", {
+      name: "Local knowledge base",
+    });
+    expect(restoredPanel.style.getPropertyValue("--kp-width")).toBe("300px");
+
+    // Double-clicking resets back to default responsive CSS width.
+    const restoredHandle = screen.getByRole("separator", { name: "Resize knowledge panel" });
+    fireEvent.doubleClick(restoredHandle);
+    expect(restoredPanel.style.getPropertyValue("--kp-width")).toBe("");
+    expect(window.localStorage.getItem("rehab-agent-knowledge-panel-width")).toBeNull();
+  });
+
+  it("supports keyboard resizing and ignores invalid stored widths", async () => {
+    mockBaseEndpoints();
+    Object.defineProperty(window, "innerWidth", {
+      value: 1200,
+      configurable: true,
+      writable: true,
+    });
+    window.localStorage.setItem("rehab-agent-knowledge-panel-width", "not-a-number");
+
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /knowledge/i }));
+
+    const panel = await screen.findByRole("complementary", { name: "Local knowledge base" });
+    const handle = screen.getByRole("separator", { name: "Resize knowledge panel" });
+
+    expect(panel.style.getPropertyValue("--kp-width")).toBe("");
+
+    // ArrowLeft widens from default 384px by 24px -> 408px.
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    expect(panel.style.getPropertyValue("--kp-width")).toBe("408px");
+    expect(window.localStorage.getItem("rehab-agent-knowledge-panel-width")).toBe("408");
+
+    // Shift+ArrowLeft widens by 64px -> 472px.
+    fireEvent.keyDown(handle, { key: "ArrowLeft", shiftKey: true });
+    expect(panel.style.getPropertyValue("--kp-width")).toBe("472px");
+
+    // ArrowRight narrows by 24px -> 448px.
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(panel.style.getPropertyValue("--kp-width")).toBe("448px");
+
+    // Home resets to default width.
+    fireEvent.keyDown(handle, { key: "Home" });
+    expect(panel.style.getPropertyValue("--kp-width")).toBe("");
+    expect(window.localStorage.getItem("rehab-agent-knowledge-panel-width")).toBeNull();
+  });
 });

@@ -1,5 +1,6 @@
-import { type ReactElement, type RefObject, useEffect } from "react";
+import { type CSSProperties, type ReactElement, type RefObject, useEffect, useRef } from "react";
 import type { KnowledgePanelState } from "../../hooks/useKnowledgePanel.ts";
+import { MIN_PANEL_WIDTH, useResizablePanel } from "../../hooks/useResizablePanel.ts";
 import type { KnowledgeScope } from "../../types/knowledge.ts";
 import { ArrowLeftIcon, BookIcon, CloseIcon, RefreshIcon, SearchIcon } from "../Icons.tsx";
 import { KnowledgeDetailView } from "./KnowledgeDetailView.tsx";
@@ -12,6 +13,12 @@ const SCOPES: readonly { value: KnowledgeScope; label: string }[] = [
   { value: "videos", label: "Videos" },
   { value: "papers", label: "Papers" },
 ];
+
+const WIDTH_STORAGE_KEY = "rehab-agent-knowledge-panel-width";
+
+type PanelStyle = CSSProperties & {
+  "--kp-width"?: string;
+};
 
 interface KnowledgePanelProps {
   panel: KnowledgePanelState;
@@ -37,6 +44,17 @@ export function KnowledgePanel({
     refresh,
   } = panel;
 
+  const panelRef = useRef<HTMLElement>(null);
+  const {
+    width,
+    effectiveWidth,
+    maxWidth,
+    resizing,
+    resetWidth,
+    handlePointerDown,
+    handleKeyDown,
+  } = useResizablePanel(panelRef, WIDTH_STORAGE_KEY, open);
+
   useEffect(() => {
     if (!open || !selection) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -58,10 +76,33 @@ export function KnowledgePanel({
         : "Exercise Card"
     : "Knowledge";
 
+  const panelStyle: PanelStyle | undefined =
+    width !== null ? { "--kp-width": `${width}px` } : undefined;
+
   return (
     <>
       <div className="kp-backdrop" aria-hidden="true" onClick={() => setOpen(false)} />
-      <aside id="knowledge-panel" className="kp-panel" aria-label="Local knowledge base">
+      <aside
+        ref={panelRef}
+        id="knowledge-panel"
+        className="kp-panel"
+        style={panelStyle}
+        aria-label="Local knowledge base"
+      >
+        <hr
+          className={`kp-resize-handle${resizing ? " dragging" : ""}`}
+          aria-orientation="vertical"
+          aria-label="Resize knowledge panel"
+          aria-controls="knowledge-panel"
+          aria-valuemin={MIN_PANEL_WIDTH}
+          aria-valuemax={maxWidth}
+          aria-valuenow={effectiveWidth}
+          tabIndex={0}
+          title="Drag to resize · Double-click to reset"
+          onPointerDown={handlePointerDown}
+          onDoubleClick={resetWidth}
+          onKeyDown={handleKeyDown}
+        />
         <div className="kp-header">
           <div className="kp-header-left">
             {selection ? (
