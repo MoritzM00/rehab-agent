@@ -10,6 +10,9 @@ from dotenv import load_dotenv
 
 from rehab_agent.utils.fs import ensure_private_dir
 
+DEFAULT_GEMINI_MODEL_ID = "gemini-4-hydrogen"
+DEFAULT_GEMINI_RESEARCH_MODEL_ID = "gemini-3.8-flash"
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -24,8 +27,8 @@ class Settings:
 
     @property
     def research_model_id(self) -> str:
-        """Model ID used by the Researcher sub-agent (defaults to gemini_model_id)."""
-        return self.gemini_research_model_id or self.gemini_model_id
+        """Model ID used by the Researcher sub-agent (defaults to DEFAULT_GEMINI_RESEARCH_MODEL_ID)."""
+        return self.gemini_research_model_id or DEFAULT_GEMINI_RESEARCH_MODEL_ID
 
     @property
     def db_path(self) -> Path:
@@ -61,8 +64,13 @@ def load_settings(env_path: Path | None = None) -> Settings:
         load_dotenv(override=False)
 
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    model_id = os.getenv("GEMINI_MODEL_ID", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
-    research_model_id = os.getenv("GEMINI_RESEARCH_MODEL_ID", "").strip() or None
+    model_id = (
+        os.getenv("GEMINI_MODEL_ID", DEFAULT_GEMINI_MODEL_ID).strip() or DEFAULT_GEMINI_MODEL_ID
+    )
+    research_model_id = (
+        os.getenv("GEMINI_RESEARCH_MODEL_ID", DEFAULT_GEMINI_RESEARCH_MODEL_ID).strip()
+        or DEFAULT_GEMINI_RESEARCH_MODEL_ID
+    )
     raw_data_dir = os.getenv("REHAB_DATA_DIR", "./data").strip() or "./data"
     ncbi_email = os.getenv("NCBI_EMAIL", "").strip() or None
     youtube_api_key = os.getenv("YOUTUBE_API_KEY", "").strip() or None

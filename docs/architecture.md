@@ -152,7 +152,7 @@ src/rehab_agent/
 Deep PubMed/PMC reading and multi-video transcript synthesis can easily consume tens of thousands of tokens of intermediate tool output. Separating the system into two roles keeps the main conversation lean and safe:
 
 - **Coach Agent (`agent.py`):** Stateful (`FileSessionManager`), holds patient memory tools, Exercise Card tools, read-only KB/search tools, quick `search_youtube`, and `research_topic`. Delivers personalized 2-pillar plans while respecting every doctor precaution across all active conditions.
-- **Researcher Sub-Agent (`tools/research/`):** Invoked on demand via `research_topic(...)` with strictly clinical, anonymized inputs (never personal patient history). Runs in a fresh, stateless context with PubMed, PMC full-text, curated YouTube, and `save_topic_kb` tools—and can optionally use a separate `GEMINI_RESEARCH_MODEL_ID`. It persists the verified Topic KB on disk and returns a compact ~250–450 word synthesis with verified `PMID:` / `YT:` IDs to the Coach, while forwarding nested tool traces and token usage into the parent session's JSONL trace.
+- **Researcher Sub-Agent (`tools/research/`):** Invoked on demand via `research_topic(...)` with strictly clinical, anonymized inputs (never personal patient history). Runs in a fresh, stateless context with PubMed, PMC full-text, curated YouTube, and `save_topic_kb` tools—using `GEMINI_RESEARCH_MODEL_ID` (defaults to `gemini-3.8-flash`). It persists the verified Topic KB on disk and returns a compact ~250–450 word synthesis with verified `PMID:` / `YT:` IDs to the Coach, while forwarding nested tool traces and token usage into the parent session's JSONL trace.
 
 ### 2. Progressive Memory Disclosure (Tier 1 → Tier 2)
 
