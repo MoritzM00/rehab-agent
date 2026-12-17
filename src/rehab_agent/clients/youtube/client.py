@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Generator
 from contextlib import contextmanager
 
 import httpx
 
-from rehab_agent.clients.http import OperationCancelledError, check_cancel_signal
+from rehab_agent.clients.http import CancelSignal, OperationCancelledError, check_cancel_signal
 from rehab_agent.clients.literature import LiteratureClient
 from rehab_agent.clients.youtube.channels import (
     MAX_TRUSTED_CHANNELS_PER_SEARCH,
@@ -93,7 +92,7 @@ class YouTubeClient:
         literature_client: LiteratureClient | None = None,
         http_client: httpx.Client | None = None,
         transcript_fetcher: TranscriptFetcher | None = None,
-        cancel_signal: threading.Event | None = None,
+        cancel_signal: CancelSignal | None = None,
     ) -> None:
         self.db = db
         self.api_key = (api_key or "").strip() or None

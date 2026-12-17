@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import threading
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 
@@ -12,7 +11,7 @@ import httpx
 from strands import tool
 from strands.tools.decorator import DecoratedFunctionTool
 
-from rehab_agent.clients.http import OperationCancelledError
+from rehab_agent.clients.http import CancelSignal, OperationCancelledError
 from rehab_agent.clients.literature import DEFAULT_MAX_FULL_TEXT_CHARS, LiteratureClient
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.tools.extractor import (
@@ -31,6 +30,53 @@ _CONCLUSION_HEADER_RE = re.compile(
     r"\b(CONCLUSIONS?|INTERPRETATION|MAIN RESULTS|FINDINGS|RESULTS)\s*:",
     re.IGNORECASE,
 )
+_SCOPE_ONLY_MAX_CHARS = 900
+_SCOPE_ONLY_PHRASE_RE = re.compile(
+    r"\b(?:aims?\s+to\s+(?:guide|provide|summarize|review|update|evaluate|describe|outline|present)"
+    r"|this\s+(?:evidence-based\s+)?(?:clinical\s+practice\s+guideline|cpg|guideline|review|"
+    r"consensus\s+statement|protocol)\s+(?:aims|includes|covers|provides\s+an\s+overview|outlines|describes))\b",
+    re.IGNORECASE,
+)
+_FINDINGS_SIGNAL_RE = re.compile(
+    r"(?:\b(?:results?|conclusions?|findings?|interpretation)\s*:"
+    r"|\b(?:we|authors?)\s+(?:found|recommend|conclude|identified|observed)\b"
+    r"|\b(?:is|are|was|were|strongly|weakly)\s+recommended\b"
+    r"|\b(?:demonstrated|showed|improved|reduced|outperformed|superior|effective|efficacy)\b"
+    r"|\b(?:smd|effect\s+size|odds\s+ratio|hazard\s+ratio|risk\s+ratio|credible\s+interval)\b"
+    r"|95%\s*(?:ci|cri)\b|\bp\s*[<=>]\s*0?\.\d|\bn\s*=\s*\d)",
+    re.IGNORECASE,
+)
+
+
+def _detect_abstract_note(paper: Mapping[str, object]) -> str | None:
+    """Flag missing or scope-only abstracts when no PMC full text is available."""
+    if bool(paper.get("has_pmc_full_text", False)):
+        return None
+    cleaned = re.sub(r"\s+", " ", str(paper.get("abstract") or "")).strip()
+    if not cleaned:
+        return (
+            "No abstract text retrieved and no PMC full text. Do not attribute specific "
+            "clinical recommendations, dosing, timelines, or red flags to this PMID from memory."
+        )
+    if (
+        len(cleaned) <= _SCOPE_ONLY_MAX_CHARS
+        and _SCOPE_ONLY_PHRASE_RE.search(cleaned)
+        and not _FINDINGS_SIGNAL_RE.search(cleaned)
+    ):
+        return (
+            "Scope-only abstract without concrete findings or recommendations and no PMC full "
+            "text. Do not attribute specific rehab recommendations, dosing, timelines, or red "
+            "flags to this PMID from memory."
+        )
+    return None
+
+
+def _attach_abstract_note(paper: Mapping[str, object]) -> dict[str, object]:
+    payload = dict(paper)
+    note = _detect_abstract_note(paper)
+    if note is not None:
+        payload["abstract_note"] = note
+    return payload
 
 
 def _compact_abstract_snippet(
@@ -79,6 +125,9 @@ def _format_compact_search_paper(paper: Mapping[str, object]) -> dict[str, objec
     compact["abstract_snippet"] = snippet
     compact["abstract_truncated"] = truncated
     compact["abstract_chars"] = len(raw_abstract)
+    note = _detect_abstract_note(paper)
+    if note is not None:
+        compact["abstract_note"] = note
     return compact
 
 
@@ -111,7 +160,7 @@ def create_literature_tools(
     ncbi_email: str | None = None,
     http_client: httpx.Client | None = None,
     client: LiteratureClient | None = None,
-    cancel_signal: threading.Event | None = None,
+    cancel_signal: CancelSignal | None = None,
     compact_search: bool = False,
     extractor: SourceExtractor | None = None,
     default_focus: str = "",
@@ -209,7 +258,7 @@ def create_literature_tools(
         if fetched is None:
             return tool_json("not_found", identifier=identifier)
         source, paper = fetched
-        return tool_json("ok", source=source, paper=paper)
+        return tool_json("ok", source=source, paper=_attach_abstract_note(paper))
 
     @tool
     def fetch_papers(identifiers: list[str]) -> str:
@@ -282,7 +331,7 @@ def create_literature_tools(
             if dedup_key in seen_citations:
                 continue
             seen_citations.add(dedup_key)
-            papers.append({**paper, "lookup_source": source})
+            papers.append({**_attach_abstract_note(paper), "lookup_source": source})
 
         return tool_json(
             "ok",

@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import json
 import re
-import threading
 from collections.abc import Mapping
 
 import httpx
 from strands import tool
 from strands.tools.decorator import DecoratedFunctionTool
 
-from rehab_agent.clients.http import OperationCancelledError
+from rehab_agent.clients.http import CancelSignal, OperationCancelledError
 from rehab_agent.clients.literature import LiteratureClient
 from rehab_agent.clients.youtube import (
     DEFAULT_MAX_TRANSCRIPT_CHARS,
@@ -66,7 +65,7 @@ def create_youtube_tools(
     transcript_fetcher: TranscriptFetcher | None = None,
     client: YouTubeClient | None = None,
     search_only: bool = False,
-    cancel_signal: threading.Event | None = None,
+    cancel_signal: CancelSignal | None = None,
     compact_video: bool = False,
     extractor: SourceExtractor | None = None,
     default_focus: str = "",

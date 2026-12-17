@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import httpx
 import pytest
+from strands.tools.decorator import DecoratedFunctionTool
 
+from rehab_agent.agent import create_rehab_agent
 from rehab_agent.clients.http import (
     MAX_PUBMED_XML_BYTES,
+    OperationCancelledError,
     ResponseTooLargeError,
+    check_cancel_signal,
+    sleep_with_cancel,
 )
 from rehab_agent.clients.literature import (
     LiteratureClient,
@@ -25,6 +31,7 @@ from rehab_agent.clients.literature.parsers import (
 )
 from rehab_agent.clients.youtube import YouTubeClient, parse_chapters_from_description
 from rehab_agent.clients.youtube.parsers import parse_oembed_video_item
+from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.utils.identifiers import extract_citations_from_text, parse_pmcid
 
@@ -155,3 +162,68 @@ def test_clients_disable_redirects_and_enforce_xml_http_resilience(tmp_path: Pat
     )
     assert valid_oembed["is_trusted_channel"] is True
     assert ET.fromstring("<ok/>").tag == "ok"
+
+
+def test_dynamic_cancel_signal_provider_and_agent_cancellation_wiring(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "rehab.db")
+
+    # 1. Dynamic CancelSignal provider responds immediately when active event flips between turns.
+    active: list[threading.Event | None] = [None]
+    provider = lambda: active[0]  # noqa: E731
+
+    check_cancel_signal(provider)
+    sleep_with_cancel(0.0, sleep_fn=lambda _d: None, cancel_signal=provider)
+
+    turn_cancel = threading.Event()
+    active[0] = turn_cancel
+    check_cancel_signal(provider)
+
+    turn_cancel.set()
+    with pytest.raises(OperationCancelledError):
+        check_cancel_signal(provider)
+    with pytest.raises(OperationCancelledError):
+        sleep_with_cancel(0.5, sleep_fn=time.sleep, cancel_signal=provider)
+
+    # YouTubeClient and LiteratureClient honor dynamic cancel providers before making HTTP calls.
+    http_calls = 0
+
+    def fail_if_called(_request: httpx.Request) -> httpx.Response:
+        nonlocal http_calls
+        http_calls += 1
+        return httpx.Response(500)
+
+    http_client = httpx.Client(transport=httpx.MockTransport(fail_if_called))
+    yt = YouTubeClient(db, api_key="test-key", http_client=http_client, cancel_signal=provider)
+    with pytest.raises(OperationCancelledError):
+        yt.search_videos("shoulder rehab", preferred_channels=[])
+    lit = LiteratureClient(db, http_client=http_client, cancel_signal=provider)
+    with pytest.raises(OperationCancelledError):
+        lit.search_pubmed("rotator cuff")
+    assert http_calls == 0
+    http_client.close()
+
+    # 2. create_rehab_agent binds search_youtube to trace_hook.active_cancel_signal and lets
+    #    research_topic build a per-call cancellable LiteratureClient (no static cancel_signal=None).
+    settings = Settings(
+        gemini_api_key="test-gemini-key",
+        gemini_model_id="gemini-test",
+        youtube_api_key="test-yt-key",
+        data_dir=tmp_path / "agent_data",
+    )
+    settings.ensure_dirs()
+    agent, trace_hook = create_rehab_agent(
+        settings=settings,
+        db=db,
+        session_id="cancel-wiring",
+        show_traces_in_cli=False,
+    )
+    tools = {
+        t.tool_name: t
+        for t in agent.tool_registry.registry.values()
+        if isinstance(t, DecoratedFunctionTool)
+    }
+    trace_hook.active_cancel_signal = turn_cancel
+    with pytest.raises(OperationCancelledError):
+        tools["search_youtube"](query="landmine press", preferred_channels=[])
+    res_cancelled = str(tools["research_topic"](topic="rotator cuff tendinopathy"))
+    assert "cancelled" in res_cancelled.lower()

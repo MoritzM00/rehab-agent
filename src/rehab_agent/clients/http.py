@@ -17,6 +17,9 @@ MAX_PMC_XML_BYTES = 15 * 1024 * 1024
 _XML_ENTITY_DECL_RE = re.compile(r"<!ENTITY\b", re.IGNORECASE)
 
 
+CancelSignal = threading.Event | Callable[[], threading.Event | None]
+
+
 class OperationCancelledError(RuntimeError):
     """Raised when an active user cancel signal aborts an in-flight client operation."""
 
@@ -25,12 +28,22 @@ class ResponseTooLargeError(ValueError):
     """Raised when an external HTTP response exceeds the configured byte-size limit."""
 
 
+def resolve_cancel_signal(cancel_signal: CancelSignal | None) -> threading.Event | None:
+    """Resolve either a static threading.Event or a dynamic per-turn provider."""
+    if cancel_signal is None:
+        return None
+    if isinstance(cancel_signal, threading.Event):
+        return cancel_signal
+    return cancel_signal()
+
+
 def check_cancel_signal(
-    cancel_signal: threading.Event | None,
+    cancel_signal: CancelSignal | None,
     message: str = "Operation cancelled.",
 ) -> None:
     """Raise OperationCancelledError immediately if ``cancel_signal`` is set."""
-    if cancel_signal is not None and cancel_signal.is_set():
+    event = resolve_cancel_signal(cancel_signal)
+    if event is not None and event.is_set():
         raise OperationCancelledError(message)
 
 
@@ -38,14 +51,15 @@ def sleep_with_cancel(
     delay: float,
     *,
     sleep_fn: Callable[[float], None],
-    cancel_signal: threading.Event | None,
+    cancel_signal: CancelSignal | None,
 ) -> None:
     """Sleep for ``delay`` seconds while waking early if ``cancel_signal`` is set."""
-    check_cancel_signal(cancel_signal)
+    event = resolve_cancel_signal(cancel_signal)
+    check_cancel_signal(event)
     if delay <= 0:
         return
-    if cancel_signal is not None and sleep_fn is time.sleep:
-        if cancel_signal.wait(delay):
+    if event is not None and sleep_fn is time.sleep:
+        if event.wait(delay):
             raise OperationCancelledError("Operation cancelled.")
         return
     sleep_fn(delay)
@@ -100,7 +114,7 @@ class NcbiThrottle:
         min_request_interval: float,
         use_global: bool,
         sleep_fn: Callable[[float], None] = time.sleep,
-        cancel_signal: threading.Event | None = None,
+        cancel_signal: CancelSignal | None = None,
     ) -> None:
         self._min_interval = max(0.0, float(min_request_interval))
         self._use_global = use_global

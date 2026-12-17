@@ -125,7 +125,8 @@ def create_memory_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., st
             cited_sources: Optional list of verified PMIDs, DOIs, and/or YouTube IDs/URLs already fetched via tools (e.g., ["PMID:32456789", "YT:abc12345678"]).
 
         Returns:
-            JSON representation of the saved versioned plan including verified paper and video links.
+            Compact JSON receipt for the saved versioned plan (ID, version, title, markdown char
+            counts, verified paper and video links, and any evidence warning).
         """
         prior_plan = db.get_latest_plan(condition_id)
         try:
@@ -169,7 +170,19 @@ def create_memory_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., st
                     "Plan saved with no verified cited_sources. For a new clinical rehab plan, "
                     "search PubMed (and optionally trusted YouTube channels) and attach verified IDs."
                 )
-        return tool_json("saved", plan=plan, **extra)
+        compact_plan = {
+            "id": plan["id"],
+            "condition_id": plan["condition_id"],
+            "version": plan["version"],
+            "title": plan["title"],
+            "understanding_chars": len(plan["understanding_md"]),
+            "action_plan_chars": len(plan["action_plan_md"]),
+            "cited_sources": plan["cited_sources"],
+            "verified_sources": plan["verified_sources"],
+            "verified_videos": plan["verified_videos"],
+            "created_at": plan["created_at"],
+        }
+        return tool_json("saved", plan=compact_plan, **extra)
 
     @tool
     def log_checkin(
