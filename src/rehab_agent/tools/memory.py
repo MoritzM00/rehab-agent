@@ -107,27 +107,42 @@ def create_memory_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., st
         condition_id: int,
         title: str,
         understanding_md: str,
-        action_plan_md: str,
+        action_plan_md: str = "",
+        phases: list[dict[str, object]] | None = None,
         cited_sources: list[str] | None = None,
     ) -> str:
         """Save a versioned, personalized 2-pillar rehab plan for a stored condition.
 
-        Every PMID, DOI, or YouTube ID/URL passed in `cited_sources` is strictly verified
-        against local `paper_cache` and `video_cache` (unverified or invented IDs are rejected).
-        An empty list is allowed for minor plan tweaks (e.g., adjusting sets/reps), but triggers
-        an evidence warning if the plan has no attached sources.
+        Prefer passing structured `phases` referencing saved Exercise Card slugs (`exercise_slug`)
+        instead of hand-writing `action_plan_md`. When `phases` is provided, every `exercise_slug`
+        is strictly verified against local `exercise_cards`, Pillar 2 Markdown (`action_plan_md`)
+        is rendered deterministically from the cards and your prescriptions, and each referenced
+        card's verified papers and demo videos are automatically attached to the plan.
+
+        Provide at least one of `phases` or non-empty `action_plan_md` (optional supplemental notes
+        in `action_plan_md` are appended after the rendered phases). Every PMID, DOI, or YouTube
+        ID/URL in `cited_sources` or inline markdown is strictly verified against local `paper_cache`
+        and `video_cache` (unverified or invented IDs are rejected). An empty `cited_sources` list
+        is allowed for minor plan tweaks, but triggers an evidence warning if the plan has no
+        attached verified evidence.
 
         Args:
             condition_id: The integer ID of the condition from `save_condition` or `get_patient_overview`.
             title: Concise plan title (e.g., "Supraspinatus Tendinopathy - Phase 1 & 2").
             understanding_md: Personalized Pillar 1 Markdown (why, irritability, cross-condition interactions, stop rules).
-            action_plan_md: Personalized Pillar 2 Markdown (phased exercises, why each exercise helps, sets/reps/RPE, exercise demo links, progression).
-            cited_sources: Optional list of verified PMIDs, DOIs, and/or YouTube IDs/URLs already fetched via tools (e.g., ["PMID:32456789", "YT:abc12345678"]).
+            action_plan_md: Optional Pillar 2 Markdown. Omit when passing structured `phases` (auto-rendered from Exercise Cards), or provide supplemental notes / legacy freeform Pillar 2 Markdown.
+            phases: Optional list of structured phase objects for Pillar 2. Schema:
+                `[{"name": "Phase 1: ...", "goal": "Optional phase goal", "exercises": [{"exercise_slug": "canonical-card-slug", "prescription": "3x12, 3-0-3 tempo, 3x/week", "effort_pain_target": "RPE 7, pain <= 3/10", "why_this_exercise": "Optional override", "notes": "Optional personalized note", "regression_override": "Optional override", "progression_override": "Optional override"}]}]`.
+                Required keys: phase `name`, non-empty `exercises`, and per-exercise `exercise_slug` and `prescription`. Every `exercise_slug` must match an existing Exercise Card saved via `save_exercise_card`.
+            cited_sources: Optional list of verified PMIDs, DOIs, and/or YouTube IDs/URLs already fetched via tools (e.g., ["PMID:32456789", "YT:abc12345678"]). Papers and videos linked on referenced Exercise Cards are merged automatically.
 
         Returns:
             Compact JSON receipt for the saved versioned plan (ID, version, title, markdown char
-            counts, verified paper and video links, and any evidence warning).
+            counts, phase/exercise counts and slugs, verified paper and video links, and any evidence warning).
         """
+        if not phases and not action_plan_md.strip():
+            return tool_error("Provide either non-empty phases or action_plan_md.")
+
         prior_plan = db.get_latest_plan(condition_id)
         try:
             plan = db.save_plan(
@@ -135,6 +150,7 @@ def create_memory_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., st
                 title=title,
                 understanding_md=understanding_md,
                 action_plan_md=action_plan_md,
+                phases=phases,
                 cited_sources=cited_sources or [],
                 require_verified_sources=True,
             )
@@ -170,6 +186,19 @@ def create_memory_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., st
                     "Plan saved with no verified cited_sources. For a new clinical rehab plan, "
                     "search PubMed (and optionally trusted YouTube channels) and attach verified IDs."
                 )
+
+        saved_phases = plan["phases"]
+        exercise_slugs: list[str] = []
+        exercise_count = 0
+        seen_slugs: set[str] = set()
+        for phase in saved_phases:
+            for ex in phase["exercises"]:
+                exercise_count += 1
+                slug = ex["exercise_slug"]
+                if slug not in seen_slugs:
+                    seen_slugs.add(slug)
+                    exercise_slugs.append(slug)
+
         compact_plan = {
             "id": plan["id"],
             "condition_id": plan["condition_id"],
@@ -177,6 +206,9 @@ def create_memory_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., st
             "title": plan["title"],
             "understanding_chars": len(plan["understanding_md"]),
             "action_plan_chars": len(plan["action_plan_md"]),
+            "phase_count": len(saved_phases),
+            "exercise_count": exercise_count,
+            "exercise_slugs": exercise_slugs,
             "cited_sources": plan["cited_sources"],
             "verified_sources": plan["verified_sources"],
             "verified_videos": plan["verified_videos"],

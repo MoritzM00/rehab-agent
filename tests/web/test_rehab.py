@@ -161,6 +161,7 @@ def test_condition_detail_returns_latest_plan_history_and_checkins(
 
     assert body["plan"]["version"] == 2
     assert body["plan"]["title"] == "Phase 2: Heavy Slow Resistance"
+    assert body["plan"]["phases"] == []
     assert len(body["plan"]["verified_sources"]) == 1
     assert body["plan"]["verified_sources"][0]["url"] == _PAPER_URL
     assert len(body["plan"]["verified_videos"]) == 1
@@ -216,3 +217,45 @@ def test_rehab_api_enforces_host_validation(
     _, client = _make_client(tmp_path, make_web_settings)
     resp = client.get("/api/rehab/overview", headers={"Host": "evil.example.com"})
     assert resp.status_code in (400, 403)
+
+
+def test_condition_detail_serializes_structured_plan_phases(
+    tmp_path: Path, make_web_settings: Callable[..., Settings]
+) -> None:
+    db, client = _make_client(tmp_path, make_web_settings)
+    cid = _seed_rich_condition(db)
+    db.upsert_exercise_card(
+        name="Spanish Squat Isometric",
+        body_area="knee",
+        why_it_helps="Loads patellar tendon isometrically.",
+        cues=["Shins vertical"],
+        demo_videos=["YT:e3Vid000001"],
+        cited_sources=["PMID:32456789"],
+    )
+    db.save_plan(
+        condition_id=cid,
+        title="Phase 3: Structured Plan",
+        understanding_md="Structured loading progression.",
+        phases=[
+            {
+                "name": "Phase 1: Isometric Holds",
+                "goal": "Calm tendon symptoms.",
+                "exercises": [
+                    {
+                        "exercise_slug": "spanish-squat-isometric",
+                        "prescription": "5x45s, daily",
+                        "effort_pain_target": "RPE 7, pain <= 3/10",
+                    }
+                ],
+            }
+        ],
+    )
+
+    resp = client.get(f"/api/rehab/conditions/{cid}")
+    assert resp.status_code == 200
+    plan = resp.json()["plan"]
+    assert plan["version"] == 3
+    assert len(plan["phases"]) == 1
+    assert plan["phases"][0]["name"] == "Phase 1: Isometric Holds"
+    assert plan["phases"][0]["exercises"][0]["exercise_slug"] == "spanish-squat-isometric"
+    assert "#### 1. Spanish Squat Isometric" in plan["action_plan_md"]

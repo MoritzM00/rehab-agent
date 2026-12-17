@@ -387,11 +387,50 @@ def upsert_exercise_card_in_conn(
     return card
 
 
+def _matches_exercise_label(label: str, item_lower: str, candidate_slug: str) -> bool:
+    clean = label.strip()
+    if not clean:
+        return False
+    if clean.lower() == item_lower:
+        return True
+    if not candidate_slug:
+        return False
+    try:
+        return slugify_slug(clean, label="exercise alias") == candidate_slug
+    except ValueError:
+        return False
+
+
+def resolve_exercise_card_in_conn(
+    conn: sqlite3.Connection,
+    slug_or_alias: str,
+) -> ExerciseCardRecord | None:
+    """Resolve an Exercise Card by canonical slug, name, or alias."""
+    item = slug_or_alias.strip()
+    if not item:
+        return None
+    try:
+        candidate_slug = slugify_slug(item, label="exercise slug")
+    except ValueError:
+        candidate_slug = ""
+    if candidate_slug:
+        direct = get_exercise_card_in_conn(conn, candidate_slug)
+        if direct is not None:
+            return direct
+    item_lower = item.lower()
+    rows = conn.execute("SELECT slug, name, aliases_json FROM exercise_cards").fetchall()
+    for row in rows:
+        labels = [str(row["name"]), *parse_str_list(row["aliases_json"])]
+        if any(_matches_exercise_label(lbl, item_lower, candidate_slug) for lbl in labels):
+            return get_exercise_card_in_conn(conn, str(row["slug"]))
+    return None
+
+
 def get_exercise_cards_in_conn(
     conn: sqlite3.Connection,
     slugs: list[str],
 ) -> tuple[list[ExerciseCardRecord], list[str]]:
-    """Batch-fetch Exercise Cards by slug or name, returning (found, missing)."""
+    """Batch-fetch Exercise Cards by slug, name, or alias, returning (found, missing)."""
     found: list[ExerciseCardRecord] = []
     missing: list[str] = []
     seen: set[str] = set()
@@ -399,18 +438,11 @@ def get_exercise_cards_in_conn(
         item = raw.strip()
         if not item:
             continue
-        try:
-            clean_slug = slugify_slug(item, label="exercise slug")
-        except ValueError:
-            missing.append(item)
-            continue
-        if clean_slug in seen:
-            continue
-        card = get_exercise_card_in_conn(conn, clean_slug)
+        card = resolve_exercise_card_in_conn(conn, item)
         if card is None:
             missing.append(item)
-        else:
-            seen.add(clean_slug)
+        elif card["slug"] not in seen:
+            seen.add(card["slug"])
             found.append(card)
     return found, missing
 

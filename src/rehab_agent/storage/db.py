@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Generator
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -180,7 +180,8 @@ class RehabDatabase:
         condition_id: int,
         title: str,
         understanding_md: str,
-        action_plan_md: str,
+        action_plan_md: str = "",
+        phases: Sequence[Mapping[str, object]] | None = None,
         cited_sources: list[str] | None = None,
         require_verified_sources: bool = False,
     ) -> PlanRecord:
@@ -192,6 +193,7 @@ class RehabDatabase:
                 title=title,
                 understanding_md=understanding_md,
                 action_plan_md=action_plan_md,
+                phases=phases,
                 cited_sources=cited_sources,
                 require_verified_sources=require_verified_sources,
             )

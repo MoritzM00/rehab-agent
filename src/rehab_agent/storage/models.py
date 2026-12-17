@@ -138,6 +138,22 @@ class ConditionRecord(TypedDict):
     updated_at: str
 
 
+class PlanExercisePrescription(TypedDict):
+    exercise_slug: str
+    prescription: str
+    effort_pain_target: str
+    why_this_exercise: str
+    notes: str
+    regression_override: str
+    progression_override: str
+
+
+class PlanPhase(TypedDict):
+    name: str
+    goal: str
+    exercises: list[PlanExercisePrescription]
+
+
 class PlanRecord(TypedDict):
     id: int
     condition_id: int
@@ -145,6 +161,7 @@ class PlanRecord(TypedDict):
     title: str
     understanding_md: str
     action_plan_md: str
+    phases: list[PlanPhase]
     cited_sources: list[str]
     verified_sources: list[LinkedPaperRecord]
     verified_videos: list[VideoBase]

@@ -4,11 +4,23 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Mapping, Sequence
 from typing import cast
 
 from rehab_agent.storage.fts import parse_str_list
-from rehab_agent.storage.models import LinkedPaperRecord, PlanRecord, VideoBase
+from rehab_agent.storage.models import (
+    ExerciseCardRecord,
+    LinkedPaperRecord,
+    PlanPhase,
+    PlanRecord,
+    VideoBase,
+)
 from rehab_agent.storage.repos.paper import resolve_verified_sources_in_conn
+from rehab_agent.storage.repos.plan_render import (
+    parse_plan_phases,
+    render_action_plan_md,
+    resolve_and_normalize_phases_in_conn,
+)
 from rehab_agent.storage.repos.video import hydrate_video_base
 from rehab_agent.utils.identifiers import (
     extract_citations_from_text,
@@ -60,6 +72,8 @@ def hydrate_plan(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> Pl
         ).fetchall()
         verified_videos = [hydrate_video_base(r) for r in linked_videos]
 
+    raw_phases = row["phases_json"] if "phases_json" in row.keys() else "[]"
+
     return {
         "id": plan_id,
         "condition_id": int(row["condition_id"]),
@@ -67,6 +81,7 @@ def hydrate_plan(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> Pl
         "title": str(row["title"]),
         "understanding_md": str(row["understanding_md"]),
         "action_plan_md": str(row["action_plan_md"]),
+        "phases": parse_plan_phases(raw_phases),
         "cited_sources": parse_str_list(row["cited_sources_json"]),
         "verified_sources": verified_sources,
         "verified_videos": verified_videos,
@@ -80,7 +95,8 @@ def save_plan_in_conn(
     condition_id: int,
     title: str,
     understanding_md: str,
-    action_plan_md: str,
+    action_plan_md: str = "",
+    phases: Sequence[Mapping[str, object]] | None = None,
     cited_sources: list[str] | None = None,
     require_verified_sources: bool = False,
 ) -> PlanRecord:
@@ -91,13 +107,33 @@ def save_plan_in_conn(
     clean_understanding = understanding_md.strip()
     if not clean_understanding:
         raise ValueError("Plan understanding_md cannot be empty.")
-    clean_action_plan = action_plan_md.strip()
-    if not clean_action_plan:
-        raise ValueError("Plan action_plan_md cannot be empty.")
+    supplemental_action_plan = action_plan_md.strip()
+
+    if phases is not None and (
+        not isinstance(phases, Sequence) or isinstance(phases, (str, bytes))
+    ):
+        raise ValueError("Plan phases must be a list of phase objects.")
+    has_phases = phases is not None and len(phases) > 0
+    if not has_phases and not supplemental_action_plan:
+        raise ValueError("Plan must provide either non-empty phases or action_plan_md.")
 
     now = utc_now()
     raw_sources = [s.strip() for s in (cited_sources or []) if s and s.strip()]
     require_condition(conn, condition_id)
+
+    normalized_phases: list[PlanPhase] = []
+    resolved_cards: dict[str, ExerciseCardRecord] = {}
+    if has_phases:
+        assert phases is not None
+        normalized_phases, resolved_cards = resolve_and_normalize_phases_in_conn(conn, phases)
+        rendered_action_plan = render_action_plan_md(normalized_phases, resolved_cards)
+        clean_action_plan = (
+            f"{rendered_action_plan}\n\n{supplemental_action_plan}"
+            if supplemental_action_plan
+            else rendered_action_plan
+        )
+    else:
+        clean_action_plan = supplemental_action_plan
 
     verified_papers, verified_videos, unverified = resolve_verified_sources_in_conn(
         conn, raw_sources
@@ -128,26 +164,67 @@ def save_plan_in_conn(
                     "each source with search_pubmed, fetch_paper_details, search_youtube, "
                     "or get_youtube_video first."
                 )
-            seen_paper_keys = {str(p.get("cache_key", "")) for p in verified_papers}
+            seen_inline_keys = {str(p.get("cache_key", "")) for p in verified_papers}
             for paper in inline_papers:
                 key = str(paper.get("cache_key", ""))
-                if key and key not in seen_paper_keys:
-                    seen_paper_keys.add(key)
+                if key and key not in seen_inline_keys:
+                    seen_inline_keys.add(key)
                     verified_papers.append(paper)
-            seen_video_ids = {v["video_id"] for v in verified_videos}
+            seen_inline_vids = {v["video_id"] for v in verified_videos}
             for video in inline_videos:
-                if video["video_id"] not in seen_video_ids:
-                    seen_video_ids.add(video["video_id"])
+                if video["video_id"] not in seen_inline_vids:
+                    seen_inline_vids.add(video["video_id"])
                     verified_videos.append(video)
 
-    if (verified_papers or verified_videos) and not unverified:
-        stored_sources = [
-            format_canonical_citation(p.get("pmid"), p.get("doi")) or str(p.get("pmcid") or "")
-            for p in verified_papers
-        ] + [format_youtube_citation(v["video_id"]) for v in verified_videos]
+    paper_entries: list[tuple[str, str]] = []
+    seen_paper_keys: set[str] = set()
+    for paper in verified_papers:
+        key = str(paper.get("cache_key", ""))
+        if key and key not in seen_paper_keys:
+            seen_paper_keys.add(key)
+            cite = format_canonical_citation(paper.get("pmid"), paper.get("doi")) or str(
+                paper.get("pmcid") or ""
+            )
+            paper_entries.append((key, cite))
+
+    video_ids: list[str] = []
+    seen_video_ids: set[str] = set()
+    for video in verified_videos:
+        vid = video["video_id"]
+        if vid and vid not in seen_video_ids:
+            seen_video_ids.add(vid)
+            video_ids.append(vid)
+
+    for card in resolved_cards.values():
+        for linked_paper in card["verified_sources"]:
+            key = linked_paper["cache_key"]
+            if key and key not in seen_paper_keys:
+                seen_paper_keys.add(key)
+                cite = format_canonical_citation(linked_paper.get("pmid"), linked_paper.get("doi"))
+                paper_entries.append((key, cite))
+        for demo_video in card["demo_videos"]:
+            vid = demo_video["video_id"]
+            if vid and vid not in seen_video_ids:
+                seen_video_ids.add(vid)
+                video_ids.append(vid)
+
+    if (paper_entries or video_ids) and not unverified:
+        stored_sources = [cite for _, cite in paper_entries if cite] + [
+            format_youtube_citation(vid) for vid in video_ids
+        ]
         stored_sources = [s for s in stored_sources if s]
     else:
-        stored_sources = raw_sources
+        stored_sources = list(raw_sources)
+        seen_raw = set(stored_sources)
+        for _, cite in paper_entries:
+            if cite and cite not in seen_raw:
+                seen_raw.add(cite)
+                stored_sources.append(cite)
+        for vid in video_ids:
+            yt_cite = format_youtube_citation(vid)
+            if yt_cite and yt_cite not in seen_raw:
+                seen_raw.add(yt_cite)
+                stored_sources.append(yt_cite)
 
     max_ver_row = conn.execute(
         "SELECT COALESCE(MAX(version), 0) AS max_ver FROM plans WHERE condition_id = ?",
@@ -159,9 +236,9 @@ def save_plan_in_conn(
         """
         INSERT INTO plans (
             condition_id, version, title,
-            understanding_md, action_plan_md,
+            understanding_md, action_plan_md, phases_json,
             cited_sources_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             condition_id,
@@ -169,6 +246,7 @@ def save_plan_in_conn(
             clean_title,
             clean_understanding,
             clean_action_plan,
+            json.dumps(normalized_phases),
             json.dumps(stored_sources),
             now,
         ),
@@ -176,18 +254,16 @@ def save_plan_in_conn(
     assert cursor.lastrowid is not None
     plan_id = int(cursor.lastrowid)
 
-    for paper in verified_papers:
-        cache_key = paper.get("cache_key")
-        if cache_key:
-            conn.execute(
-                "INSERT OR IGNORE INTO plan_sources (plan_id, paper_cache_key) VALUES (?, ?)",
-                (plan_id, cache_key),
-            )
+    for cache_key, _ in paper_entries:
+        conn.execute(
+            "INSERT OR IGNORE INTO plan_sources (plan_id, paper_cache_key) VALUES (?, ?)",
+            (plan_id, cache_key),
+        )
 
-    for video in verified_videos:
+    for vid in video_ids:
         conn.execute(
             "INSERT OR IGNORE INTO plan_videos (plan_id, video_id) VALUES (?, ?)",
-            (plan_id, video["video_id"]),
+            (plan_id, vid),
         )
 
     conn.execute("UPDATE conditions SET updated_at = ? WHERE id = ?", (now, condition_id))

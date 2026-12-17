@@ -13,6 +13,7 @@ from rehab_agent.storage.schema import (
     SCHEMA_V2_SQL,
     SCHEMA_V3_SQL,
     SCHEMA_V6_SQL,
+    SCHEMA_V7_STATEMENTS,
     SCHEMA_VERSION,
 )
 
@@ -28,7 +29,7 @@ def _table_names(db_path: Path) -> set[str]:
 
 
 def _init_legacy_schema(conn: sqlite3.Connection, version: int) -> None:
-    """Create a schema at the exact historical version (1..6) for migration testing."""
+    """Create a schema at the exact historical version (1..8) for migration testing."""
     conn.executescript(SCHEMA_SQL)
     if version >= 2:
         conn.executescript(SCHEMA_V2_SQL)
@@ -41,7 +42,63 @@ def _init_legacy_schema(conn: sqlite3.Connection, version: int) -> None:
         conn.execute("ALTER TABLE paper_cache ADD COLUMN full_text TEXT NOT NULL DEFAULT '';")
     if version >= 6:
         conn.executescript(SCHEMA_V6_SQL)
+    if version >= 7:
+        for stmt in SCHEMA_V7_STATEMENTS:
+            conn.execute(stmt)
     conn.execute(f"PRAGMA user_version = {version};")
+
+
+def _table_cols(db_path: Path, table: str) -> set[str]:
+    with sqlite3.connect(db_path) as conn:
+        return {row[1] for row in conn.execute(f"PRAGMA table_info({table});").fetchall()}
+
+
+def _reset_user_version(db_path: Path, version: int) -> RehabDatabase:
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(f"PRAGMA user_version = {version};")
+        conn.commit()
+    return RehabDatabase(db_path)
+
+
+def _insert_legacy_condition(
+    conn: sqlite3.Connection, diagnosis: str, body_area: str, side: str = "unspecified"
+) -> None:
+    conn.execute(
+        "INSERT INTO conditions (diagnosis, body_area, side, onset_notes, doctor_precautions, "
+        "equipment, status, created_at, updated_at) VALUES "
+        "(?, ?, ?, '6 months', 'Follow clinician precautions', 'bands', 'active', "
+        "'2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00')",
+        (diagnosis, body_area, side),
+    )
+
+
+def _insert_legacy_video(
+    conn: sqlite3.Connection,
+    video_id: str,
+    title: str,
+    channel_id: str,
+    description: str,
+    chapters_json: str,
+    duration_seconds: int = 500,
+) -> None:
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    conn.execute(
+        "INSERT INTO video_cache (video_id, title, channel_id, channel_title, published_at, "
+        "duration_seconds, description, chapters_json, transcript, transcript_language, "
+        "extracted_citations_json, url, is_trusted_channel, fetched_at) VALUES "
+        "(?, ?, ?, 'E3 Rehab', '2025-02-14', ?, ?, ?, '', '', '[]', ?, 1, '2026-01-01T00:00:00+00:00')",
+        (video_id, title, channel_id, duration_seconds, description, chapters_json, url),
+    )
+
+
+def _insert_legacy_paper_v3_v4(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "INSERT INTO paper_cache "
+        "(cache_key, pmid, doi, title, authors, journal, pub_year, pub_types, abstract, url, fetched_at) "
+        "VALUES ('pmid:32456789', '32456789', '10.2519/jospt.2020.9123', 'Shoulder CPG', "
+        "'Diercks R', 'JOSPT', '2020', 'Practice Guideline', 'Progressive loading.', "
+        "'https://pubmed.ncbi.nlm.nih.gov/32456789/', '2026-01-01T00:00:00+00:00')"
+    )
 
 
 def test_schema_version_and_idempotent_migration(tmp_path: Path) -> None:
@@ -51,75 +108,37 @@ def test_schema_version_and_idempotent_migration(tmp_path: Path) -> None:
 
     cond = db.upsert_condition(diagnosis="Achilles tendinopathy", body_area="ankle", side="right")
 
-    # Simulate a legacy pre-versioning DB (user_version = 0) with existing rows.
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("PRAGMA user_version = 0;")
-
-    reopened = RehabDatabase(db_path)
+    reopened = _reset_user_version(db_path, 0)
     assert reopened.get_schema_version() == SCHEMA_VERSION
     assert reopened.get_condition(cond["id"]) is not None
 
-    # Reject databases from a newer unsupported schema version.
-    with sqlite3.connect(db_path) as conn:
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1};")
-
     with pytest.raises(RuntimeError, match="newer than supported"):
-        RehabDatabase(db_path)
+        _reset_user_version(db_path, SCHEMA_VERSION + 1)
 
 
 def test_schema_v1_to_v2_migration_preserves_existing_data(tmp_path: Path) -> None:
     db_path = tmp_path / "legacy_v1.db"
-
-    # Build a true v1 database before opening it with v2 RehabDatabase.
     with sqlite3.connect(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
-        conn.execute(
-            """
-            INSERT INTO conditions (
-                diagnosis, body_area, side, onset_notes,
-                doctor_precautions, equipment, status, created_at, updated_at
-            ) VALUES (
-                'Lumbar disc bulge', 'lumbar spine', 'unspecified', '6 months',
-                'Avoid heavy spinal flexion under load', 'bands', 'active',
-                '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'
-            )
-            """
-        )
+        _insert_legacy_condition(conn, "Lumbar disc bulge", "lumbar spine")
         conn.execute("PRAGMA user_version = 1;")
         conn.commit()
 
     db = RehabDatabase(db_path)
     assert db.get_schema_version() == SCHEMA_VERSION
     conditions = db.list_conditions()
-    assert len(conditions) == 1
-    assert conditions[0]["diagnosis"] == "Lumbar disc bulge"
-
-    # New v2 tables exist and are usable.
+    assert len(conditions) == 1 and conditions[0]["diagnosis"] == "Lumbar disc bulge"
     assert {"kb_topics", "kb_sources", "plan_sources"}.issubset(_table_names(db_path))
 
-    # Re-opening is idempotent.
     reopened = RehabDatabase(db_path)
-    assert reopened.get_schema_version() == SCHEMA_VERSION
-    assert len(reopened.list_conditions()) == 1
+    assert reopened.get_schema_version() == SCHEMA_VERSION and len(reopened.list_conditions()) == 1
 
 
 def test_schema_v2_to_v3_migration_preserves_data_and_seeds_channels(tmp_path: Path) -> None:
     db_path = tmp_path / "legacy_v2.db"
-
     with sqlite3.connect(db_path) as conn:
         _init_legacy_schema(conn, 2)
-        conn.execute(
-            """
-            INSERT INTO conditions (
-                diagnosis, body_area, side, onset_notes,
-                doctor_precautions, equipment, status, created_at, updated_at
-            ) VALUES (
-                'Rotator cuff tendinopathy', 'shoulder', 'left', '2 months',
-                'No painful overhead press', 'bands', 'active',
-                '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'
-            )
-            """
-        )
+        _insert_legacy_condition(conn, "Rotator cuff tendinopathy", "shoulder", "left")
         conn.execute("PRAGMA user_version = 2;")
         conn.commit()
 
@@ -153,36 +172,18 @@ def test_schema_v3_to_v4_migration_drops_unused_key_takeaway(tmp_path: Path) -> 
 
     with sqlite3.connect(db_path) as conn:
         _init_legacy_schema(conn, 3)
+        _insert_legacy_paper_v3_v4(conn)
         conn.execute(
-            """
-            INSERT INTO paper_cache (
-                cache_key, pmid, doi, title, authors, journal,
-                pub_year, pub_types, abstract, url, fetched_at
-            ) VALUES (
-                'pmid:32456789', '32456789', '10.2519/jospt.2020.9123',
-                'Shoulder CPG', 'Diercks R', 'JOSPT', '2020', 'Practice Guideline',
-                'Progressive loading.', 'https://pubmed.ncbi.nlm.nih.gov/32456789/',
-                '2026-01-01T00:00:00+00:00'
-            )
-            """
+            "INSERT INTO kb_topics (slug, topic, file_path, evidence_tier, review_after_days, "
+            "revision, last_verified_at, created_at, updated_at) VALUES "
+            "('shoulder-impingement', 'Shoulder Impingement', '/tmp/shoulder-impingement.md', "
+            "'clinical_practice_guideline', 180, 1, '2026-01-01', "
+            "'2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00')"
         )
         conn.execute(
-            """
-            INSERT INTO kb_topics (
-                slug, topic, file_path, evidence_tier, review_after_days,
-                revision, last_verified_at, created_at, updated_at
-            ) VALUES (
-                'shoulder-impingement', 'Shoulder Impingement', '/tmp/shoulder-impingement.md',
-                'clinical_practice_guideline', 180, 1, '2026-01-01',
-                '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'
-            )
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO kb_sources (kb_slug, paper_cache_key, key_takeaway, created_at)
-            VALUES ('shoulder-impingement', 'pmid:32456789', 'legacy unused note', '2026-01-01T00:00:00+00:00')
-            """
+            "INSERT INTO kb_sources (kb_slug, paper_cache_key, key_takeaway, created_at) "
+            "VALUES ('shoulder-impingement', 'pmid:32456789', 'legacy unused note', "
+            "'2026-01-01T00:00:00+00:00')"
         )
         conn.execute("PRAGMA user_version = 3;")
         conn.commit()
@@ -190,25 +191,20 @@ def test_schema_v3_to_v4_migration_drops_unused_key_takeaway(tmp_path: Path) -> 
     db = RehabDatabase(db_path)
     assert db.get_schema_version() == SCHEMA_VERSION
 
-    with sqlite3.connect(db_path) as conn:
-        cols = {row[1] for row in conn.execute("PRAGMA table_info(kb_sources);").fetchall()}
-    assert "key_takeaway" not in cols
-    assert {"kb_slug", "paper_cache_key", "created_at"} == cols
+    cols = _table_cols(db_path, "kb_sources")
+    assert "key_takeaway" not in cols and cols == {"kb_slug", "paper_cache_key", "created_at"}
 
     topic = db.get_kb_topic("shoulder-impingement")
-    assert topic is not None
-    assert topic["source_count"] == 1
-    assert topic["sources"][0]["pmid"] == "32456789"
+    assert (
+        topic is not None
+        and topic["source_count"] == 1
+        and topic["sources"][0]["pmid"] == "32456789"
+    )
 
-    # Re-running the v4 migration step is idempotent even if user_version is reset to 3.
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("PRAGMA user_version = 3;")
-        conn.commit()
-    reopened = RehabDatabase(db_path)
+    reopened = _reset_user_version(db_path, 3)
     assert reopened.get_schema_version() == SCHEMA_VERSION
     reopened_topic = reopened.get_kb_topic("shoulder-impingement")
-    assert reopened_topic is not None
-    assert reopened_topic["source_count"] == 1
+    assert reopened_topic is not None and reopened_topic["source_count"] == 1
 
 
 def test_schema_v4_to_v5_migration_adds_pmcid_and_full_text_and_preserves_cache(
@@ -218,54 +214,37 @@ def test_schema_v4_to_v5_migration_adds_pmcid_and_full_text_and_preserves_cache(
 
     with sqlite3.connect(db_path) as conn:
         _init_legacy_schema(conn, 4)
-        conn.execute(
-            """
-            INSERT INTO paper_cache (
-                cache_key, pmid, doi, title, authors, journal,
-                pub_year, pub_types, abstract, url, fetched_at
-            ) VALUES (
-                'pmid:32456789', '32456789', '10.2519/jospt.2020.9123',
-                'Shoulder CPG', 'Diercks R', 'JOSPT', '2020', 'Practice Guideline',
-                'Progressive loading.', 'https://pubmed.ncbi.nlm.nih.gov/32456789/',
-                '2026-01-01T00:00:00+00:00'
-            )
-            """
-        )
+        _insert_legacy_paper_v3_v4(conn)
         conn.execute("PRAGMA user_version = 4;")
         conn.commit()
 
     db = RehabDatabase(db_path)
     assert db.get_schema_version() == SCHEMA_VERSION
 
-    with sqlite3.connect(db_path) as conn:
-        cols = {row[1] for row in conn.execute("PRAGMA table_info(paper_cache);").fetchall()}
-    assert "pmcid" in cols
-    assert "full_text" in cols
+    cols = _table_cols(db_path, "paper_cache")
+    assert {"pmcid", "full_text"}.issubset(cols)
 
     existing = db.get_cached_paper(pmid="32456789")
-    assert existing is not None
-    assert existing.get("pmcid") == ""
-    assert existing.get("full_text") == ""
+    assert existing is not None and existing.get("pmcid") == "" and existing.get("full_text") == ""
 
-    # Caching pmcid and full_text persists and is not wiped by a later metadata-only upsert.
     db.cache_paper({**existing, "pmcid": "PMC7654321", "full_text": "## Methods\nHeavy slow load."})
     by_pmcid = db.get_cached_paper(pmcid="pmc7654321")
-    assert by_pmcid is not None
-    assert by_pmcid["pmid"] == "32456789"
-    assert by_pmcid.get("full_text") == "## Methods\nHeavy slow load."
+    assert (
+        by_pmcid is not None
+        and by_pmcid["pmid"] == "32456789"
+        and by_pmcid.get("full_text") == "## Methods\nHeavy slow load."
+    )
 
     db.cache_paper({**existing, "title": "Shoulder CPG (Refreshed)"})
     refreshed = db.get_cached_paper(pmid="32456789")
-    assert refreshed is not None
-    assert refreshed["title"] == "Shoulder CPG (Refreshed)"
-    assert refreshed.get("pmcid") == "PMC7654321"
-    assert refreshed.get("full_text") == "## Methods\nHeavy slow load."
+    assert (
+        refreshed is not None
+        and refreshed["title"] == "Shoulder CPG (Refreshed)"
+        and refreshed.get("pmcid") == "PMC7654321"
+        and refreshed.get("full_text") == "## Methods\nHeavy slow load."
+    )
 
-    # Re-running the v5 migration step is idempotent if user_version is reset to 4.
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("PRAGMA user_version = 4;")
-        conn.commit()
-    reopened = RehabDatabase(db_path)
+    reopened = _reset_user_version(db_path, 4)
     assert reopened.get_schema_version() == SCHEMA_VERSION
     reopened_paper = reopened.get_cached_paper(pmcid="PMC7654321")
     assert reopened_paper is not None
@@ -278,66 +257,35 @@ def test_schema_v7_to_v8_migration_backfills_legacy_video_chapters_and_fts(
     db_path = tmp_path / "legacy_v7.db"
     RehabDatabase(db_path)
 
-    # Insert a legacy video row with trailing-timestamp chapters in description but empty chapters_json.
     with sqlite3.connect(db_path) as conn:
-        conn.execute(
-            """
-            INSERT INTO video_cache (
-                video_id, title, channel_id, channel_title, published_at,
-                duration_seconds, description, chapters_json, transcript,
-                transcript_language, extracted_citations_json, url,
-                is_trusted_channel, fetched_at
-            ) VALUES (
-                'GWCNfJCjvvY',
-                'Upright Rows Are NOT Bad',
-                'UCkb9jgRxR2D5bc1fSDofwtA',
-                'E3 Rehab',
-                '2023-05-01',
-                500,
-                'Intro (0:00)\nShoulder Kinematics (2:34)\nSummary (7:47)',
-                '[]',
-                '',
-                '',
-                '[]',
-                'https://www.youtube.com/watch?v=GWCNfJCjvvY',
-                1,
-                '2026-12-13T17:02:58+00:00'
-            )
-            """
+        _insert_legacy_video(
+            conn,
+            "GWCNfJCjvvY",
+            "Upright Rows Are NOT Bad",
+            "UCkb9jgRxR2D5bc1fSDofwtA",
+            "Intro (0:00)\nShoulder Kinematics (2:34)\nSummary (7:47)",
+            "[]",
         )
         conn.execute("PRAGMA user_version = 7;")
         conn.commit()
 
     migrated = RehabDatabase(db_path)
     assert migrated.get_schema_version() == SCHEMA_VERSION
-
     video = migrated.get_cached_video("GWCNfJCjvvY")
     assert video is not None
-    assert [ch["title"] for ch in video["chapters"]] == [
-        "Intro",
-        "Shoulder Kinematics",
-        "Summary",
-    ]
+    assert [ch["title"] for ch in video["chapters"]] == ["Intro", "Shoulder Kinematics", "Summary"]
     assert video["chapters"][1]["url"] == "https://www.youtube.com/watch?v=GWCNfJCjvvY&t=154s"
 
-    # Backfilled chapter titles are immediately searchable via FTS5.
     hits = migrated.search_knowledge("kinematics", scope="videos")
-    assert len(hits) == 1
-    assert hits[0]["entity_id"] == "GWCNfJCjvvY"
+    assert len(hits) == 1 and hits[0]["entity_id"] == "GWCNfJCjvvY"
     assert hits[0]["metadata"]["chapters_count"] == 3
     matching = hits[0]["metadata"]["matching_chapters"]
-    assert isinstance(matching, list)
-    assert matching[0]["title"] == "Shoulder Kinematics"
+    assert isinstance(matching, list) and matching[0]["title"] == "Shoulder Kinematics"
 
-    # Re-running the v8 migration step is idempotent if user_version is reset to 7.
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("PRAGMA user_version = 7;")
-        conn.commit()
-    reopened = RehabDatabase(db_path)
+    reopened = _reset_user_version(db_path, 7)
     assert reopened.get_schema_version() == SCHEMA_VERSION
     video_again = reopened.get_cached_video("GWCNfJCjvvY")
-    assert video_again is not None
-    assert len(video_again["chapters"]) == 3
+    assert video_again is not None and len(video_again["chapters"]) == 3
 
 
 def test_schema_v5_to_v6_migration_creates_exercise_tables_and_backfills_fts(
@@ -356,44 +304,27 @@ def test_schema_v5_to_v6_migration_creates_exercise_tables_and_backfills_fts(
     with sqlite3.connect(db_path) as conn:
         _init_legacy_schema(conn, 5)
         conn.execute(
-            """
-            INSERT INTO paper_cache (
-                cache_key, pmid, doi, pmcid, title, authors, journal,
-                pub_year, pub_types, abstract, full_text, url, fetched_at
-            ) VALUES (
-                'pmid:32456789', '32456789', '10.2519/jospt.2020.9123', 'PMC7654321',
-                'Subacromial Pain Guideline', 'Diercks R', 'JOSPT', '2020', 'Practice Guideline',
-                'Exercise therapy improves shoulder function.', '',
-                'https://pubmed.ncbi.nlm.nih.gov/32456789/', '2026-01-01T00:00:00+00:00'
-            )
-            """
+            "INSERT INTO paper_cache (cache_key, pmid, doi, pmcid, title, authors, journal, "
+            "pub_year, pub_types, abstract, full_text, url, fetched_at) VALUES "
+            "('pmid:32456789', '32456789', '10.2519/jospt.2020.9123', 'PMC7654321', "
+            "'Subacromial Pain Guideline', 'Diercks R', 'JOSPT', '2020', 'Practice Guideline', "
+            "'Exercise therapy improves shoulder function.', '', "
+            "'https://pubmed.ncbi.nlm.nih.gov/32456789/', '2026-01-01T00:00:00+00:00')"
+        )
+        _insert_legacy_video(
+            conn,
+            "e3Vid000001",
+            "Shoulder Guide",
+            "UC_E3",
+            "Shoulder rehab overview.",
+            '[{"time":"5:45","seconds":345,"title":"Side-Lying External Rotation","url":"https://www.youtube.com/watch?v=e3Vid000001&t=345s"}]',
+            980,
         )
         conn.execute(
-            """
-            INSERT INTO video_cache (
-                video_id, title, channel_id, channel_title, published_at,
-                duration_seconds, description, chapters_json, transcript,
-                transcript_language, extracted_citations_json, url,
-                is_trusted_channel, fetched_at
-            ) VALUES (
-                'e3Vid000001', 'Shoulder Guide', 'UC_E3', 'E3 Rehab', '2025-02-14',
-                980, 'Shoulder rehab overview.',
-                '[{"time":"5:45","seconds":345,"title":"Side-Lying External Rotation","url":"https://www.youtube.com/watch?v=e3Vid000001&t=345s"}]',
-                '', '', '[]', 'https://www.youtube.com/watch?v=e3Vid000001', 1, '2026-01-01T00:00:00+00:00'
-            )
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO kb_topics (
-                slug, topic, file_path, evidence_tier, review_after_days,
-                revision, last_verified_at, created_at, updated_at
-            ) VALUES (
-                'shoulder-impingement', 'Subacromial Pain', ?,
-                'clinical_practice_guideline', 180, 1, '2026-01-01',
-                '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'
-            )
-            """,
+            "INSERT INTO kb_topics (slug, topic, file_path, evidence_tier, review_after_days, "
+            "revision, last_verified_at, created_at, updated_at) VALUES "
+            "('shoulder-impingement', 'Subacromial Pain', ?, 'clinical_practice_guideline', "
+            "180, 1, '2026-01-01', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00')",
             (str(kb_file),),
         )
         conn.execute("PRAGMA user_version = 5;")
@@ -496,3 +427,54 @@ def test_full_v1_to_v7_migration_preserves_all_clinical_and_cache_data(tmp_path:
     assert details["latest_plan"] is not None and details["latest_plan"]["version"] == 1
     assert len(details["recent_checkins"]) == 1
     assert db.search_knowledge("patellar tendon", scope="papers")[0]["entity_id"] == "pmid:22222222"
+
+
+def test_schema_v8_to_v9_migration_adds_phases_json_and_is_idempotent(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy_v8.db"
+    with sqlite3.connect(db_path) as conn:
+        _init_legacy_schema(conn, 8)
+        conn.executescript(
+            """
+            INSERT INTO conditions (id, diagnosis, body_area, side, status, created_at, updated_at)
+            VALUES (1, 'Supraspinatus tendinopathy', 'shoulder', 'right', 'active', '2026-02-01T00:00:00+00:00', '2026-02-01T00:00:00+00:00');
+            INSERT INTO plans (condition_id, version, title, understanding_md, action_plan_md, cited_sources_json, created_at)
+            VALUES (1, 1, 'Legacy Shoulder Plan', 'Graded loading.', 'Isometric ER 5x30s.', '[]', '2026-02-01T00:00:00+00:00');
+            """
+        )
+        pre_cols = {row[1] for row in conn.execute("PRAGMA table_info(plans);").fetchall()}
+        assert "phases_json" not in pre_cols
+
+    db = RehabDatabase(db_path)
+    assert db.get_schema_version() == SCHEMA_VERSION
+    assert "phases_json" in _table_cols(db_path, "plans")
+
+    legacy_plan = db.get_latest_plan(1)
+    assert legacy_plan is not None
+    assert legacy_plan["action_plan_md"] == "Isometric ER 5x30s." and legacy_plan["phases"] == []
+
+    db.upsert_exercise_card(
+        name="Side-Lying External Rotation",
+        body_area="shoulder",
+        why_it_helps="Loads posterior cuff.",
+        cues=["Keep elbow tucked"],
+    )
+    v2 = db.save_plan(
+        condition_id=1,
+        title="Structured Shoulder Plan",
+        understanding_md="Graded loading.",
+        phases=[
+            {
+                "name": "Phase 1",
+                "exercises": [
+                    {"exercise_slug": "side-lying-external-rotation", "prescription": "3x12"}
+                ],
+            }
+        ],
+    )
+    assert len(v2["phases"]) == 1
+
+    reopened = _reset_user_version(db_path, 8)
+    assert reopened.get_schema_version() == SCHEMA_VERSION
+    latest = reopened.get_latest_plan(1)
+    assert latest is not None and latest["version"] == 2
+    assert latest["phases"][0]["exercises"][0]["exercise_slug"] == "side-lying-external-rotation"
