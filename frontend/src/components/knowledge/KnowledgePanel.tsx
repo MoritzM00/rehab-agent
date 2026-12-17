@@ -1,8 +1,10 @@
 import { type CSSProperties, type ReactElement, type RefObject, useEffect, useRef } from "react";
 import type { KnowledgePanelState } from "../../hooks/useKnowledgePanel.ts";
+import type { RehabPanelState } from "../../hooks/useRehabPanel.ts";
 import { MIN_PANEL_WIDTH, useResizablePanel } from "../../hooks/useResizablePanel.ts";
 import type { KnowledgeScope } from "../../types/knowledge.ts";
-import { ArrowLeftIcon, BookIcon, CloseIcon, RefreshIcon, SearchIcon } from "../Icons.tsx";
+import { ArrowLeftIcon, CloseIcon, RefreshIcon, SearchIcon } from "../Icons.tsx";
+import { RehabTab } from "../rehab/RehabTab.tsx";
 import { KnowledgeDetailView } from "./KnowledgeDetailView.tsx";
 import { BrowseLists, SearchResults } from "./KnowledgeLists.tsx";
 
@@ -22,16 +24,22 @@ type PanelStyle = CSSProperties & {
 
 interface KnowledgePanelProps {
   panel: KnowledgePanelState;
+  rehab: RehabPanelState;
   searchInputRef: RefObject<HTMLInputElement | null>;
+  onPrefillPrompt: (prompt: string) => void;
 }
 
 export function KnowledgePanel({
   panel,
+  rehab,
   searchInputRef,
+  onPrefillPrompt,
 }: KnowledgePanelProps): ReactElement | null {
   const {
     open,
     setOpen,
+    activeTab,
+    setActiveTab,
     query,
     setQuery,
     scope,
@@ -55,8 +63,10 @@ export function KnowledgePanel({
     handleKeyDown,
   } = useResizablePanel(panelRef, WIDTH_STORAGE_KEY, open);
 
+  const inDetailView = activeTab === "knowledge" && selection !== null;
+
   useEffect(() => {
-    if (!open || !selection) return;
+    if (!open || !inDetailView) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         select(null);
@@ -64,11 +74,11 @@ export function KnowledgePanel({
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [open, selection, select]);
+  }, [open, inDetailView, select]);
 
   if (!open) return null;
 
-  const headerTitle = selection
+  const detailTitle = selection
     ? detail.status === "ready"
       ? detail.data.data.title
       : selection.kind === "topic"
@@ -78,6 +88,14 @@ export function KnowledgePanel({
 
   const panelStyle: PanelStyle | undefined =
     width !== null ? { "--kp-width": `${width}px` } : undefined;
+
+  const handleRefresh = () => {
+    if (activeTab === "rehab") {
+      rehab.refresh();
+    } else {
+      refresh();
+    }
+  };
 
   return (
     <>
@@ -105,31 +123,52 @@ export function KnowledgePanel({
         />
         <div className="kp-header">
           <div className="kp-header-left">
-            {selection ? (
-              <button
-                type="button"
-                className="icon-btn kp-icon-btn"
-                aria-label="Back to knowledge list"
-                title="Back (Esc)"
-                onClick={() => select(null)}
-              >
-                <ArrowLeftIcon />
-              </button>
+            {inDetailView ? (
+              <>
+                <button
+                  type="button"
+                  className="icon-btn kp-icon-btn"
+                  aria-label="Back to knowledge list"
+                  title="Back (Esc)"
+                  onClick={() => select(null)}
+                >
+                  <ArrowLeftIcon />
+                </button>
+                <h2 className="kp-title" title={detailTitle}>
+                  {detailTitle}
+                </h2>
+              </>
             ) : (
-              <BookIcon className="kp-header-icon" />
+              <div className="kp-tab-switch" role="tablist" aria-label="Side panel view">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "rehab"}
+                  className={`kp-tab-btn${activeTab === "rehab" ? " active" : ""}`}
+                  onClick={() => setActiveTab("rehab")}
+                >
+                  My Rehab
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "knowledge"}
+                  className={`kp-tab-btn${activeTab === "knowledge" ? " active" : ""}`}
+                  onClick={() => setActiveTab("knowledge")}
+                >
+                  Knowledge
+                </button>
+              </div>
             )}
-            <h2 className="kp-title" title={headerTitle}>
-              {headerTitle}
-            </h2>
           </div>
 
           <div className="kp-header-actions">
             <button
               type="button"
               className="icon-btn kp-icon-btn"
-              aria-label="Refresh knowledge base"
+              aria-label={activeTab === "rehab" ? "Refresh my rehab" : "Refresh knowledge base"}
               title="Refresh"
-              onClick={refresh}
+              onClick={handleRefresh}
             >
               <RefreshIcon />
             </button>
@@ -145,7 +184,7 @@ export function KnowledgePanel({
           </div>
         </div>
 
-        {selection === null ? (
+        {activeTab === "knowledge" && selection === null ? (
           <div className="kp-controls">
             <div className="kp-search-wrap">
               <SearchIcon className="kp-search-icon" />
@@ -195,8 +234,10 @@ export function KnowledgePanel({
         ) : null}
 
         <div className="kp-body">
-          {selection !== null ? (
-            <KnowledgeDetailView detail={detail} />
+          {activeTab === "rehab" ? (
+            <RehabTab rehab={rehab} onPrefillPrompt={onPrefillPrompt} />
+          ) : selection !== null ? (
+            <KnowledgeDetailView detail={detail} onPrefillPrompt={onPrefillPrompt} />
           ) : query.trim() ? (
             <SearchResults results={results} query={query} onSelect={select} />
           ) : (

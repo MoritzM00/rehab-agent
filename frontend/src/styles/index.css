@@ -6,6 +6,8 @@
 @import "./composer.css";
 @import "./knowledge/panel.css";
 @import "./knowledge/content.css";
+@import "./rehab/rehab.css";
+@import "./rehab/chart.css";
 
 #root {
   height: 100%;

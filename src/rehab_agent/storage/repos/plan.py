@@ -209,6 +209,24 @@ def get_latest_plan_in_conn(conn: sqlite3.Connection, condition_id: int) -> Plan
     return hydrate_plan(row, conn) if row else None
 
 
+def get_plan_by_version_in_conn(
+    conn: sqlite3.Connection,
+    condition_id: int,
+    version: int,
+) -> PlanRecord | None:
+    """Return a specific versioned plan for a condition, or None if missing."""
+    row = conn.execute(
+        """
+        SELECT * FROM plans
+        WHERE condition_id = ? AND version = ?
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (condition_id, version),
+    ).fetchone()
+    return hydrate_plan(row, conn) if row else None
+
+
 def list_plans_in_conn(
     conn: sqlite3.Connection,
     condition_id: int | None = None,
