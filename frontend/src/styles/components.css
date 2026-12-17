@@ -184,10 +184,12 @@
 }
 
 .thinking-dots span:nth-child(2) {
+  background: color-mix(in srgb, var(--accent) 50%, var(--accent-secondary));
   animation-delay: 0.15s;
 }
 
 .thinking-dots span:nth-child(3) {
+  background: var(--accent-secondary);
   animation-delay: 0.3s;
 }
 
@@ -295,14 +297,14 @@
 }
 
 .markdown-body li::marker {
-  color: var(--accent);
+  color: var(--accent-secondary);
 }
 
 .markdown-body blockquote {
   margin: 1em 0;
   padding: 10px 16px;
-  border-left: 3px solid var(--accent);
-  background: var(--accent-soft);
+  border-left: 3px solid var(--accent-secondary);
+  background: var(--accent-secondary-soft);
   border-radius: 0 10px 10px 0;
   color: var(--text);
 }

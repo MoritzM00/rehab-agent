@@ -184,7 +184,7 @@
 .disclaimer-pill svg {
   width: 13px;
   height: 13px;
-  color: var(--accent);
+  color: var(--accent-secondary);
 }
 
 .starter-grid {
