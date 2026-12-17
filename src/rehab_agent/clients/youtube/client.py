@@ -37,6 +37,10 @@ from rehab_agent.clients.youtube.parsers import (
     parse_video_api_item,
     truncate_text,
 )
+from rehab_agent.clients.youtube.relevance import (
+    filter_relevant_channel_videos,
+    resolve_search_mode,
+)
 from rehab_agent.clients.youtube.transcripts import (
     DEFAULT_TRANSCRIPT_LANGUAGES,
     TranscriptFetcher,
@@ -167,6 +171,8 @@ class YouTubeClient:
         self,
         client: httpx.Client,
         video_ids: list[str],
+        *,
+        cache: bool = True,
     ) -> list[VideoRecord]:
         if not video_ids:
             return []
@@ -186,7 +192,7 @@ class YouTubeClient:
                 ),
             )
             if record is not None:
-                by_id[record["video_id"]] = self.db.cache_video(record)
+                by_id[record["video_id"]] = self.db.cache_video(record) if cache else record
         return [by_id[v] for v in video_ids if v in by_id]
 
     def _fetch_video_oembed(self, client: httpx.Client, video_id: str) -> VideoRecord | None:
@@ -261,29 +267,36 @@ class YouTubeClient:
                     raise channel_errors[0]
                 ordered_ids = interleave_video_ids(channel_buckets, limit=limit)
 
-            if not targets:
-                search_mode = "broad"
-            elif all_targets_trusted:
-                search_mode = "trusted_channels"
-            else:
-                search_mode = "preferred_channels"
+            channel_videos: list[VideoRecord] = []
+            if ordered_ids:
+                raw_channel = self._fetch_videos_metadata(client, ordered_ids, cache=False)
+                channel_videos = filter_relevant_channel_videos(
+                    clean_query, raw_channel, trusted_only=trusted_only
+                )
 
-            if not trusted_only and len(ordered_ids) < limit:
+            videos = list(channel_videos)
+            used_broad = False
+            if not trusted_only and len(videos) < limit:
+                used_broad = True
+                seen_video_ids = {v["video_id"] for v in videos}
                 broad_ids = self._search_video_ids(
                     client, query=clean_query, max_results=limit, channel_id=None
                 )
-                if ordered_ids:
-                    search_mode = (
-                        "trusted_plus_broad" if all_targets_trusted else "preferred_plus_broad"
-                    )
-                else:
-                    search_mode = "broad_fallback" if targets else "broad"
-                for vid in broad_ids:
-                    if vid not in ordered_ids and len(ordered_ids) < limit:
-                        ordered_ids.append(vid)
+                needed_ids = [vid for vid in broad_ids if vid not in seen_video_ids][
+                    : limit - len(videos)
+                ]
+                if needed_ids:
+                    videos.extend(self._fetch_videos_metadata(client, needed_ids, cache=False))
 
-            videos = self._fetch_videos_metadata(client, ordered_ids)
-            formatted = [format_video_search_item(v) for v in videos]
+            search_mode = resolve_search_mode(
+                has_targets=bool(targets),
+                all_targets_trusted=all_targets_trusted,
+                has_channel_videos=bool(channel_videos),
+                used_broad=used_broad,
+            )
+
+            cached_videos = [self.db.cache_video(v) for v in videos[:limit]]
+            formatted = [format_video_search_item(v) for v in cached_videos]
             result: YouTubeSearchResult = {
                 "query": clean_query,
                 "search_mode": search_mode,
@@ -366,18 +379,16 @@ class YouTubeClient:
                         fetched_list = self._fetch_videos_metadata(client, [video_id])
                     except httpx.HTTPError as exc:
                         if cached is not None:
-                            record = cached
-                            metadata_source = "local_cache"
-                            if isinstance(exc, httpx.HTTPStatusError):
-                                upgrade_fallback_note = (
-                                    f"YouTube Data API returned HTTP {exc.response.status_code} "
-                                    "while upgrading cached oEmbed metadata; returning cached record."
-                                )
-                            else:
-                                upgrade_fallback_note = (
-                                    "YouTube Data API request failed while upgrading cached "
-                                    "oEmbed metadata; returning cached record."
-                                )
+                            record, metadata_source = cached, "local_cache"
+                            err_prefix = (
+                                f"YouTube Data API returned HTTP {exc.response.status_code}"
+                                if isinstance(exc, httpx.HTTPStatusError)
+                                else "YouTube Data API request failed"
+                            )
+                            upgrade_fallback_note = (
+                                f"{err_prefix} while upgrading cached oEmbed metadata; "
+                                "returning cached record."
+                            )
                         elif isinstance(exc, httpx.HTTPStatusError) and is_fallback_http_status(
                             exc.response.status_code
                         ):
@@ -393,19 +404,16 @@ class YouTubeClient:
                         else:
                             raise
                     else:
-                        if not fetched_list:
-                            if cached is not None:
-                                record = cached
-                                metadata_source = "local_cache"
-                                upgrade_fallback_note = (
-                                    "YouTube Data API returned no metadata while upgrading cached "
-                                    "oEmbed record; returning cached record."
-                                )
-                            else:
-                                return None
+                        if fetched_list:
+                            record, metadata_source = fetched_list[0], "youtube_api"
+                        elif cached is not None:
+                            record, metadata_source = cached, "local_cache"
+                            upgrade_fallback_note = (
+                                "YouTube Data API returned no metadata while upgrading cached "
+                                "oEmbed record; returning cached record."
+                            )
                         else:
-                            record = fetched_list[0]
-                            metadata_source = "youtube_api"
+                            return None
                 else:
                     record = self._fetch_video_oembed(client, video_id)
                     if record is None:

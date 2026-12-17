@@ -9,10 +9,11 @@ from typing import Any, cast
 import httpx
 import pytest
 
-from rehab_agent.prompts import SYSTEM_PROMPT
+from rehab_agent.prompts import RESEARCHER_SYSTEM_PROMPT, SYSTEM_PROMPT
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.models import VideoChapter, VideoRecord
 from rehab_agent.tools.exercises import create_exercise_tools
+from rehab_agent.tools.extractor import EXTRACTOR_SYSTEM_PROMPT
 from rehab_agent.tools.memory import create_memory_tools
 from rehab_agent.tools.responses import format_http_error, redact_secrets
 
@@ -204,9 +205,13 @@ def test_clinical_safety_precautions_float_pain_exercise_inline_citations_and_pl
     mem_tools = {t.tool_name: t for t in create_memory_tools(db)}
     ex_tools = {t.tool_name: t for t in create_exercise_tools(db)}
 
-    # 1. SYSTEM_PROMPT explicitly includes prompt-injection boundary for untrusted external data.
+    # 1. Prompts enforce prompt-injection boundary and strict claim-to-source fidelity.
     assert "prompt-injection boundary" in SYSTEM_PROMPT.lower()
     assert "untrusted" in SYSTEM_PROMPT.lower()
+    assert "do not immediately call `read_topic_kb`" in SYSTEM_PROMPT.lower()
+    assert "scope-only abstracts" in RESEARCHER_SYSTEM_PROMPT.lower()
+    assert "claim-to-source fidelity" in RESEARCHER_SYSTEM_PROMPT.lower()
+    assert "not reported in source" in EXTRACTOR_SYSTEM_PROMPT.lower()
 
     # 2. Passing empty/whitespace doctor_precautions, side, or status on update preserves existing values.
     created = json.loads(

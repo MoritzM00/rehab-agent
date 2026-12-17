@@ -336,10 +336,20 @@ def create_research_tool(
             kb_entry["verified_sources"] if kb_entry is not None else (),
             list(guard_hook.observed_sources.values()),
         )
+        if not merged_sources and guard_hook.search_observed_sources:
+            merged_sources = merge_verified_sources(
+                (),
+                list(guard_hook.search_observed_sources.values()),
+            )
         merged_videos = merge_verified_videos(
             kb_entry["verified_videos"] if kb_entry is not None else (),
             list(guard_hook.observed_videos.values()),
         )
+        if not merged_videos and guard_hook.search_observed_videos:
+            merged_videos = merge_verified_videos(
+                (),
+                list(guard_hook.search_observed_videos.values()),
+            )
 
         payload: dict[str, object] = {
             "topic": clean_topic,

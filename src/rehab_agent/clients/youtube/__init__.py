@@ -24,6 +24,10 @@ from rehab_agent.clients.youtube.parsers import (
     parse_iso8601_duration,
     parse_oembed_video_item,
 )
+from rehab_agent.clients.youtube.relevance import (
+    filter_relevant_channel_videos,
+    score_video_relevance,
+)
 from rehab_agent.clients.youtube.transcripts import (
     DEFAULT_TRANSCRIPT_LANGUAGES,
     DEFAULT_TRANSCRIPT_TIMEOUT_SECONDS,
@@ -48,8 +52,10 @@ __all__ = [
     "YOUTUBE_VIDEOS_URL",
     "YouTubeClient",
     "fetch_youtube_transcript",
+    "filter_relevant_channel_videos",
     "format_duration",
     "parse_chapters_from_description",
     "parse_iso8601_duration",
     "parse_oembed_video_item",
+    "score_video_relevance",
 ]

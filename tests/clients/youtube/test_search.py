@@ -9,9 +9,11 @@ import httpx
 
 from rehab_agent.clients.literature import LiteratureClient
 from rehab_agent.clients.youtube import (
+    filter_relevant_channel_videos,
     format_duration,
     parse_chapters_from_description,
     parse_iso8601_duration,
+    score_video_relevance,
 )
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.tools.literature import create_literature_tools
@@ -349,4 +351,110 @@ def test_youtube_api_key_sent_via_header_and_redacted_on_http_errors(tmp_path: P
     assert "?" not in lit_err["error"]
 
     assert len(seen_requests) >= 3
+    http_client.close()
+
+
+def test_search_youtube_filters_off_topic_trusted_hits_and_broadens(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "rehab.db")
+    for ch in db.list_trusted_channels():
+        if ch["name"] == "E3 Rehab":
+            db.upsert_trusted_channel(
+                name="E3 Rehab", handle="@E3Rehab", channel_id="UC_E3_000000000000000001"
+            )
+        elif ch["name"] == "Jeff Nippard":
+            db.upsert_trusted_channel(
+                name="Jeff Nippard", handle="@JeffNippard", channel_id="UC_JN_000000000000000002"
+            )
+        else:
+            db.remove_trusted_channel(ch["name"])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "/youtube/v3/search" in url:
+            cid = request.url.params.get("channelId")
+            if cid == "UC_E3_000000000000000001":
+                return httpx.Response(200, json={"items": [{"id": {"videoId": "e3Shldr0001"}}]})
+            if cid == "UC_JN_000000000000000002":
+                return httpx.Response(200, json={"items": [{"id": {"videoId": "jnCalves001"}}]})
+            return httpx.Response(200, json={"items": [{"id": {"videoId": "broadLm0001"}}]})
+        if "/youtube/v3/videos" in url:
+            ids = (request.url.params.get("id") or "").split(",")
+            catalog = {
+                "e3Shldr0001": {
+                    "id": "e3Shldr0001",
+                    "snippet": {
+                        "title": "8 BEST Exercises for Serratus Anterior (Shoulder Strength)",
+                        "channelId": "UC_E3_000000000000000001",
+                        "channelTitle": "E3 Rehab",
+                        "publishedAt": "2024-01-01T00:00:00Z",
+                        "description": "0:00 Intro\n5:52 Exercise 5: Wall Slide",
+                    },
+                    "contentDetails": {"duration": "PT10M00S"},
+                },
+                "jnCalves001": {
+                    "id": "jnCalves001",
+                    "snippet": {
+                        "title": "Get NOTICEABLY BIGGER Calves With This Technique",
+                        "channelId": "UC_JN_000000000000000002",
+                        "channelTitle": "Jeff Nippard",
+                        "publishedAt": "2024-01-01T00:00:00Z",
+                        "description": "Calf hypertrophy science.",
+                    },
+                    "contentDetails": {"duration": "PT8M00S"},
+                },
+                "broadLm0001": {
+                    "id": "broadLm0001",
+                    "snippet": {
+                        "title": "How to Do the Half Kneeling Landmine Press",
+                        "channelId": "UC_PT_000000000000000003",
+                        "channelTitle": "Ghost Athletica",
+                        "publishedAt": "2025-06-09T00:00:00Z",
+                        "description": "Half kneeling landmine press for shoulder rehab.",
+                    },
+                    "contentDetails": {"duration": "PT35S"},
+                },
+            }
+            return httpx.Response(200, json={"items": [catalog[i] for i in ids if i in catalog]})
+        return httpx.Response(404)
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    tools = {
+        t.tool_name: t
+        for t in create_youtube_tools(db, api_key="fake-key", http_client=http_client)
+    }
+
+    # Off-topic calves video is dropped (and NOT cached), triggering broad fallback for slot 2.
+    res = json.loads(
+        tools["search_youtube"](
+            query="landmine press shoulder rehab physical therapy", max_results=2
+        )
+    )
+    assert res["status"] == "ok"
+    assert res["search_mode"] == "trusted_plus_broad"
+    assert [v["video_id"] for v in res["videos"]] == ["e3Shldr0001", "broadLm0001"]
+    assert db.get_cached_video("jnCalves001") is None
+    assert db.get_cached_video("e3Shldr0001") is not None
+    assert db.get_cached_video("broadLm0001") is not None
+
+    # trusted_only=True also drops the off-topic calves hit when another trusted hit matches.
+    res_trusted = json.loads(
+        tools["search_youtube"](
+            query="landmine press shoulder rehab", trusted_only=True, max_results=2
+        )
+    )
+    assert res_trusted["search_mode"] == "trusted_channels"
+    assert [v["video_id"] for v in res_trusted["videos"]] == ["e3Shldr0001"]
+
+    # Relevance scoring ranks exact/multi-token and chapter matches higher and matches plurals.
+    sample_a = db.get_cached_video("e3Shldr0001")
+    sample_b = db.get_cached_video("broadLm0001")
+    assert sample_a is not None and sample_b is not None
+    assert score_video_relevance("wall slides", sample_a) > 0
+    assert score_video_relevance("landmine pressing", sample_b) > score_video_relevance(
+        "landmine pressing", sample_a
+    )
+    ranked = filter_relevant_channel_videos(
+        "landmine press", [sample_a, sample_b], trusted_only=False
+    )
+    assert [v["video_id"] for v in ranked] == ["broadLm0001"]
     http_client.close()
