@@ -10,6 +10,7 @@ from strands.models.gemini import GeminiModel
 from strands.session.file_session_manager import FileSessionManager
 from strands.tools.decorator import DecoratedFunctionTool
 
+from rehab_agent.compaction import TurnCompactingConversationManager
 from rehab_agent.config import Settings
 from rehab_agent.prompts import SYSTEM_PROMPT
 from rehab_agent.storage.db import RehabDatabase
@@ -86,6 +87,7 @@ def create_rehab_agent(
         tools=list(tools),
         system_prompt=SYSTEM_PROMPT,
         session_manager=session_manager,
+        conversation_manager=TurnCompactingConversationManager(),
         agent_id="rehab_agent",
         name="Rehab Agent",
         hooks=[trace_hook],
