@@ -133,8 +133,8 @@ uv run rehab-agent --session shoulder-rehab
 | Variable | Required | Default | Purpose |
 | :--- | :---: | :--- | :--- |
 | `GEMINI_API_KEY` | Yes | — | Google AI Studio API key for Gemini |
-| `GEMINI_MODEL_ID` | No | `gemini-3.8-flash` | Gemini model ID used by the main Coach agent |
-| `GEMINI_RESEARCH_MODEL_ID` | No | *(uses `GEMINI_MODEL_ID`)* | Optional separate Gemini model ID for the stateless Researcher sub-agent |
+| `GEMINI_MODEL_ID` | No | `gemini-4-hydrogen` | Gemini model ID used by the main Coach agent |
+| `GEMINI_RESEARCH_MODEL_ID` | No | `gemini-3.8-flash` | Gemini model ID used by the stateless Researcher sub-agent |
 | `YOUTUBE_API_KEY` | No | — | Optional YouTube Data API v3 key (10,000 free units/day) for curated channel & exercise video lookups |
 | `NCBI_EMAIL` | No | — | Polite contact email sent with NCBI PubMed E-utilities & Crossref requests |
 | `REHAB_DATA_DIR` | No | `./data` | Override directory for local SQLite DB, Topic KBs, sessions, and traces |

@@ -11,7 +11,12 @@ from typing import Any, cast
 import pytest
 from strands.hooks.registry import HookProvider
 
-from rehab_agent.config import Settings, load_settings
+from rehab_agent.config import (
+    DEFAULT_GEMINI_MODEL_ID,
+    DEFAULT_GEMINI_RESEARCH_MODEL_ID,
+    Settings,
+    load_settings,
+)
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
 from rehab_agent.tools.memory import create_memory_tools
@@ -28,7 +33,7 @@ from rehab_agent.tracing import SimpleTraceHook
 def _make_settings(tmp_path: Path, *, research_model_id: str | None = None) -> Settings:
     settings = Settings(
         gemini_api_key="fake-test-key",
-        gemini_model_id="gemini-3.8-flash",
+        gemini_model_id=DEFAULT_GEMINI_MODEL_ID,
         gemini_research_model_id=research_model_id,
         data_dir=tmp_path / "data",
     )
@@ -36,17 +41,39 @@ def _make_settings(tmp_path: Path, *, research_model_id: str | None = None) -> S
     return settings
 
 
-def test_settings_research_model_id_defaults_and_env_override(
+def test_settings_model_defaults_and_env_overrides(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GEMINI_API_KEY", "k")
-    monkeypatch.setenv("GEMINI_MODEL_ID", "gemini-main")
+    monkeypatch.delenv("GEMINI_MODEL_ID", raising=False)
     monkeypatch.delenv("GEMINI_RESEARCH_MODEL_ID", raising=False)
     monkeypatch.setenv("REHAB_DATA_DIR", str(tmp_path / "data"))
 
     default_settings = load_settings(env_path=tmp_path / "missing.env")
-    assert default_settings.research_model_id == "gemini-main"
+    assert default_settings.gemini_model_id == "gemini-4-hydrogen"
+    assert default_settings.research_model_id == "gemini-3.8-flash"
+    assert default_settings.gemini_model_id == DEFAULT_GEMINI_MODEL_ID
+    assert default_settings.research_model_id == DEFAULT_GEMINI_RESEARCH_MODEL_ID
 
+    # Blank values also fall back to the respective defaults.
+    monkeypatch.setenv("GEMINI_MODEL_ID", "   ")
+    monkeypatch.setenv("GEMINI_RESEARCH_MODEL_ID", "   ")
+    blank_settings = load_settings(env_path=tmp_path / "missing.env")
+    assert blank_settings.gemini_model_id == DEFAULT_GEMINI_MODEL_ID
+    assert blank_settings.research_model_id == DEFAULT_GEMINI_RESEARCH_MODEL_ID
+
+    # Overriding GEMINI_MODEL_ID keeps the independent default research model.
+    monkeypatch.setenv("GEMINI_MODEL_ID", "gemini-main")
+    monkeypatch.delenv("GEMINI_RESEARCH_MODEL_ID", raising=False)
+    main_override = load_settings(env_path=tmp_path / "missing.env")
+    assert main_override.gemini_model_id == "gemini-main"
+    assert main_override.research_model_id == DEFAULT_GEMINI_RESEARCH_MODEL_ID
+
+    # Direct Settings construction with gemini_research_model_id=None falls back to default.
+    direct_settings = _make_settings(tmp_path, research_model_id=None)
+    assert direct_settings.research_model_id == DEFAULT_GEMINI_RESEARCH_MODEL_ID
+
+    # Overriding GEMINI_RESEARCH_MODEL_ID uses the configured model.
     monkeypatch.setenv("GEMINI_RESEARCH_MODEL_ID", "gemini-research-pro")
     override_settings = load_settings(env_path=tmp_path / "missing.env")
     assert override_settings.research_model_id == "gemini-research-pro"
