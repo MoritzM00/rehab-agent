@@ -8,6 +8,9 @@ export interface ToolCallRecord {
   duration_ms: number | null;
   error: string | null;
   result_preview: string;
+  agent?: string;
+  is_subagent?: boolean;
+  parent_tool_use_id?: string | null;
 }
 
 export interface ApiChatMessage {

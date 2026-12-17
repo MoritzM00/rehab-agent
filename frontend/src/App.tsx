@@ -6,6 +6,7 @@ import { Topbar } from "./components/Topbar.tsx";
 import { useChatApp } from "./hooks/useChatApp.ts";
 import { useKnowledgePanel } from "./hooks/useKnowledgePanel.ts";
 import { useTheme } from "./hooks/useTheme.ts";
+import type { ToolOutcomeTarget } from "./lib/toolPresentation.ts";
 
 export function App(): ReactElement {
   const { theme, toggleTheme } = useTheme();
@@ -57,6 +58,14 @@ export function App(): ReactElement {
     [chat.streaming],
   );
 
+  const handleOpenKnowledge = useCallback(
+    (target: ToolOutcomeTarget) => {
+      knowledge.setOpen(true);
+      knowledge.select(target);
+    },
+    [knowledge.setOpen, knowledge.select],
+  );
+
   const activeMessageCount = chat.items.filter((item) => item.kind !== "command").length;
 
   return (
@@ -97,6 +106,7 @@ export function App(): ReactElement {
           streaming={chat.streaming}
           scrollSignal={chat.scrollSignal}
           onSelectStarter={handleSelectStarter}
+          onOpenKnowledge={handleOpenKnowledge}
         />
 
         <Composer

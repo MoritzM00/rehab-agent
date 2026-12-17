@@ -40,6 +40,7 @@ from rehab_agent.web.sessions import (
     load_session_history,
     validate_session_id,
 )
+from rehab_agent.web.traces import SubagentParentTracker, trace_event_to_sse
 
 logger = logging.getLogger(__name__)
 
@@ -290,6 +291,7 @@ def create_web_app(
                 turn_cancelled = False
                 turn_failed = False
                 stream_closed = False
+                parent_tracker = SubagentParentTracker()
 
                 def _push(event_name: str, payload: dict[str, object]) -> None:
                     if stream_closed or cancel_signal.is_set():
@@ -309,40 +311,12 @@ def create_web_app(
                         or trace_hook.event_listener is not _on_trace_event
                     ):
                         return
-                    ev_type = payload.get("event")
-                    is_subagent = bool(payload.get("is_subagent", False))
-                    agent_label = str(payload.get("agent", "rehab_agent"))
-                    if ev_type == "tool_start":
-                        raw_name = str(payload.get("tool_name", "unknown_tool"))
-                        display_name = f"{agent_label}:{raw_name}" if is_subagent else raw_name
-                        _push(
-                            "tool_start",
-                            {
-                                "step": payload.get("step"),
-                                "tool_use_id": payload.get("tool_use_id", ""),
-                                "tool_name": display_name,
-                                "tool_input": payload.get("tool_input", {}),
-                                "agent": agent_label,
-                                "is_subagent": is_subagent,
-                            },
-                        )
-                    elif ev_type == "tool_end":
-                        raw_name = str(payload.get("tool_name", "unknown_tool"))
-                        display_name = f"{agent_label}:{raw_name}" if is_subagent else raw_name
-                        _push(
-                            "tool_end",
-                            {
-                                "tool_use_id": payload.get("tool_use_id", ""),
-                                "tool_name": display_name,
-                                "status": payload.get("status", "ok"),
-                                "duration_ms": payload.get("duration_ms"),
-                                "error": payload.get("error"),
-                                "result_preview": payload.get("result_preview", ""),
-                                "agent": agent_label,
-                                "is_subagent": is_subagent,
-                            },
-                        )
-                    elif ev_type == "invocation_end" and not is_subagent:
+                    sse_event = trace_event_to_sse(payload, parent_tracker)
+                    if sse_event is not None:
+                        _push(sse_event[0], sse_event[1])
+                    elif payload.get("event") == "invocation_end" and not bool(
+                        payload.get("is_subagent", False)
+                    ):
                         raw_stop = payload.get("stop_reason")
                         if raw_stop:
                             stop_reason = str(raw_stop)
