@@ -29,6 +29,7 @@ from rehab_agent.web.runtime import (
     WebSessionRuntime,
     session_disk_fingerprint,
 )
+from rehab_agent.web.traces import SubagentParentTracker
 
 __all__ = [
     "ChatMessage",
@@ -36,6 +37,7 @@ __all__ = [
     "DEFAULT_MAX_CACHED_AGENTS",
     "DiskFingerprint",
     "SessionSummary",
+    "SubagentParentTracker",
     "ToolCallRecord",
     "WebAgentFactory",
     "WebAgentProtocol",
@@ -63,6 +65,9 @@ class ToolCallRecord(TypedDict):
     duration_ms: float | None
     error: str | None
     result_preview: str
+    agent: str
+    is_subagent: bool
+    parent_tool_use_id: str | None
 
 
 class ChatMessage(TypedDict):
@@ -135,13 +140,6 @@ def _apply_trace_end(rec: ToolCallRecord, ev: Mapping[str, object]) -> None:
     rec["result_preview"] = raw_preview
 
 
-def _select_subagent_parent(active_parents: list[tuple[str, str]]) -> str | None:
-    for parent_id, parent_name in reversed(active_parents):
-        if parent_name == "research_topic":
-            return parent_id
-    return active_parents[-1][0] if active_parents else None
-
-
 def _index_trace_tools(
     events: Sequence[Mapping[str, object]],
 ) -> tuple[dict[str, Mapping[str, object]], dict[str, list[ToolCallRecord]]]:
@@ -149,7 +147,7 @@ def _index_trace_tools(
     index: dict[str, Mapping[str, object]] = {}
     subagent_by_parent: dict[str, list[ToolCallRecord]] = {}
     subagent_records_by_id: dict[str, ToolCallRecord] = {}
-    active_parents: list[tuple[str, str]] = []
+    parent_tracker = SubagentParentTracker()
 
     for ev in events:
         ev_type = ev.get("event")
@@ -158,16 +156,13 @@ def _index_trace_tools(
         tuid_str = tuid if isinstance(tuid, str) else ""
 
         if not is_subagent and ev_type in ("invocation_start", "invocation_end"):
-            active_parents.clear()
+            parent_tracker.reset()
             continue
 
         if ev_type == "tool_start":
             raw_name = str(ev.get("tool_name", "unknown_tool"))
-            if not is_subagent:
-                if tuid_str:
-                    active_parents.append((tuid_str, raw_name))
-            else:
-                parent_id = _select_subagent_parent(active_parents)
+            parent_id = parent_tracker.on_tool_start(tuid_str, raw_name, is_subagent=is_subagent)
+            if is_subagent:
                 if parent_id is None:
                     continue
                 agent_label = str(ev.get("agent", "subagent"))
@@ -179,6 +174,9 @@ def _index_trace_tools(
                     "duration_ms": None,
                     "error": None,
                     "result_preview": "",
+                    "agent": agent_label,
+                    "is_subagent": True,
+                    "parent_tool_use_id": parent_id,
                 }
                 subagent_by_parent.setdefault(parent_id, []).append(rec)
                 if tuid_str:
@@ -186,12 +184,8 @@ def _index_trace_tools(
         elif ev_type == "tool_end":
             if tuid_str:
                 index[tuid_str] = ev
-            if not is_subagent:
-                for idx in range(len(active_parents) - 1, -1, -1):
-                    if active_parents[idx][0] == tuid_str:
-                        active_parents.pop(idx)
-                        break
-            elif tuid_str and tuid_str in subagent_records_by_id:
+            parent_tracker.on_tool_end(tuid_str, is_subagent=is_subagent)
+            if is_subagent and tuid_str and tuid_str in subagent_records_by_id:
                 _apply_trace_end(subagent_records_by_id[tuid_str], ev)
 
     return index, subagent_by_parent
@@ -286,6 +280,9 @@ def load_session_history(
                         "duration_ms": None,
                         "error": None,
                         "result_preview": "",
+                        "agent": "rehab_agent",
+                        "is_subagent": False,
+                        "parent_tool_use_id": None,
                     }
                     if tuid in trace_index:
                         _apply_trace_end(tc, trace_index[tuid])

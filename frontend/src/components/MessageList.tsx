@@ -1,4 +1,5 @@
 import { type ReactElement, type RefObject, useEffect } from "react";
+import type { ToolOutcomeTarget } from "../lib/toolPresentation.ts";
 import type { TimelineItem } from "../types/api.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { WelcomeCard } from "./WelcomeCard.tsx";
@@ -9,6 +10,7 @@ interface MessageListProps {
   streaming: boolean;
   scrollSignal: { seq: number; force: boolean };
   onSelectStarter: (prompt: string) => void;
+  onOpenKnowledge?: (target: ToolOutcomeTarget) => void;
 }
 
 export function MessageList({
@@ -17,6 +19,7 @@ export function MessageList({
   streaming,
   scrollSignal,
   onSelectStarter,
+  onOpenKnowledge,
 }: MessageListProps): ReactElement {
   useEffect(() => {
     const el = containerRef.current;
@@ -38,7 +41,9 @@ export function MessageList({
         {items.length === 0 ? (
           <WelcomeCard onSelectStarter={onSelectStarter} />
         ) : (
-          items.map((item) => <MessageRow key={item.id} item={item} />)
+          items.map((item) => (
+            <MessageRow key={item.id} item={item} onOpenKnowledge={onOpenKnowledge} />
+          ))
         )}
       </div>
     </section>

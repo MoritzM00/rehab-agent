@@ -1,9 +1,10 @@
 import { type ReactElement, useEffect, useRef, useState } from "react";
 import { formatNumber } from "../lib/format.ts";
+import { getLiveStatusText, type ToolOutcomeTarget } from "../lib/toolPresentation.ts";
 import type { TimelineItem } from "../types/api.ts";
 import { BrandMark, CheckIcon, CopyIcon, TerminalIcon } from "./Icons.tsx";
 import { MarkdownProse } from "./MarkdownProse.tsx";
-import { ToolCard } from "./ToolCard.tsx";
+import { ToolTimeline } from "./ToolTimeline.tsx";
 
 interface CopyButtonProps {
   rawMarkdown: string;
@@ -54,9 +55,10 @@ function CopyButton({ rawMarkdown, ariaLabel }: CopyButtonProps): ReactElement {
 
 interface MessageRowProps {
   item: TimelineItem;
+  onOpenKnowledge?: (target: ToolOutcomeTarget) => void;
 }
 
-export function MessageRow({ item }: MessageRowProps): ReactElement {
+export function MessageRow({ item, onOpenKnowledge }: MessageRowProps): ReactElement {
   if (item.kind === "user") {
     return (
       <div className="message-row user">
@@ -107,11 +109,7 @@ export function MessageRow({ item }: MessageRowProps): ReactElement {
         </div>
 
         {item.tool_calls.length > 0 ? (
-          <div className="tool-list">
-            {item.tool_calls.map((tc) => (
-              <ToolCard key={tc.tool_use_id || tc.tool_name} toolCall={tc} />
-            ))}
-          </div>
+          <ToolTimeline toolCalls={item.tool_calls} onOpenKnowledge={onOpenKnowledge} />
         ) : null}
 
         {item.thinking ? (
@@ -121,7 +119,7 @@ export function MessageRow({ item }: MessageRowProps): ReactElement {
               <span />
               <span />
             </span>
-            <span className="thinking-label">Thinking…</span>
+            <span className="thinking-label">{getLiveStatusText(item.tool_calls)}</span>
           </div>
         ) : null}
 

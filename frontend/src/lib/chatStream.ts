@@ -93,6 +93,14 @@ export async function streamChatTurn({
           data.tool_input && typeof data.tool_input === "object" && !Array.isArray(data.tool_input)
             ? (data.tool_input as Record<string, unknown>)
             : {};
+        const rawAgent = typeof data.agent === "string" && data.agent ? data.agent : undefined;
+        const rawIsSubagent = typeof data.is_subagent === "boolean" ? data.is_subagent : undefined;
+        const rawParentId =
+          typeof data.parent_tool_use_id === "string"
+            ? data.parent_tool_use_id || null
+            : data.parent_tool_use_id === null
+              ? null
+              : undefined;
         const tc: ToolCallRecord = {
           tool_use_id: resolvedId,
           tool_name: typeof data.tool_name === "string" && data.tool_name ? data.tool_name : "tool",
@@ -101,6 +109,9 @@ export async function streamChatTurn({
           duration_ms: null,
           error: null,
           result_preview: "",
+          ...(rawAgent !== undefined ? { agent: rawAgent } : {}),
+          ...(rawIsSubagent !== undefined ? { is_subagent: rawIsSubagent } : {}),
+          ...(rawParentId !== undefined ? { parent_tool_use_id: rawParentId } : {}),
         };
         if (accumulatedText) {
           needsParagraphBreak = true;
@@ -119,6 +130,15 @@ export async function streamChatTurn({
           const nextDuration = typeof data.duration_ms === "number" ? data.duration_ms : null;
           const nextError = data.error != null ? String(data.error) : null;
           const nextPreview = typeof data.result_preview === "string" ? data.result_preview : "";
+          const nextAgent = typeof data.agent === "string" && data.agent ? data.agent : undefined;
+          const nextIsSubagent =
+            typeof data.is_subagent === "boolean" ? data.is_subagent : undefined;
+          const nextParentId =
+            typeof data.parent_tool_use_id === "string"
+              ? data.parent_tool_use_id || null
+              : data.parent_tool_use_id === null
+                ? null
+                : undefined;
           updateAssistant((item) => ({
             ...item,
             tool_calls: item.tool_calls.map((tc) =>
@@ -129,6 +149,9 @@ export async function streamChatTurn({
                     duration_ms: nextDuration,
                     error: nextError,
                     result_preview: nextPreview,
+                    ...(nextAgent !== undefined ? { agent: nextAgent } : {}),
+                    ...(nextIsSubagent !== undefined ? { is_subagent: nextIsSubagent } : {}),
+                    ...(nextParentId !== undefined ? { parent_tool_use_id: nextParentId } : {}),
                   }
                 : tc,
             ),

@@ -65,6 +65,9 @@ def test_load_session_history_folds_tools_and_enriches_traces(
     assert tc["tool_name"] == "get_patient_overview"
     assert tc["status"] == "ok"
     assert tc["duration_ms"] == 123.0
+    assert tc["agent"] == "rehab_agent"
+    assert tc["is_subagent"] is False
+    assert tc["parent_tool_use_id"] is None
     assert "RC tendinopathy" in tc["result_preview"]
 
     summaries = list_session_summaries(settings.sessions_dir, settings.traces_dir)
@@ -449,5 +452,11 @@ def test_load_session_history_restores_subagent_tools_and_json_errors(
     tool_calls = history[1]["tool_calls"]
     assert [tc["tool_name"] for tc in tool_calls] == ["research_topic", "researcher:search_pubmed"]
     assert tool_calls[0]["status"] == "ok"
+    assert tool_calls[0]["agent"] == "rehab_agent"
+    assert tool_calls[0]["is_subagent"] is False
+    assert tool_calls[0]["parent_tool_use_id"] is None
     assert tool_calls[1]["status"] == "error"
     assert tool_calls[1]["error"] == "429 Too Many Requests"
+    assert tool_calls[1]["agent"] == "researcher"
+    assert tool_calls[1]["is_subagent"] is True
+    assert tool_calls[1]["parent_tool_use_id"] == "tu-parent"
