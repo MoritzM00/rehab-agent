@@ -13,11 +13,15 @@ const baseProps = {
   strokeLinejoin: "round" as const,
 };
 
-export function PulseIcon({ className }: IconProps): ReactElement {
+export function BrandMark({ className }: IconProps): ReactElement {
   return (
-    <svg {...baseProps} aria-hidden="true" className={className}>
-      <path d="M3 12h4l2.5-6 5 12 2.5-6h4" />
-    </svg>
+    <img
+      src={`${import.meta.env.BASE_URL}logo-mark.png`}
+      alt=""
+      aria-hidden="true"
+      className={className}
+      draggable={false}
+    />
   );
 }
 

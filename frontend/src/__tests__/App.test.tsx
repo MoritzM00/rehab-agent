@@ -116,6 +116,7 @@ describe("App", () => {
       expect(screen.getByTitle("Switch or create a session")).toHaveTextContent("knee-rehab");
     });
     expect(screen.getByText("How’s your recovery going?")).toBeInTheDocument();
+    expect(document.querySelector(".welcome-mark img")).toHaveAttribute("src", "/logo-mark.png");
 
     // Slash autocomplete + offline command execution.
     const textarea = screen.getByLabelText("Chat message");
@@ -140,6 +141,9 @@ describe("App", () => {
       expect(screen.getByText(/tokens: 100 in · 50 out · ctx 100/)).toBeInTheDocument();
       expect(screen.getByText(/ctx 100 · total 150 tok/)).toBeInTheDocument();
     });
+    expect(
+      document.querySelector(".message-row.assistant:not(.command-row) .assistant-avatar img"),
+    ).toHaveAttribute("src", "/logo-mark.png");
 
     // Theme toggle switches dataset.theme.
     const themeBtn = screen.getByLabelText("Toggle color theme");

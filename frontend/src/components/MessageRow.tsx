@@ -1,7 +1,7 @@
 import { type ReactElement, useEffect, useRef, useState } from "react";
 import { formatNumber } from "../lib/format.ts";
 import type { TimelineItem } from "../types/api.ts";
-import { CheckIcon, CopyIcon, PulseIcon, TerminalIcon } from "./Icons.tsx";
+import { BrandMark, CheckIcon, CopyIcon, TerminalIcon } from "./Icons.tsx";
 import { MarkdownProse } from "./MarkdownProse.tsx";
 import { ToolCard } from "./ToolCard.tsx";
 
@@ -98,7 +98,7 @@ export function MessageRow({ item }: MessageRowProps): ReactElement {
   return (
     <div className="message-row assistant">
       <span className="assistant-avatar">
-        <PulseIcon />
+        <BrandMark />
       </span>
       <article className="assistant-card" data-raw-markdown={item.text}>
         <div className="assistant-header">
