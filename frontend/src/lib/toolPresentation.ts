@@ -18,6 +18,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   research_topic: "Researching topic",
   search_pubmed: "Searching PubMed",
   fetch_paper_details: "Verifying paper",
+  fetch_papers: "Verifying papers",
   fetch_paper_full_text: "Reading PMC full text",
   search_youtube: "Searching YouTube",
   get_youtube_video: "Inspecting YouTube video",
@@ -33,6 +34,7 @@ const ARG_SUMMARY_KEYS = [
   "name",
   "diagnosis",
   "identifier",
+  "identifiers",
   "pmid",
   "doi",
   "video_url_or_id",
@@ -110,7 +112,7 @@ export function formatDurationMs(durationMs: number | null | undefined): string 
 
 function formatPriorityArgValue(key: (typeof ARG_SUMMARY_KEYS)[number], value: unknown): string {
   if (value == null) return "";
-  if (key === "slugs" && Array.isArray(value)) {
+  if ((key === "slugs" || key === "identifiers") && Array.isArray(value)) {
     const items = value
       .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
       .map((item) => item.trim());

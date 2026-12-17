@@ -47,11 +47,13 @@ def test_settings_model_defaults_and_env_overrides(
     monkeypatch.setenv("GEMINI_API_KEY", "k")
     monkeypatch.delenv("GEMINI_MODEL_ID", raising=False)
     monkeypatch.delenv("GEMINI_RESEARCH_MODEL_ID", raising=False)
+    monkeypatch.delenv("GEMINI_EXTRACTOR_MODEL_ID", raising=False)
     monkeypatch.setenv("REHAB_DATA_DIR", str(tmp_path / "data"))
 
     default_settings = load_settings(env_path=tmp_path / "missing.env")
     assert default_settings.gemini_model_id == "gemini-4-hydrogen"
     assert default_settings.research_model_id == "gemini-3.8-flash"
+    assert default_settings.extractor_model_id == "gemini-3.8-flash"
     assert default_settings.gemini_model_id == DEFAULT_GEMINI_MODEL_ID
     assert default_settings.research_model_id == DEFAULT_GEMINI_RESEARCH_MODEL_ID
 
@@ -73,10 +75,17 @@ def test_settings_model_defaults_and_env_overrides(
     direct_settings = _make_settings(tmp_path, research_model_id=None)
     assert direct_settings.research_model_id == DEFAULT_GEMINI_RESEARCH_MODEL_ID
 
-    # Overriding GEMINI_RESEARCH_MODEL_ID uses the configured model.
+    # Overriding GEMINI_RESEARCH_MODEL_ID uses the configured model (and extractor inherits it).
     monkeypatch.setenv("GEMINI_RESEARCH_MODEL_ID", "gemini-research-pro")
     override_settings = load_settings(env_path=tmp_path / "missing.env")
     assert override_settings.research_model_id == "gemini-research-pro"
+    assert override_settings.extractor_model_id == "gemini-research-pro"
+
+    # Overriding GEMINI_EXTRACTOR_MODEL_ID independently overrides only the extractor model.
+    monkeypatch.setenv("GEMINI_EXTRACTOR_MODEL_ID", "gemini-flash-lite")
+    extractor_override = load_settings(env_path=tmp_path / "missing.env")
+    assert extractor_override.research_model_id == "gemini-research-pro"
+    assert extractor_override.extractor_model_id == "gemini-flash-lite"
 
 
 def test_create_research_agent_is_stateless_and_has_isolated_tools(tmp_path: Path) -> None:
@@ -116,6 +125,7 @@ def test_create_research_agent_is_stateless_and_has_isolated_tools(tmp_path: Pat
     assert tool_names == {
         "search_pubmed",
         "fetch_paper_details",
+        "fetch_papers",
         "fetch_paper_full_text",
         "list_trusted_youtube_channels",
         "search_youtube",

@@ -18,7 +18,7 @@ from rehab_agent.utils.identifiers import (
     format_youtube_citation,
 )
 
-MAX_RESEARCH_TOOL_CALLS = 16
+MAX_RESEARCH_TOOL_CALLS = 12
 
 
 class ResearchCancelledError(OperationCancelledError):
@@ -182,6 +182,7 @@ class ResearchGuardHook(HookProvider):
             "save_topic_kb",
             "search_pubmed",
             "fetch_paper_details",
+            "fetch_papers",
             "fetch_paper_full_text",
             "search_youtube",
             "get_youtube_video",
@@ -219,7 +220,7 @@ class ResearchGuardHook(HookProvider):
             if status != "ok":
                 return
 
-            if tool_name == "search_pubmed":
+            if tool_name in {"search_pubmed", "fetch_papers"}:
                 papers = payload.get("papers")
                 if isinstance(papers, list):
                     for paper in papers:
