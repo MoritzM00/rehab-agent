@@ -397,3 +397,82 @@ def test_trusted_channel_spoofing_and_cache_video_trust_flags(tmp_path: Path) ->
 
     stale_recache = db.cache_video({**partial, "is_trusted_channel": True})
     assert stale_recache["is_trusted_channel"] is False
+
+
+def test_structured_plan_phases_save_alias_resolution_and_source_merging(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "rehab.db")
+    _seed_paper_and_video(db)
+    db.upsert_exercise_card(
+        name="Side-Lying External Rotation",
+        body_area="shoulder",
+        aliases=["sidelying ER"],
+        why_it_helps="Builds posterior rotator cuff capacity.",
+        cues=["Tuck a rolled towel under elbow", "Lower slowly for 3 seconds"],
+        regressions=["Wall isometric ER"],
+        progressions=["Cable ER at 90 degrees"],
+        precautions="Avoid shrugging the shoulder.",
+        demo_videos=["https://www.youtube.com/watch?v=e3Vid000001&t=345s"],
+        cited_sources=["PMID:32456789"],
+    )
+    cond = db.upsert_condition(diagnosis="Supraspinatus tendinopathy", body_area="shoulder")
+
+    with pytest.raises(ValueError, match="missing-card-slug"):
+        db.save_plan(
+            condition_id=cond["id"],
+            title="Bad",
+            understanding_md="Why.",
+            phases=[
+                {
+                    "name": "P1",
+                    "exercises": [{"exercise_slug": "missing-card-slug", "prescription": "3x10"}],
+                }
+            ],
+            require_verified_sources=True,
+        )
+    with pytest.raises(ValueError, match="either non-empty phases or action_plan_md"):
+        db.save_plan(condition_id=cond["id"], title="Empty", understanding_md="Why.")
+
+    plan = db.save_plan(
+        condition_id=cond["id"],
+        title="Shoulder Rehab Structured Plan",
+        understanding_md="Graded rotator cuff loading [PMID:32456789].",
+        action_plan_md="Supplemental note: rest 48 hours between heavy sessions.",
+        phases=[
+            {
+                "name": "Phase 1: Calm & Build Tolerance",
+                "goal": "Settle reactive tendon symptoms.",
+                "exercises": [
+                    {
+                        "exercise_slug": "sidelying ER",
+                        "prescription": "3x12, 3-0-3 tempo, 3x/week",
+                        "effort_pain_target": "RPE 7, pain <= 3/10",
+                        "notes": "Start with 2 lb dumbbell.",
+                    }
+                ],
+            }
+        ],
+        require_verified_sources=True,
+    )
+
+    assert plan["phases"][0]["exercises"][0]["exercise_slug"] == "side-lying-external-rotation"
+    assert [s["cache_key"] for s in plan["verified_sources"]] == ["pmid:32456789"]
+    assert [v["video_id"] for v in plan["verified_videos"]] == ["e3Vid000001"]
+    assert set(plan["cited_sources"]) == {"PMID:32456789", "YT:e3Vid000001"}
+
+    md = plan["action_plan_md"]
+    assert "### Phase 1: Calm & Build Tolerance" in md
+    assert "#### 1. Side-Lying External Rotation" in md
+    assert "Builds posterior rotator cuff capacity. [PMID:32456789]" in md
+    assert (
+        "[E3 Rehab — Shoulder Impingement Guide (Side-Lying External Rotation)]"
+        "(https://www.youtube.com/watch?v=e3Vid000001&t=345s)"
+    ) in md
+    assert "Supplemental note: rest 48 hours between heavy sessions." in md
+
+    legacy = db.save_plan(
+        condition_id=cond["id"],
+        title="Legacy Plan",
+        understanding_md="Gradual load.",
+        action_plan_md="Isometrics 5x30s.",
+    )
+    assert legacy["phases"] == [] and legacy["action_plan_md"] == "Isometrics 5x30s."

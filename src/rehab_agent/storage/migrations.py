@@ -175,6 +175,15 @@ def migrate_schema(conn: sqlite3.Connection, *, kb_dir: Path | None = None) -> N
         conn.execute("PRAGMA user_version = 8;")
         current_version = 8
 
+    if current_version < 9:
+        plan_columns = {
+            str(row["name"]) for row in conn.execute("PRAGMA table_info(plans);").fetchall()
+        }
+        if "phases_json" not in plan_columns:
+            conn.execute("ALTER TABLE plans ADD COLUMN phases_json TEXT NOT NULL DEFAULT '[]';")
+        conn.execute("PRAGMA user_version = 9;")
+        current_version = 9
+
     if current_version > SCHEMA_VERSION:
         raise RuntimeError(
             f"Database schema version {current_version} is newer than supported "
