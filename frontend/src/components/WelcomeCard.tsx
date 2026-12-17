@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { CheckinIcon, ClipboardIcon, PlanIcon, PulseIcon, ShieldIcon } from "./Icons.tsx";
+import { BrandMark, CheckinIcon, ClipboardIcon, PlanIcon, ShieldIcon } from "./Icons.tsx";
 
 interface StarterPrompt {
   icon: "clipboard" | "checkin" | "plan";
@@ -45,7 +45,7 @@ export function WelcomeCard({ onSelectStarter }: WelcomeCardProps): ReactElement
   return (
     <div className="welcome-card">
       <div className="welcome-mark">
-        <PulseIcon />
+        <BrandMark />
       </div>
       <h2>How’s your recovery going?</h2>
       <p>
