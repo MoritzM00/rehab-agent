@@ -4,6 +4,7 @@ import { formatNumber } from "../lib/format.ts";
 import type { SessionSummary, UsageSummary } from "../types/api.ts";
 import { BookIcon, ChevronDownIcon, MoonIcon, SunIcon } from "./Icons.tsx";
 import { SessionPopover } from "./SessionPopover.tsx";
+import { UsagePopover } from "./UsagePopover.tsx";
 
 interface TopbarProps {
   sessionId: string | null;
@@ -52,8 +53,19 @@ export function Topbar({
   onRefreshSessions,
 }: TopbarProps): ReactElement {
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const usageMenuRef = useRef<HTMLDivElement>(null);
+  const usageTriggerRef = useRef<HTMLButtonElement>(null);
+
+  const usageText = formatUsagePill(usage);
+
+  useEffect(() => {
+    if (!usageText) {
+      setUsageOpen(false);
+    }
+  }, [usageText]);
 
   useEffect(() => {
     if (!popoverOpen) return;
@@ -76,7 +88,31 @@ export function Topbar({
     };
   }, [popoverOpen]);
 
-  const usageText = formatUsagePill(usage);
+  useEffect(() => {
+    if (!usageOpen) return;
+    const handleDocumentClick = (e: MouseEvent) => {
+      if (
+        usageMenuRef.current &&
+        e.target instanceof Node &&
+        !usageMenuRef.current.contains(e.target)
+      ) {
+        setUsageOpen(false);
+      }
+    };
+    const handleKeydown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setUsageOpen(false);
+        usageTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("click", handleDocumentClick);
+    document.addEventListener("keydown", handleKeydown);
+    return () => {
+      document.removeEventListener("click", handleDocumentClick);
+      document.removeEventListener("keydown", handleKeydown);
+    };
+  }, [usageOpen]);
+
   const baseUrl = import.meta.env.BASE_URL;
 
   return (
@@ -105,6 +141,7 @@ export function Topbar({
             title="Switch or create a session"
             onClick={(e) => {
               e.stopPropagation();
+              setUsageOpen(false);
               setPopoverOpen((prev) => !prev);
             }}
           >
@@ -132,9 +169,33 @@ export function Topbar({
         <span id="model-badge" className="meta-badge" title="Configured Gemini model">
           {modelId}
         </span>
-        <span id="usage-pill" className="usage-pill" hidden={!usageText}>
-          {usageText}
-        </span>
+        <div className="usage-menu" id="usage-menu" ref={usageMenuRef} hidden={!usageText}>
+          <button
+            ref={usageTriggerRef}
+            id="usage-pill"
+            className="usage-pill usage-trigger"
+            type="button"
+            hidden={!usageText}
+            aria-haspopup="dialog"
+            aria-expanded={usageOpen}
+            aria-controls="usage-popover"
+            title="Inspect token usage and context size"
+            onClick={(e) => {
+              e.stopPropagation();
+              setPopoverOpen(false);
+              setUsageOpen((prev) => !prev);
+            }}
+          >
+            <span className="usage-pill-text">{usageText}</span>
+            <ChevronDownIcon className="chevron" />
+          </button>
+
+          <UsagePopover
+            open={usageOpen && Boolean(usageText)}
+            usage={usage}
+            onClose={() => setUsageOpen(false)}
+          />
+        </div>
         <button
           id="knowledge-toggle-btn"
           className={`topbar-kb-btn${knowledgeOpen ? " active" : ""}`}

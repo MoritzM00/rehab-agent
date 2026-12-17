@@ -18,16 +18,24 @@ export interface ApiChatMessage {
 }
 
 export interface UsageTurn {
+  turn?: number;
+  timestamp?: string;
+  cycles?: number | null;
   input_tokens: number;
   output_tokens: number;
   total_tokens?: number;
+  cache_read_tokens?: number;
   context_size?: number | null;
 }
 
 export interface UsageTotals {
+  turn_count?: number;
   input_tokens: number;
   output_tokens: number;
   total_tokens: number;
+  subagent_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
   latest_context_size: number | null;
 }
 

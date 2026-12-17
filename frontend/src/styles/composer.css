@@ -342,6 +342,7 @@ kbd {
     padding: 4px 12px 12px;
   }
 
+  .usage-menu,
   .usage-pill,
   .composer-hint,
   .meta-badge {
