@@ -1,6 +1,7 @@
 @import "./base.css";
 @import "./messages.css";
 @import "./components.css";
+@import "./usage.css";
 @import "./composer.css";
 @import "./knowledge/panel.css";
 @import "./knowledge/content.css";
