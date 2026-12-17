@@ -33,6 +33,13 @@ from rehab_agent.tools.research.guard import (
     merge_verified_sources,
     merge_verified_videos,
 )
+from rehab_agent.tools.research.pipeline import (
+    PipelineStageName,
+    StageLLMCallable,
+    StageLLMResponse,
+    StageUsage,
+    run_research_pipeline,
+)
 
 __all__ = [
     "EXTRACTOR_SYSTEM_PROMPT",
@@ -45,6 +52,7 @@ __all__ = [
     "MIN_EXTRACT_TRANSCRIPT_CHARS",
     "ExtractorAgentCallable",
     "ExtractorAgentFactory",
+    "PipelineStageName",
     "ResearchAgentCallable",
     "ResearchAgentFactory",
     "ResearchCancelledError",
@@ -52,6 +60,9 @@ __all__ = [
     "ResearchToolList",
     "SourceExtractor",
     "SourceKind",
+    "StageLLMCallable",
+    "StageLLMResponse",
+    "StageUsage",
     "build_extraction_prompt",
     "build_research_prompt",
     "create_extractor_agent",
@@ -60,4 +71,5 @@ __all__ = [
     "create_source_extractor",
     "merge_verified_sources",
     "merge_verified_videos",
+    "run_research_pipeline",
 ]
