@@ -22,7 +22,7 @@ export interface PatientOverviewItem {
   diagnosis: string;
   body_area: string;
   side: string;
-  status: string;
+  status: ConditionStatus | (string & {});
   doctor_precautions: string;
   equipment: string;
   onset_notes: string;
@@ -39,7 +39,7 @@ export interface ConditionRecord {
   onset_notes: string;
   doctor_precautions: string;
   equipment: string;
-  status: string;
+  status: ConditionStatus | (string & {});
   created_at: string;
   updated_at: string;
 }

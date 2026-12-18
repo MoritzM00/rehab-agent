@@ -8,19 +8,7 @@ import type {
   TopicDetail,
   TopicListItem,
 } from "../types/knowledge.ts";
-import { extractHttpError } from "./sse.ts";
-
-async function getJson<T>(
-  url: string,
-  signal: AbortSignal | undefined,
-  fallback: string,
-): Promise<T> {
-  const res = await fetch(url, { signal });
-  if (!res.ok) {
-    throw new Error(await extractHttpError(res, fallback));
-  }
-  return (await res.json()) as T;
-}
+import { getJson } from "./http.ts";
 
 export async function fetchKnowledgeListsApi(
   signal?: AbortSignal,

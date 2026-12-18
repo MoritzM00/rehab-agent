@@ -1,28 +1,16 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
+import { ErrorBoundary } from "../components/ErrorBoundary.tsx";
+import { type AssistantTimelineItem, streamChatTurn } from "../lib/chatStream.ts";
+import { jsonResponse, sseResponse } from "./testHelpers.ts";
 
-function jsonResponse(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
-
-function sseResponse(frames: string[]): Response {
-  const enc = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const frame of frames) {
-        controller.enqueue(enc.encode(frame));
-      }
-      controller.close();
-    },
-  });
-  return new Response(stream, {
-    status: 200,
-    headers: { "Content-Type": "text/event-stream" },
-  });
+let flakyShouldThrow = false;
+function FlakyChild() {
+  if (flakyShouldThrow) {
+    throw new Error("boom render");
+  }
+  return <div>Recovered UI</div>;
 }
 
 describe("App", () => {
@@ -181,5 +169,137 @@ describe("App", () => {
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("GEMINI_API_KEY is missing in .env");
     });
+  });
+
+  it("preserves composer draft until a session is ready and clears invalid-URL fallback errors", async () => {
+    window.history.replaceState({}, "", "/?session=missing-session");
+    let resolveSessions!: (resp: Response) => void;
+    const sessionsPromise = new Promise<Response>((resolve) => {
+      resolveSessions = resolve;
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/health") {
+        return jsonResponse({ status: "ok", model_id: "gemini-test", api_key_configured: true });
+      }
+      if (url === "/api/sessions") {
+        return sessionsPromise;
+      }
+      if (url === "/api/commands") {
+        return jsonResponse({ commands: [], kb_slugs: [], exercise_slugs: [] });
+      }
+      if (url === "/api/sessions/missing-session/messages") {
+        return jsonResponse({ detail: "Invalid session" }, 400);
+      }
+      if (url === "/api/sessions/fallback-session/messages") {
+        return jsonResponse({ session_id: "fallback-session", messages: [], usage: null });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    render(<App />);
+
+    // Typing and pressing Enter before bootstrap completes must NOT wipe the input.
+    const textarea = screen.getByLabelText("Chat message") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "My unsent draft" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(textarea.value).toBe("My unsent draft");
+    expect(screen.getByLabelText("Send message")).toBeDisabled();
+
+    resolveSessions(
+      jsonResponse({
+        sessions: [
+          { session_id: "fallback-session", message_count: 0, total_tokens: 0, preview: "" },
+        ],
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTitle("Switch or create a session")).toHaveTextContent("fallback-session");
+    });
+    expect(document.getElementById("status-banner")).toHaveAttribute("hidden");
+    expect(screen.getByLabelText("Send message")).not.toBeDisabled();
+  });
+
+  it("flushes pending markdown before tool_start so rAF does not clear thinking state", async () => {
+    const queuedFrames: FrameRequestCallback[] = [];
+    vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
+      queuedFrames.push(cb);
+      return queuedFrames.length;
+    });
+    vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(() => {
+      queuedFrames.length = 0;
+    });
+
+    const enc = new TextEncoder();
+    let streamController!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamController = controller;
+      },
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+    );
+
+    let state: AssistantTimelineItem = {
+      id: "a1",
+      kind: "assistant",
+      text: "",
+      tool_calls: [],
+      thinking: true,
+    };
+
+    const turnPromise = streamChatTurn({
+      sessionId: "s1",
+      message: "hi",
+      signal: new AbortController().signal,
+      previousTurnCount: 0,
+      updateAssistant: (updater) => {
+        state = updater(state);
+      },
+      onUsage: vi.fn(),
+      onScroll: vi.fn(),
+    });
+
+    streamController.enqueue(
+      enc.encode(
+        'event: text_delta\ndata: {"text":"Checking your plan"}\n\n' +
+          'event: tool_start\ndata: {"tool_use_id":"t1","tool_name":"get_patient_overview","tool_input":{}}\n\n',
+      ),
+    );
+
+    await waitFor(() => {
+      expect(state.tool_calls).toHaveLength(1);
+    });
+    // Flushed before tool_start, so no stale rAF remains to clobber thinking=true.
+    expect(queuedFrames).toHaveLength(0);
+    expect(state.text).toBe("Checking your plan");
+    expect(state.thinking).toBe(true);
+
+    streamController.enqueue(enc.encode('event: done\ndata: {"cancelled":false}\n\n'));
+    streamController.close();
+    await turnPromise;
+    expect(state.thinking).toBe(false);
+  });
+
+  it("renders ErrorBoundary fallback on crash and recovers on retry", () => {
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    flakyShouldThrow = true;
+
+    render(
+      <ErrorBoundary>
+        <FlakyChild />
+      </ErrorBoundary>,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong");
+    expect(screen.getByText("boom render")).toBeInTheDocument();
+
+    flakyShouldThrow = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByText("Recovered UI")).toBeInTheDocument();
+    consoleSpy.mockRestore();
   });
 });

@@ -1,6 +1,7 @@
 import type { TimelineItem, ToolCallRecord, ToolStatus, UsageSummary } from "../types/api.ts";
 import { startChatStreamApi } from "./api.ts";
-import { extractHttpError, streamSseResponse } from "./sse.ts";
+import { extractHttpError, isAbortError } from "./http.ts";
+import { streamSseResponse } from "./sse.ts";
 
 export type AssistantTimelineItem = Extract<TimelineItem, { kind: "assistant" }>;
 
@@ -116,6 +117,7 @@ export async function streamChatTurn({
         if (accumulatedText) {
           needsParagraphBreak = true;
         }
+        flushMarkdown();
         updateAssistant((item) => ({
           ...item,
           thinking: true,
@@ -223,8 +225,7 @@ export async function streamChatTurn({
     }
   } catch (err) {
     flushMarkdown();
-    const isAbort =
-      (err instanceof DOMException || err instanceof Error) && err.name === "AbortError";
+    const isAbort = isAbortError(err);
     const errText = isAbort
       ? "Generation stopped."
       : err instanceof Error && err.message

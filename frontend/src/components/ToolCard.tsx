@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import { memo, type ReactElement, useMemo } from "react";
 import { sanitizeToolStatus, stringifyJsonPretty } from "../lib/format.ts";
 import {
   formatDurationMs,
@@ -14,11 +14,18 @@ interface ToolCardProps {
   nested?: boolean;
 }
 
-export function ToolCard({ toolCall, nested = false }: ToolCardProps): ReactElement {
+export const ToolCard = memo(function ToolCard({
+  toolCall,
+  nested = false,
+}: ToolCardProps): ReactElement {
   const safeStatus = sanitizeToolStatus(toolCall.status, "running");
   const isSubagent = isSubagentCall(toolCall);
   const label = formatToolLabel(toolCall.tool_name);
   const argSummary = formatToolArgSummary(toolCall.tool_input);
+  const prettyInput = useMemo(
+    () => stringifyJsonPretty(toolCall.tool_input),
+    [toolCall.tool_input],
+  );
   const formattedDuration = formatDurationMs(toolCall.duration_ms);
   const durationLabel =
     toolCall.status === "running" ? "running…" : formattedDuration || safeStatus;
@@ -57,7 +64,7 @@ export function ToolCard({ toolCall, nested = false }: ToolCardProps): ReactElem
         </div>
         <div>
           <div className="tool-body-label">Input</div>
-          <pre>{stringifyJsonPretty(toolCall.tool_input)}</pre>
+          <pre>{prettyInput}</pre>
         </div>
         <div className="tool-output-block">
           <div className="tool-body-label">{toolCall.error ? "Error" : "Result preview"}</div>
@@ -66,4 +73,4 @@ export function ToolCard({ toolCall, nested = false }: ToolCardProps): ReactElem
       </div>
     </details>
   );
-}
+});

@@ -189,7 +189,12 @@
   height: 18px;
 }
 
-.round-btn:active {
+.round-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.round-btn:active:not(:disabled) {
   transform: scale(0.92);
 }
 
@@ -199,7 +204,7 @@
   box-shadow: 0 4px 12px -4px var(--accent-ring);
 }
 
-.round-btn.send:hover {
+.round-btn.send:hover:not(:disabled) {
   filter: brightness(1.06);
 }
 

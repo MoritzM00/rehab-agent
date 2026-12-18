@@ -94,25 +94,23 @@ export function useKnowledgePanel(): KnowledgePanelState {
   const knowledgeActive = open && activeTab === "knowledge";
   const trimmed = query.trim();
 
-  const lists = useAsync<KnowledgeLists>(
-    knowledgeActive ? `lists:${refreshSeq}` : null,
-    fetchKnowledgeListsApi,
-  );
+  const lists = useAsync<KnowledgeLists>(knowledgeActive ? "lists" : null, fetchKnowledgeListsApi, {
+    refreshKey: refreshSeq,
+  });
 
   const results = useAsync<KnowledgeHit[]>(
-    knowledgeActive && trimmed ? `search:${refreshSeq}:${scope}:${trimmed}` : null,
+    knowledgeActive && trimmed ? `search:${scope}:${trimmed}` : null,
     (signal) => searchKnowledgeApi(trimmed, scope, signal),
-    SEARCH_DEBOUNCE_MS,
+    { delayMs: SEARCH_DEBOUNCE_MS, refreshKey: refreshSeq },
   );
 
   const detail = useAsync<KnowledgeDetail>(
-    knowledgeActive && selection
-      ? `detail:${refreshSeq}:${selection.kind}:${selection.slug}`
-      : null,
+    knowledgeActive && selection ? `detail:${selection.kind}:${selection.slug}` : null,
     (signal) =>
       selection
         ? fetchKnowledgeDetailApi(selection.kind, selection.slug, signal)
         : Promise.reject(new Error("No selection")),
+    { refreshKey: refreshSeq },
   );
 
   const setOpen = useCallback((next: boolean) => setOpenState(next), []);

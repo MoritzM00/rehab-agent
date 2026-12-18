@@ -2,31 +2,13 @@
  * Server-Sent Events (SSE) stream reader and shared HTTP error extractor.
  */
 
+import { extractHttpError } from "./http.ts";
+
+export { extractHttpError };
+
 export interface SseEvent {
   event: string;
   data: Record<string, unknown>;
-}
-
-export async function extractHttpError(
-  response: Pick<Response, "status" | "json">,
-  fallback: string,
-): Promise<string> {
-  let detail = `${fallback} (${response.status})`;
-  try {
-    const errJson: unknown = await response.json();
-    if (
-      errJson !== null &&
-      typeof errJson === "object" &&
-      "detail" in errJson &&
-      errJson.detail != null &&
-      errJson.detail !== ""
-    ) {
-      detail = String(errJson.detail);
-    }
-  } catch {
-    // Ignore JSON parse failures on non-JSON error responses.
-  }
-  return detail;
 }
 
 export function parseSseBlock(rawBlock: string): SseEvent | null {
@@ -100,20 +82,22 @@ export async function streamSseResponse(
         chunk = chunk.slice(0, -1);
       }
 
-      buffer += chunk;
-      buffer = buffer.replace(/\r\n?/g, "\n");
+      buffer += chunk.replace(/\r\n?/g, "\n");
       buffer = drainSseBlocks(buffer, onEvent);
     }
 
     // Flush final UTF-8 bytes and any trailing CR/event without a closing blank line.
     const trailing = decoder.decode();
+    let tail = "";
     if (pendingCR) {
-      buffer += "\r";
+      tail += "\r";
     }
     if (trailing) {
-      buffer += trailing;
+      tail += trailing;
     }
-    buffer = buffer.replace(/\r\n?/g, "\n");
+    if (tail) {
+      buffer += tail.replace(/\r\n?/g, "\n");
+    }
     buffer = drainSseBlocks(buffer, onEvent);
 
     if (buffer.trim()) {

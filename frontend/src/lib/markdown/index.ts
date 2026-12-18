@@ -9,7 +9,7 @@
 
 import markdownit, { type MarkdownIt, type RendererRule } from "markdown-it";
 
-const ALLOWED_LINK_RE = /^(?:https?:|mailto:)/i;
+const ALLOWED_LINK_RE = /^(?:https?:\/\/|mailto:)/i;
 // Generous cap: markdown-it silently drops content nested deeper than this.
 const MAX_NESTING = 100;
 

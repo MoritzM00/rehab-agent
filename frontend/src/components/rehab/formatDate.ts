@@ -49,7 +49,3 @@ export function formatFullDate(raw: string): string {
   }
   return raw;
 }
-
-export function isSafeHttpUrl(url: string | null | undefined): url is string {
-  return typeof url === "string" && /^https?:\/\//i.test(url);
-}

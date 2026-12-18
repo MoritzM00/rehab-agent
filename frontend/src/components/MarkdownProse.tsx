@@ -10,5 +10,6 @@ interface MarkdownProseProps {
 export function MarkdownProse({ source, className }: MarkdownProseProps): ReactElement {
   const html = useMemo(() => (source ? renderMarkdown(source) : ""), [source]);
   const classes = className ? `markdown-body ${className}` : "markdown-body";
+  // biome-ignore lint/security/noDangerouslySetInnerHtml: markdown-it renders with html:false and strict URL validation
   return <div className={classes} dangerouslySetInnerHTML={{ __html: html }} />;
 }

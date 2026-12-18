@@ -19,8 +19,9 @@ export function useRehabPanel(active: boolean): RehabPanelState {
   const [refreshSeq, setRefreshSeq] = useState(0);
 
   const overview = useAsync<PatientOverviewItem[]>(
-    active ? `rehab-overview:${refreshSeq}` : null,
+    active ? "rehab-overview" : null,
     fetchRehabOverviewApi,
+    { refreshKey: refreshSeq },
   );
 
   // Resolve the active condition ID synchronously when overview loads so detail fetches immediately.
@@ -33,6 +34,9 @@ export function useRehabPanel(active: boolean): RehabPanelState {
           overviewConditions.some((c) => c.condition_id === selectedConditionId)
         ? selectedConditionId
         : firstConditionId;
+  const conditionChanged =
+    selectedConditionId !== null && effectiveConditionId !== selectedConditionId;
+  const effectivePlanVersion = conditionChanged ? null : selectedPlanVersion;
 
   useEffect(() => {
     if (overviewConditions === null) return;
@@ -44,12 +48,13 @@ export function useRehabPanel(active: boolean): RehabPanelState {
 
   const detail = useAsync<RehabConditionDetail>(
     active && effectiveConditionId !== null
-      ? `rehab-detail:${refreshSeq}:${effectiveConditionId}:${selectedPlanVersion ?? "latest"}`
+      ? `rehab-detail:${effectiveConditionId}:${effectivePlanVersion ?? "latest"}`
       : null,
     (signal) =>
       effectiveConditionId !== null
-        ? fetchRehabConditionApi(effectiveConditionId, selectedPlanVersion, signal)
+        ? fetchRehabConditionApi(effectiveConditionId, effectivePlanVersion, signal)
         : Promise.reject(new Error("No condition selected")),
+    { refreshKey: refreshSeq },
   );
 
   const selectCondition = useCallback((conditionId: number) => {
@@ -67,7 +72,7 @@ export function useRehabPanel(active: boolean): RehabPanelState {
     overview,
     selectedConditionId: effectiveConditionId,
     selectCondition,
-    selectedPlanVersion,
+    selectedPlanVersion: effectivePlanVersion,
     selectPlanVersion,
     detail,
     refresh,
