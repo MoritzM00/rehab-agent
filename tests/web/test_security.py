@@ -13,6 +13,7 @@ from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.tracing import SimpleTraceHook
 from rehab_agent.web.app import create_web_app
+from rehab_agent.web.security import LAN_HOST_SENTINEL
 from rehab_agent.web.server import allowed_hosts_for_bind, is_loopback_host
 
 
@@ -44,8 +45,21 @@ def test_web_dns_rebinding_origin_csp_and_sse_no_store(tmp_path: Path) -> None:
         return SimpleAgent(), hook
 
     assert allowed_hosts_for_bind("127.0.0.1") == ("127.0.0.1", "localhost", "::1")
-    assert allowed_hosts_for_bind("0.0.0.0") == ("*",)
+    assert allowed_hosts_for_bind("0.0.0.0") == ("127.0.0.1", "localhost", "::1", LAN_HOST_SENTINEL)
     assert "192.168.1.5" in allowed_hosts_for_bind("192.168.1.5")
+
+    lan_app = create_web_app(
+        settings=settings,
+        db=db,
+        agent_factory=fake_factory,
+        allowed_hosts=allowed_hosts_for_bind("0.0.0.0"),
+    )
+    lan_client = TestClient(lan_app, base_url="http://192.168.1.5:8000")
+    assert lan_client.get("/api/health", headers={"Host": "192.168.1.5:8000"}).status_code == 200
+    assert lan_client.get("/api/health", headers={"Host": "rehab.local:8000"}).status_code == 200
+    assert (
+        lan_client.get("/api/health", headers={"Host": "attacker.example:8000"}).status_code == 403
+    )
 
     app = create_web_app(
         settings=settings,

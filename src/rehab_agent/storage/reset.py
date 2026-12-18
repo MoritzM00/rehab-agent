@@ -110,6 +110,8 @@ def inspect_reset_scope(settings: Settings) -> ResetCounts:
         "channels_differ_from_defaults": False,
     }
 
+    if settings.db_path.is_symlink():
+        raise ValueError(f"Refusing to inspect symlinked database path: {settings.db_path}")
     if not settings.db_path.is_file():
         return counts
 
@@ -158,6 +160,8 @@ def has_anything_to_reset(counts: ResetCounts, scope: ResetScope) -> bool:
 
 
 def _reset_database(db_path: Path, scope: ResetScope) -> None:
+    if db_path.is_symlink():
+        raise ValueError(f"Refusing to reset symlinked database path: {db_path}")
     if not db_path.is_file():
         return
 
@@ -202,6 +206,10 @@ def _reset_database(db_path: Path, scope: ResetScope) -> None:
                 conn.execute("DELETE FROM knowledge_fts;")
                 conn.execute("DELETE FROM trusted_channels;")
                 seq_tables.append("trusted_channels")
+
+            _reset_sqlite_sequences(conn, tuple(seq_tables))
+
+            if scope == "all":
                 now = utc_now()
                 for name, handle, focus in DEFAULT_TRUSTED_CHANNELS:
                     conn.execute(
@@ -212,8 +220,6 @@ def _reset_database(db_path: Path, scope: ResetScope) -> None:
                         """,
                         (name, handle, focus, now, now),
                     )
-
-            _reset_sqlite_sequences(conn, tuple(seq_tables))
             if conn.in_transaction:
                 conn.execute("COMMIT;")
         except Exception:

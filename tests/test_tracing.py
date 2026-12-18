@@ -465,3 +465,35 @@ def test_trace_hook_listener_errors_do_not_break_tracing(tmp_path: Path) -> None
     hook.on_before_invocation(cast(Any, SimpleNamespace()))
     assert hook.trace_file.exists()
     assert "invocation_start" in hook.trace_file.read_text(encoding="utf-8")
+
+
+def test_trace_hook_redacts_exception_secrets_survives_oserror_and_limit_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    received: list[dict[str, object]] = []
+    hook = SimpleTraceHook(
+        session_id="secret-redact",
+        traces_dir=tmp_path,
+        show_in_cli=False,
+        event_listener=received.append,
+        secrets=("my-gemini-key", "my-yt-key"),
+    )
+    event = SimpleNamespace(
+        tool_use={"toolUseId": "tu-1", "name": "search_youtube"},
+        result=None,
+        exception=RuntimeError("GET https://api.example/v3?key=my-yt-key failed"),
+        duration=0.1,
+    )
+    hook.on_after_tool(cast(Any, event))
+    assert read_trace_events(hook.trace_file, limit=0) == []
+    events = read_trace_events(hook.trace_file, limit=5)
+    assert len(events) == 1
+    assert "my-yt-key" not in str(events[0]["error"])
+    assert "my-yt-key" not in str(received[0]["error"])
+
+    monkeypatch.setattr(
+        "rehab_agent.tracing.append_private_line",
+        lambda _p, _l: (_ for _ in ()).throw(OSError("disk full")),
+    )
+    hook.on_before_invocation(cast(Any, SimpleNamespace()))
+    assert len(received) == 2

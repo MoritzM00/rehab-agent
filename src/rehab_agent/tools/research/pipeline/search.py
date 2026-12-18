@@ -132,7 +132,9 @@ def run_candidate_search(
         )
 
     futures: dict[Future[tuple[str, object]], str] = {}
-    with ThreadPoolExecutor(max_workers=4) as executor:
+    executor = ThreadPoolExecutor(max_workers=4)
+    cancelled = False
+    try:
         for query in pubmed_queries:
             futures[executor.submit(_search_pubmed_task, query)] = f"PubMed search '{query}'"
         if yt_client.api_key and youtube_query.strip():
@@ -147,6 +149,7 @@ def run_candidate_search(
             try:
                 kind, payload = fut.result()
             except OperationCancelledError:
+                cancelled = True
                 for pending in futures:
                     pending.cancel()
                 raise
@@ -206,6 +209,8 @@ def run_candidate_search(
                                 auto_verified[str(entry["citation"])] = {
                                     k: str(v) for k, v in entry.items()
                                 }
+    finally:
+        executor.shutdown(wait=not cancelled, cancel_futures=cancelled)
 
     check_cancel_signal(cancel_signal, "Research cancelled by user.")
 

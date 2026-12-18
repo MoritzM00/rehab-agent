@@ -261,8 +261,11 @@ def upsert_exercise_card_in_conn(
         include_youtube=True,
         include_pmcid=True,
     )
+    inline_papers: list[PaperRecord] = []
     if inline_citations:
-        _, _, unverified_inline = resolve_verified_sources_in_conn(conn, inline_citations)
+        inline_papers, _, unverified_inline = resolve_verified_sources_in_conn(
+            conn, inline_citations
+        )
         if unverified_inline:
             joined_inline = ", ".join(unverified_inline)
             raise ValueError(
@@ -370,16 +373,16 @@ def upsert_exercise_card_in_conn(
 
     if cited_sources is not None:
         conn.execute("DELETE FROM exercise_papers WHERE exercise_slug = ?", (clean_slug,))
-        for paper in verified_papers:
-            cache_key = paper.get("cache_key")
-            if cache_key:
-                conn.execute(
-                    """
-                    INSERT OR IGNORE INTO exercise_papers (exercise_slug, paper_cache_key)
-                    VALUES (?, ?)
-                    """,
-                    (clean_slug, cache_key),
-                )
+    for paper in (*verified_papers, *inline_papers):
+        cache_key = paper.get("cache_key")
+        if cache_key:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO exercise_papers (exercise_slug, paper_cache_key)
+                VALUES (?, ?)
+                """,
+                (clean_slug, cache_key),
+            )
 
     card = get_exercise_card_in_conn(conn, clean_slug)
     assert card is not None
@@ -481,11 +484,11 @@ def list_exercise_cards_in_conn(
 
 
 def delete_exercise_card_in_conn(conn: sqlite3.Connection, slug_or_name: str) -> bool:
-    """Delete an Exercise Card and remove it from the FTS5 index."""
-    try:
-        clean_slug = slugify_slug(slug_or_name, label="exercise slug")
-    except ValueError:
+    """Delete an Exercise Card by slug, name, or alias and remove it from the FTS5 index."""
+    card = resolve_exercise_card_in_conn(conn, slug_or_name)
+    if card is None:
         return False
+    clean_slug = card["slug"]
     cursor = conn.execute("DELETE FROM exercise_cards WHERE slug = ?", (clean_slug,))
     if cursor.rowcount > 0:
         delete_fts_in_conn(conn, entity_type="exercise", entity_id=clean_slug)

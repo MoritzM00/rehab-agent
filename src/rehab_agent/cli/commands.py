@@ -105,10 +105,12 @@ def start_chat(*, session: str | None, no_trace_output: bool) -> None:
     """Lazy-load and start the interactive REPL so offline commands stay fast."""
     from rehab_agent.cli.repl import start_chat as run_chat
 
+    console = Console()
     try:
-        run_chat(session=session, no_trace_output=no_trace_output)
+        with _cli_error_guard(console):
+            run_chat(session=session, no_trace_output=no_trace_output)
     except ValueError as exc:
-        Console().print(f"[bold red]Configuration error:[/bold red] {escape(str(exc))}")
+        console.print(f"[bold red]Configuration error:[/bold red] {escape(str(exc))}")
         raise typer.Exit(code=1) from exc
 
 
@@ -311,8 +313,8 @@ def search(
 def sessions() -> None:
     """List saved local conversation sessions."""
     console = Console()
-    settings = load_settings()
     with _cli_error_guard(console):
+        settings = load_settings()
         print_sessions(console, settings.sessions_dir)
 
 
@@ -320,8 +322,8 @@ def sessions() -> None:
 def usage(session: TraceSessionArg = None) -> None:
     """Show per-turn and cumulative token usage for a session."""
     console = Console()
-    settings = load_settings()
     with _cli_error_guard(console):
+        settings = load_settings()
         resolved = _resolve_trace_or_exit(console, settings.traces_dir, session)
         if resolved is None:
             return
@@ -333,8 +335,8 @@ def usage(session: TraceSessionArg = None) -> None:
 def traces(session: TraceSessionArg = None) -> None:
     """Show recent tool-call traces for a session."""
     console = Console()
-    settings = load_settings()
     with _cli_error_guard(console):
+        settings = load_settings()
         resolved = _resolve_trace_or_exit(console, settings.traces_dir, session)
         if resolved is None:
             return
@@ -371,10 +373,10 @@ def reset(
 ) -> None:
     """Clear local personal data (default), optionally including Knowledge Base or caches."""
     console = Console()
-    settings = load_settings()
     scope: ResetScope = "all" if all_data else ("kb" if include_kb else "personal")
 
     with _cli_error_guard(console, label="Reset failed"):
+        settings = load_settings()
         counts = inspect_reset_scope(settings)
 
     if not has_anything_to_reset(counts, scope):

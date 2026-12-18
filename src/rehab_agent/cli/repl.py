@@ -5,7 +5,6 @@ from __future__ import annotations
 import inspect
 import shlex
 import signal
-import sqlite3
 import sys
 import threading
 from collections.abc import Callable, Generator
@@ -359,7 +358,7 @@ def run_repl(
                     state=state,
                     create_agent_for_session=create_agent_for_session,
                 )
-            except (ValueError, OSError, UnicodeDecodeError, sqlite3.Error) as exc:
+            except Exception as exc:
                 console.print(f"[bold red]Command error:[/bold red] {escape(str(exc))}")
                 continue
             if not should_continue:
@@ -384,10 +383,10 @@ def run_repl(
         console.print()
         cancel_signal = threading.Event()
         turn_trace_hook = state.trace_hook
-        prior_turn_count = len(summarize_session_usage(turn_trace_hook.trace_file)["turns"])
         turn_trace_hook.active_cancel_signal = cancel_signal
         needs_reset = False
         try:
+            prior_turn_count = len(summarize_session_usage(turn_trace_hook.trace_file)["turns"])
             with _scoped_turn_sigint(cancel_signal), active_stream.turn():
                 result = _invoke_agent(state.agent, user_input, cancel_signal=cancel_signal)
             if cancel_signal.is_set():

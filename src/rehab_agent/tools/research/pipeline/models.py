@@ -10,6 +10,7 @@ import httpx
 
 from rehab_agent.clients.youtube.parsers import format_duration, truncate_text
 from rehab_agent.storage.models import (
+    KBTopicDetail,
     PaperRecord,
     VerifiedSourceSummary,
     VerifiedVideoSummary,
@@ -61,6 +62,7 @@ class SynthesisOutput:
     cited_sources: list[str]
     stripped_unverified: list[str]
     used_fallback: bool = False
+    malformed_json_fallback: bool = False
 
 
 @dataclass
@@ -309,3 +311,65 @@ def format_task_error(exc: Exception, *, secrets: Sequence[str | None]) -> str:
     """Format and redact a non-cancellation task exception for warning logs."""
     raw = format_http_error(exc) if isinstance(exc, httpx.HTTPError) else str(exc)
     return redact_secrets(raw or type(exc).__name__, secrets=secrets)
+
+
+def collect_allowed_citations(
+    extracted: ExtractionStageResult,
+    existing_kb: KBTopicDetail | None,
+) -> tuple[list[str], set[str], set[str], list[str], dict[str, str]]:
+    """Return (ordered_allowed, allowed_set, allowed_pmcids, fallback_sources, doi_aliases)."""
+    ordered: list[str] = []
+    seen_lower: set[str] = set()
+    allowed_pmcids: set[str] = set()
+    fallback_sources: list[str] = []
+    doi_aliases: dict[str, str] = {}
+
+    def _add(cit: str, *, add_fallback: bool = False) -> None:
+        clean = cit.strip()
+        if not clean:
+            return
+        low = clean.lower()
+        if low not in seen_lower:
+            seen_lower.add(low)
+            ordered.append(clean)
+        if add_fallback and clean not in fallback_sources:
+            fallback_sources.append(clean)
+
+    for paper_item in extracted.papers:
+        _add(paper_item.citation, add_fallback=True)
+        pmcid = str(paper_item.paper.get("pmcid") or "").strip().upper()
+        if pmcid:
+            allowed_pmcids.add(pmcid)
+        doi = str(paper_item.paper.get("doi") or "").strip()
+        if doi:
+            doi_aliases[f"doi:{doi.lower()}"] = paper_item.citation
+    for video_item in extracted.videos:
+        _add(video_item.citation, add_fallback=video_item.is_trusted_channel)
+    for auto_cit in extracted.auto_verified_citations:
+        _add(auto_cit, add_fallback=False)
+    if existing_kb is not None:
+        for src in existing_kb["verified_sources"]:
+            _add(src["citation"], add_fallback=False)
+        for vid in existing_kb["verified_videos"]:
+            _add(vid["citation"], add_fallback=False)
+
+    if not fallback_sources and extracted.auto_verified_citations:
+        fallback_sources.extend(extracted.auto_verified_citations.keys())
+
+    return ordered, set(ordered), allowed_pmcids, fallback_sources, doi_aliases
+
+
+def has_kb_eligible_citation(
+    cited_sources: Sequence[str],
+    extracted: ExtractionStageResult,
+    existing_kb: KBTopicDetail | None,
+) -> bool:
+    """Return True if cited_sources contains at least one verified paper or trusted video."""
+    untrusted_video_cits = {
+        v.citation.lower() for v in extracted.videos if not v.is_trusted_channel
+    }
+    if existing_kb is not None:
+        for vid in existing_kb["verified_videos"]:
+            if not vid["is_trusted_channel"]:
+                untrusted_video_cits.add(vid["citation"].lower())
+    return any(cit.lower() not in untrusted_video_cits for cit in cited_sources)

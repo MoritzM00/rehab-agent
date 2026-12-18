@@ -15,6 +15,7 @@ from rehab_agent.cli.sessions import sanitize_session_id
 from rehab_agent.config import load_settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.web.app import create_web_app
+from rehab_agent.web.security import LAN_HOST_SENTINEL
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
@@ -40,7 +41,7 @@ def allowed_hosts_for_bind(host: str) -> tuple[str, ...]:
     """Compute allowed HTTP Host headers for the configured uvicorn bind address."""
     cleaned = host.strip().lower().strip("[]")
     if cleaned in ("0.0.0.0", "::", ""):
-        return ("*",)
+        return ("127.0.0.1", "localhost", "::1", LAN_HOST_SENTINEL)
     if cleaned in _LOOPBACK_HOSTS:
         return ("127.0.0.1", "localhost", "::1")
     return ("127.0.0.1", "localhost", "::1", cleaned)

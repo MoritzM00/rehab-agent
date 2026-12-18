@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import math
 import re
 import xml.etree.ElementTree as ET
@@ -259,14 +260,20 @@ def _parse_crossref_work(payload: Mapping[str, object], doi: str) -> PaperRecord
     authors_list = raw_authors if isinstance(raw_authors, list) else []
     author_names: list[str] = []
     for author in authors_list:
-        if isinstance(author, Mapping) and author.get("family"):
+        if not isinstance(author, Mapping):
+            continue
+        if author.get("family"):
             family = str(author.get("family") or "")
             given = str(author.get("given") or "")[:1]
             author_names.append(f"{family} {given}".strip())
+        elif author.get("name"):
+            collective = str(author.get("name") or "").strip()
+            if collective:
+                author_names.append(collective)
     authors_str = _format_authors(author_names)
 
     raw_abstract = str(msg.get("abstract") or "")
-    clean_abstract = re.sub(r"\s+", " ", _HTML_TAG_RE.sub(" ", raw_abstract)).strip()
+    clean_abstract = re.sub(r"\s+", " ", html.unescape(_HTML_TAG_RE.sub(" ", raw_abstract))).strip()
 
     return {
         "pmid": "",

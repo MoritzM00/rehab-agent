@@ -6,7 +6,7 @@ import re
 import threading
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 import httpx
 
@@ -64,6 +64,44 @@ def sleep_with_cancel(
         return
     sleep_fn(delay)
     check_cancel_signal(cancel_signal)
+
+
+def http_get_bounded(
+    client: httpx.Client,
+    url: str,
+    *,
+    max_bytes: int,
+    label: str = "HTTP response",
+    params: Mapping[str, str | int] | None = None,
+    headers: Mapping[str, str] | None = None,
+) -> httpx.Response:
+    """Perform a streaming GET that rejects and aborts responses exceeding ``max_bytes``."""
+    with client.stream("GET", url, params=params, headers=headers) as resp:
+        raw_len = resp.headers.get("Content-Length")
+        if raw_len is not None:
+            try:
+                declared = int(raw_len.strip())
+            except ValueError:
+                declared = -1
+            if declared > max_bytes:
+                raise ResponseTooLargeError(
+                    f"{label} exceeded maximum allowed size ({max_bytes} bytes)."
+                )
+        chunks: list[bytes] = []
+        total = 0
+        for chunk in resp.iter_bytes():
+            total += len(chunk)
+            if total > max_bytes:
+                raise ResponseTooLargeError(
+                    f"{label} exceeded maximum allowed size ({max_bytes} bytes)."
+                )
+            chunks.append(chunk)
+        return httpx.Response(
+            status_code=resp.status_code,
+            headers=resp.headers,
+            content=b"".join(chunks),
+            request=resp.request,
+        )
 
 
 def check_response_size(

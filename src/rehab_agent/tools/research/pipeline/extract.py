@@ -259,44 +259,52 @@ def run_source_extraction(
     warnings: list[str] = []
 
     futures: list[Future[_ExtractTaskResult]] = []
-    with ThreadPoolExecutor(max_workers=3) as executor:
+    future_labels: dict[object, str] = {}
+    executor = ThreadPoolExecutor(max_workers=3)
+    cancelled = False
+    try:
         for cit in full_text_papers:
             cand = paper_map.get(cit)
             if cand is not None:
-                futures.append(
-                    executor.submit(
-                        _extract_single_paper,
-                        cand=cand,
-                        lit_client=lit_client,
-                        source_extractor=source_extractor,
-                        default_focus=default_focus,
-                        cancel_signal=cancel_signal,
-                        secrets=secrets,
-                    )
+                paper_fut: Future[_ExtractTaskResult] = executor.submit(
+                    _extract_single_paper,
+                    cand=cand,
+                    lit_client=lit_client,
+                    source_extractor=source_extractor,
+                    default_focus=default_focus,
+                    cancel_signal=cancel_signal,
+                    secrets=secrets,
                 )
+                futures.append(paper_fut)
+                future_labels[paper_fut] = f"Paper extraction {cit}"
 
         for vcit in selected_videos:
             cand_v = video_map.get(vcit)
             if cand_v is not None:
-                futures.append(
-                    executor.submit(
-                        _extract_single_video,
-                        cand=cand_v,
-                        yt_client=yt_client,
-                        source_extractor=source_extractor,
-                        default_focus=default_focus,
-                        cancel_signal=cancel_signal,
-                        secrets=secrets,
-                    )
+                video_fut: Future[_ExtractTaskResult] = executor.submit(
+                    _extract_single_video,
+                    cand=cand_v,
+                    yt_client=yt_client,
+                    source_extractor=source_extractor,
+                    default_focus=default_focus,
+                    cancel_signal=cancel_signal,
+                    secrets=secrets,
                 )
+                futures.append(video_fut)
+                future_labels[video_fut] = f"Video extraction {vcit}"
 
         for fut in as_completed(futures):
+            label = future_labels.get(fut, "Source extraction")
             try:
                 task_result = fut.result()
             except OperationCancelledError:
+                cancelled = True
                 for pending in futures:
                     pending.cancel()
                 raise
+            except Exception as exc:
+                warnings.append(f"{label} failed: {format_task_error(exc, secrets=secrets)}")
+                continue
 
             if isinstance(task_result, _PaperExtractTaskResult):
                 full_text_summaries[task_result.citation] = (task_result.summary, task_result.mode)
@@ -310,6 +318,8 @@ def run_source_extraction(
                     ecit = entry.get("citation")
                     if ecit:
                         auto_verified[ecit] = entry
+    finally:
+        executor.shutdown(wait=not cancelled, cancel_futures=cancelled)
 
     check_cancel_signal(cancel_signal, "Research cancelled by user.")
 

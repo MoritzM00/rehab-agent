@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import shlex
 from typing import Literal, TypedDict
 
@@ -189,11 +190,12 @@ def execute_web_slash_command(
             )
         try:
             entry = kb.read_topic(arg)
-        except (OSError, UnicodeDecodeError) as exc:
+        except (OSError, UnicodeDecodeError):
+            logging.getLogger(__name__).exception("Failed to read Topic KB '%s'", arg)
             return _result(
                 command=cleaned,
                 title=f"Topic KB: {arg}",
-                markdown=f"Failed to read Topic Knowledge Base `{arg}`: {exc}",
+                markdown=f"Failed to read Topic Knowledge Base `{arg}`. Check server logs for details.",
                 status="error",
             )
         if entry is None:

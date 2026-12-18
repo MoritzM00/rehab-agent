@@ -208,8 +208,7 @@ class YouTubeClient:
             json_dict(resp),
             is_trusted_fn=lambda cid, handle: is_trusted_oembed_author(self.db, cid, handle),
         )
-        cached = self.db.cache_video(record)
-        return {**cached, "is_trusted_channel": record["is_trusted_channel"]}
+        return self.db.cache_video(record, trusted_override=record["is_trusted_channel"])
 
     def search_videos(
         self,
@@ -258,20 +257,26 @@ class YouTubeClient:
                             channel_id=target.channel_id,
                         )
                     except httpx.HTTPError as exc:
+                        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (
+                            401,
+                            403,
+                            429,
+                        ):
+                            raise
                         channel_errors.append(exc)
                         continue
                     channel_buckets.append(bucket)
 
                 if not channel_buckets and channel_errors:
                     raise channel_errors[0]
-                ordered_ids = interleave_video_ids(channel_buckets, limit=limit)
+                ordered_ids = interleave_video_ids(channel_buckets, limit=50)
 
             channel_videos: list[VideoRecord] = []
             if ordered_ids:
                 raw_channel = self._fetch_videos_metadata(client, ordered_ids, cache=False)
                 channel_videos = filter_relevant_channel_videos(
                     clean_query, raw_channel, trusted_only=trusted_only
-                )
+                )[:limit]
 
             videos = list(channel_videos)
             used_broad = False
@@ -420,7 +425,6 @@ class YouTubeClient:
                     metadata_source = "oembed"
 
         assert record is not None
-        oembed_trusted = record["is_trusted_channel"] if metadata_source == "oembed" else None
 
         # Upgrade cached videos whose descriptions use trailing-timestamp chapter formats.
         if not record.get("chapters") and record.get("description"):
@@ -460,9 +464,6 @@ class YouTubeClient:
                 except Exception as exc:
                     transcript_status = "unavailable"
                     transcript_note = f"Transcript unavailable: {exc}"
-
-        if oembed_trusted is not None:
-            record = {**record, "is_trusted_channel": oembed_trusted}
 
         extracted = list(record.get("extracted_citations") or [])
         verified_citations: list[dict[str, str]] = []

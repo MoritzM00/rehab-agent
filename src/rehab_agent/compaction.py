@@ -412,9 +412,10 @@ class TurnCompactingConversationManager(SlidingWindowConversationManager):
                     and len(text) > self.min_result_chars
                 ):
                     stub = _format_tool_result_stub(tool_name, tool_input, text)
-                    new_items.append({"text": stub})
-                    compacted += 1
-                    continue
+                    if len(stub) < len(text):
+                        new_items.append({"text": stub})
+                        compacted += 1
+                        continue
             new_items.append(item)
         if compacted == 0:
             return tool_result, 0

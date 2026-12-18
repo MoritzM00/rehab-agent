@@ -60,6 +60,7 @@ def create_rehab_agent(
         traces_dir=settings.traces_dir,
         console=console,
         show_in_cli=show_traces_in_cli,
+        secrets=(settings.gemini_api_key, settings.youtube_api_key, settings.ncbi_email),
     )
 
     kb = TopicKnowledgeBase(db, settings.kb_dir)

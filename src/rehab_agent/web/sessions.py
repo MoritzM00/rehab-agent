@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 from collections import OrderedDict
@@ -205,10 +206,13 @@ def load_session_history(
     if not session_file.is_file():
         return []
 
-    manager = FileSessionManager(session_id=validated_id, storage_dir=str(sessions_dir))
     try:
+        manager = FileSessionManager(session_id=validated_id, storage_dir=str(sessions_dir))
         raw_messages = manager.list_messages(validated_id, agent_id=agent_id)
-    except (SessionException, FileNotFoundError, ValueError):
+    except (SessionException, FileNotFoundError, ValueError, OSError, KeyError, TypeError) as exc:
+        logging.getLogger(__name__).warning(
+            "Failed to load session history for %s: %s", validated_id, exc
+        )
         return []
 
     events = (

@@ -18,6 +18,7 @@ from rehab_agent.clients.http import (
     NcbiThrottle,
     check_cancel_signal,
     check_response_size,
+    http_get_bounded,
     parse_xml_safely,
 )
 from rehab_agent.clients.literature.parsers import (
@@ -114,13 +115,17 @@ class LiteratureClient:
         url: str,
         *,
         params: dict[str, str | int],
+        max_bytes: int = MAX_PMC_XML_BYTES,
+        label: str = "NCBI HTTP response",
     ) -> httpx.Response:
         last_resp: httpx.Response | None = None
         for attempt in range(self._max_retries + 1):
             check_cancel_signal(self._cancel_signal, "PubMed request cancelled.")
             self._throttle.wait_for_slot()
             try:
-                resp = client.get(url, params=params)
+                resp = http_get_bounded(
+                    client, url, params=params, max_bytes=max_bytes, label=label
+                )
             except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
                 if attempt < self._max_retries:
                     delay = min(self._retry_backoff_seconds * (2**attempt), MAX_RETRY_AFTER_SECONDS)
@@ -406,23 +411,6 @@ class LiteratureClient:
                 )
 
         with self._client() as client:
-            # Refresh stale pre-PMCID cache rows at most once per cooldown window.
-            if (
-                not pmcid
-                and fetched_source == "local_cache"
-                and paper is not None
-                and paper.get("pmid")
-                and should_refresh_missing_pmcid(paper)
-            ):
-                refreshed = self._efetch_pmids(
-                    client,
-                    [str(paper["pmid"])],
-                    force_refresh=True,
-                )
-                if refreshed:
-                    paper = refreshed[0]
-                    pmcid = _normalize_pmcid(str(paper.get("pmcid") or ""))
-
             if not pmcid:
                 return {
                     "status": "unavailable",

@@ -25,9 +25,10 @@ from rehab_agent.tools.research.pipeline.llm import (
     normalize_stage_response,
 )
 from rehab_agent.tools.research.pipeline.models import (
-    ExtractionStageResult,
     QueryPlan,
     TriageSelection,
+    collect_allowed_citations,
+    has_kb_eligible_citation,
     paper_to_verified_summary,
     split_user_references,
     video_to_verified_summary,
@@ -51,64 +52,6 @@ from rehab_agent.tools.research.pipeline.prompts import (
 from rehab_agent.tools.research.pipeline.search import run_candidate_search
 from rehab_agent.tools.responses import format_http_error, redact_secrets, tool_error, tool_json
 from rehab_agent.tracing import SimpleTraceHook
-
-
-def _collect_allowed_citations(
-    extracted: ExtractionStageResult,
-    existing_kb: KBTopicDetail | None,
-) -> tuple[list[str], set[str], set[str], list[str]]:
-    """Return (ordered_allowed, allowed_set, allowed_pmcids, fallback_sources)."""
-    ordered: list[str] = []
-    seen_lower: set[str] = set()
-    allowed_pmcids: set[str] = set()
-    fallback_sources: list[str] = []
-
-    def _add(cit: str, *, add_fallback: bool = False) -> None:
-        clean = cit.strip()
-        if not clean:
-            return
-        low = clean.lower()
-        if low not in seen_lower:
-            seen_lower.add(low)
-            ordered.append(clean)
-        if add_fallback and clean not in fallback_sources:
-            fallback_sources.append(clean)
-
-    for paper_item in extracted.papers:
-        _add(paper_item.citation, add_fallback=True)
-        pmcid = str(paper_item.paper.get("pmcid") or "").strip().upper()
-        if pmcid:
-            allowed_pmcids.add(pmcid)
-    for video_item in extracted.videos:
-        _add(video_item.citation, add_fallback=video_item.is_trusted_channel)
-    for auto_cit in extracted.auto_verified_citations:
-        _add(auto_cit, add_fallback=False)
-    if existing_kb is not None:
-        for src in existing_kb["verified_sources"]:
-            _add(src["citation"], add_fallback=False)
-        for vid in existing_kb["verified_videos"]:
-            _add(vid["citation"], add_fallback=False)
-
-    if not fallback_sources and extracted.auto_verified_citations:
-        fallback_sources.extend(extracted.auto_verified_citations.keys())
-
-    return ordered, set(ordered), allowed_pmcids, fallback_sources
-
-
-def _has_kb_eligible_citation(
-    cited_sources: Sequence[str],
-    extracted: ExtractionStageResult,
-    existing_kb: KBTopicDetail | None,
-) -> bool:
-    """Return True if cited_sources contains at least one verified paper or trusted video."""
-    untrusted_video_cits = {
-        v.citation.lower() for v in extracted.videos if not v.is_trusted_channel
-    }
-    if existing_kb is not None:
-        for vid in existing_kb["verified_videos"]:
-            if not vid["is_trusted_channel"]:
-                untrusted_video_cits.add(vid["citation"].lower())
-    return any(cit.lower() not in untrusted_video_cits for cit in cited_sources)
 
 
 def run_research_pipeline(
@@ -343,8 +286,8 @@ def run_research_pipeline(
 
         # Stage 5: LLM Call #3 — Single-Pass Topic KB Synthesis & Persistence
         check_cancel_signal(effective_cancel, "Research cancelled by user.")
-        ordered_allowed, allowed_set, allowed_pmcids, fallback_sources = _collect_allowed_citations(
-            extracted, existing_kb
+        ordered_allowed, allowed_set, allowed_pmcids, fallback_sources, doi_aliases = (
+            collect_allowed_citations(extracted, existing_kb)
         )
         can_synthesize = bool(
             extracted.papers or extracted.videos or extracted.auto_verified_citations
@@ -354,6 +297,7 @@ def run_research_pipeline(
         kb_entry: KBTopicDetail | None = existing_kb
         resolved_slug = clean_existing_slug
         summary_text = ""
+        synthesis_warnings: list[str] = []
 
         with emitter.stage(
             "save_topic_kb",
@@ -397,32 +341,46 @@ def run_research_pipeline(
                     allowed_citations=allowed_set,
                     allowed_pmcids=allowed_pmcids,
                     fallback_sources=fallback_sources,
+                    doi_aliases=doi_aliases,
                 )
                 summary_text = synthesis.body_md
 
-                if synthesis.cited_sources and _has_kb_eligible_citation(
+                if synthesis.malformed_json_fallback:
+                    synthesis_warnings.append(
+                        "Stage 5 synthesis returned malformed/truncated JSON; skipped saving to Topic KB."
+                    )
+                    st.result_preview = json.dumps(
+                        {"status": "skipped", "reason": "malformed_json_fallback"}
+                    )
+                elif synthesis.cited_sources and has_kb_eligible_citation(
                     synthesis.cited_sources, extracted, existing_kb
                 ):
-                    saved = kb.save_topic(
-                        topic=synthesis.topic,
-                        slug=synthesis.slug,
-                        body_md=synthesis.body_md,
-                        cited_sources=synthesis.cited_sources,
-                    )
-                    kb_updated = True
-                    resolved_slug = saved["slug"]
                     try:
-                        kb_entry = kb.read_topic(saved["slug"])
-                    except (OSError, UnicodeDecodeError) as exc:
-                        kb_read_warning = f"Could not read saved Topic KB from disk: {exc}"
-                    st.result_preview = json.dumps(
-                        {
-                            "status": "saved",
-                            "slug": saved["slug"],
-                            "evidence_tier": saved["evidence_tier"],
-                            "source_count": saved["source_count"],
-                        }
-                    )
+                        saved = kb.save_topic(
+                            topic=synthesis.topic,
+                            slug=synthesis.slug,
+                            body_md=synthesis.body_md,
+                            cited_sources=synthesis.cited_sources,
+                        )
+                    except (ValueError, OSError, UnicodeDecodeError) as exc:
+                        safe_err = redact_secrets(str(exc), secrets=configured_secrets)
+                        synthesis_warnings.append(f"Failed to save Topic KB: {safe_err}")
+                        st.result_preview = json.dumps({"status": "save_failed", "error": safe_err})
+                    else:
+                        kb_updated = True
+                        resolved_slug = saved["slug"]
+                        try:
+                            kb_entry = kb.read_topic(saved["slug"])
+                        except (OSError, UnicodeDecodeError) as exc:
+                            kb_read_warning = f"Could not read saved Topic KB from disk: {exc}"
+                        st.result_preview = json.dumps(
+                            {
+                                "status": "saved",
+                                "slug": saved["slug"],
+                                "evidence_tier": saved["evidence_tier"],
+                                "source_count": saved["source_count"],
+                            }
+                        )
                 else:
                     st.result_preview = json.dumps(
                         {"status": "skipped", "reason": "no_kb_eligible_sources"}
@@ -464,7 +422,12 @@ def run_research_pipeline(
                 "refresh_kb=True was requested, but no verifiable PubMed papers or trusted "
                 "YouTube videos were available to save a Topic Knowledge Base."
             )
-        all_warnings = [*plan_warnings, *search_res.warnings, *extracted.warnings]
+        all_warnings = [
+            *plan_warnings,
+            *search_res.warnings,
+            *extracted.warnings,
+            *synthesis_warnings,
+        ]
         if all_warnings:
             payload["warnings"] = all_warnings
         return tool_json("ok", **payload)

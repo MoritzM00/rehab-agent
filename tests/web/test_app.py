@@ -291,3 +291,28 @@ def test_start_web_server_banner_escaping_warnings_and_timer_lifecycle(
     monkeypatch.setattr("rehab_agent.web.server.uvicorn.run", _fake_uvicorn_run)
     start_web_server(host="127.0.0.1", port=8001, open_browser=False)
     assert len(timers) == 2
+
+
+def test_corrupt_session_json_does_not_crash_session_listing(tmp_path: Path) -> None:
+    settings = Settings(
+        gemini_api_key="test-key",
+        gemini_model_id="gemini-test",
+        data_dir=tmp_path / "data",
+    )
+    settings.ensure_dirs()
+    db = RehabDatabase(settings.db_path)
+
+    bad_dir = settings.sessions_dir / "session_broken-s1"
+    bad_dir.mkdir(parents=True, exist_ok=True)
+    (bad_dir / "session.json").write_text("{corrupt-json", encoding="utf-8")
+
+    app = create_web_app(settings=settings, db=db)
+    client = TestClient(app)
+
+    resp = client.get("/api/sessions")
+    assert resp.status_code == 200
+    assert any(s["session_id"] == "broken-s1" for s in resp.json()["sessions"])
+
+    msgs = client.get("/api/sessions/broken-s1/messages")
+    assert msgs.status_code == 200
+    assert msgs.json()["messages"] == []

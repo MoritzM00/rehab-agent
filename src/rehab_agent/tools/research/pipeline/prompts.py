@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 
 from rehab_agent.storage.kb.format import strip_existing_verified_sources_section
@@ -71,7 +72,7 @@ Rules:
 
 
 def _escape_tag(text: str, tag: str) -> str:
-    return text.replace(f"</{tag}>", f"<\\/{tag}>")
+    return re.sub(rf"</{re.escape(tag)}\s*>", rf"<\/{tag}>", text, flags=re.IGNORECASE)
 
 
 def build_existing_kb_summary(kb_entry: KBTopicDetail | None) -> str:

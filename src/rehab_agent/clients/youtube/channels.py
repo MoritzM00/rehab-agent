@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 from typing import NamedTuple
 
@@ -74,7 +75,9 @@ def lookup_channel_id_by_name(
         target_cf = clean_name.casefold()
         for item in items:
             snippet = dict_field(item, "snippet")
-            title = str(snippet.get("title") or snippet.get("channelTitle") or "").strip()
+            title = html.unescape(
+                str(snippet.get("title") or snippet.get("channelTitle") or "")
+            ).strip()
             if title.casefold() == target_cf:
                 cid = str(dict_field(item, "id").get("channelId") or "").strip()
                 if cid:
@@ -142,6 +145,12 @@ def resolve_target_channels(
             try:
                 cid = resolve_trusted_channel_id(db, client, ch, headers=headers)
             except httpx.HTTPError as exc:
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (
+                    401,
+                    403,
+                    429,
+                ):
+                    raise
                 errors.append(exc)
                 continue
             if cid and cid not in seen_ids:
