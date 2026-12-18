@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import { memo, type ReactElement, useMemo } from "react";
 import {
   extractToolOutcomes,
   formatSubagentGroupSummary,
@@ -19,14 +19,14 @@ function getCallKey(tc: ToolCallRecord, index: number): string {
   return tc.tool_use_id ? `${tc.tool_use_id}-${index}` : `${tc.tool_name}-${index}`;
 }
 
-export function ToolTimeline({
+export const ToolTimeline = memo(function ToolTimeline({
   toolCalls,
   onOpenKnowledge,
 }: ToolTimelineProps): ReactElement | null {
-  if (toolCalls.length === 0) return null;
+  const groups = useMemo(() => groupToolCalls(toolCalls), [toolCalls]);
+  const outcomes = useMemo(() => extractToolOutcomes(toolCalls), [toolCalls]);
 
-  const groups = groupToolCalls(toolCalls);
-  const outcomes = extractToolOutcomes(toolCalls);
+  if (toolCalls.length === 0) return null;
 
   return (
     <div className="tool-timeline">
@@ -95,4 +95,4 @@ export function ToolTimeline({
       ) : null}
     </div>
   );
-}
+});

@@ -12,10 +12,7 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "preset": "recommended",
-      "security": {
-        "noDangerouslySetInnerHtml": "off"
-      }
+      "preset": "recommended"
     }
   },
   "javascript": {

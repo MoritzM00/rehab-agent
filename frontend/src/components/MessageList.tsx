@@ -1,8 +1,10 @@
-import { type ReactElement, type RefObject, useEffect } from "react";
+import { type ReactElement, type RefObject, useCallback, useEffect, useRef } from "react";
 import type { ToolOutcomeTarget } from "../lib/toolPresentation.ts";
 import type { TimelineItem } from "../types/api.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { WelcomeCard } from "./WelcomeCard.tsx";
+
+const NEAR_BOTTOM_PX = 96;
 
 interface MessageListProps {
   containerRef: RefObject<HTMLElement | null>;
@@ -21,12 +23,24 @@ export function MessageList({
   onSelectStarter,
   onOpenKnowledge,
 }: MessageListProps): ReactElement {
+  const isNearBottomRef = useRef(true);
+
+  const handleScroll = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+  }, [containerRef]);
+
   useEffect(() => {
     const el = containerRef.current;
     if (!el || scrollSignal.seq === 0) return;
-    const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
-    if (scrollSignal.force || isNearBottom) {
-      el.scrollTop = el.scrollHeight;
+    if (scrollSignal.force || isNearBottomRef.current) {
+      if (typeof el.scrollTo === "function") {
+        el.scrollTo({ top: el.scrollHeight, behavior: "instant" });
+      } else {
+        el.scrollTop = el.scrollHeight;
+      }
+      isNearBottomRef.current = true;
     }
   }, [containerRef, scrollSignal]);
 
@@ -36,6 +50,7 @@ export function MessageList({
       id="messages-container"
       className="messages-container"
       aria-busy={streaming}
+      onScroll={handleScroll}
     >
       <div id="messages-inner" className="messages-inner">
         {items.length === 0 ? (

@@ -17,6 +17,7 @@ interface ComposerProps {
   inputRef: RefObject<HTMLTextAreaElement | null>;
   value: string;
   onChange: (nextValue: string) => void;
+  ready: boolean;
   streaming: boolean;
   commandRunning: boolean;
   commands: readonly SlashCommandInfo[];
@@ -31,6 +32,7 @@ export function Composer({
   inputRef,
   value,
   onChange,
+  ready,
   streaming,
   commandRunning,
   commands,
@@ -78,6 +80,7 @@ export function Composer({
   const applySlashItem = async (item: SlashMatch, submitIfReady: boolean) => {
     setSelectedIndex(0);
     if (submitIfReady && item.autoSubmit) {
+      if (!ready || streaming || commandRunning) return;
       setMenuDismissed(true);
       onChange("");
       await onSubmitText(item.insertText);
@@ -134,7 +137,7 @@ export function Composer({
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const trimmed = value.trim();
-    if (!trimmed || streaming || commandRunning) return;
+    if (!trimmed || !ready || streaming || commandRunning) return;
     setMenuDismissed(true);
     setSelectedIndex(0);
     onChange("");
@@ -166,6 +169,7 @@ export function Composer({
             aria-controls="slash-menu"
             aria-expanded={menuVisible}
             aria-activedescendant={activeDescendant}
+            maxLength={32000}
             disabled={streaming}
             value={value}
             onChange={(e) => {
@@ -194,6 +198,7 @@ export function Composer({
               aria-label="Send message"
               title="Send"
               hidden={streaming}
+              disabled={!ready || commandRunning || !value.trim()}
             >
               <ArrowUpIcon />
             </button>

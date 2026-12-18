@@ -213,7 +213,7 @@ export function PainTrendChart({ checkins }: PainTrendChartProps): ReactElement 
             const isSelected = activeCheckin?.id === checkin.id;
             const dateLabel = formatShortDate(checkin.created_at);
             const ariaText = `${dateLabel}: pain during ${formatScore(checkin.pain_during)}, 24h pain ${formatScore(checkin.pain_24h)}`;
-            const hitWidth = total > 1 ? Math.max(16, PLOT_WIDTH / total) : 36;
+            const hitWidth = total > 1 ? Math.min(36, PLOT_WIDTH / (total - 1)) : 36;
 
             return (
               // biome-ignore lint/a11y/useSemanticElements: interactive SVG data point inside inline chart

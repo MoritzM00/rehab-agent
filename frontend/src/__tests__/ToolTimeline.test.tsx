@@ -11,6 +11,7 @@ import {
   groupToolCalls,
 } from "../lib/toolPresentation.ts";
 import type { ToolCallRecord } from "../types/api.ts";
+import { jsonResponse, sseResponse } from "./testHelpers.ts";
 
 function makeCall(overrides: Partial<ToolCallRecord> = {}): ToolCallRecord {
   return {
@@ -26,29 +27,6 @@ function makeCall(overrides: Partial<ToolCallRecord> = {}): ToolCallRecord {
     parent_tool_use_id: null,
     ...overrides,
   };
-}
-
-function jsonResponse(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
-
-function sseResponse(frames: string[]): Response {
-  const enc = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const frame of frames) {
-        controller.enqueue(enc.encode(frame));
-      }
-      controller.close();
-    },
-  });
-  return new Response(stream, {
-    status: 200,
-    headers: { "Content-Type": "text/event-stream" },
-  });
 }
 
 describe("toolPresentation helpers", () => {
@@ -217,7 +195,7 @@ describe("toolPresentation helpers", () => {
         target: { kind: "exercise", slug: "spanish-squat" },
       },
       {
-        key: "save_rehab_plan",
+        key: "save_rehab_plan:1",
         label: "Saved Rehab Plan",
         toolName: "save_rehab_plan",
       },
@@ -227,10 +205,40 @@ describe("toolPresentation helpers", () => {
         toolName: "save_condition",
       },
       {
-        key: "log_checkin",
+        key: "log_checkin:1",
         label: "Logged Check-in",
         toolName: "log_checkin",
       },
+    ]);
+  });
+
+  it("keeps distinct condition saves and avoids regex fallthrough on valid JSON previews", () => {
+    const outcomes = extractToolOutcomes([
+      makeCall({
+        tool_use_id: "p1",
+        tool_name: "save_rehab_plan",
+        tool_input: { condition_id: 1 },
+        status: "ok",
+      }),
+      makeCall({
+        tool_use_id: "p2",
+        tool_name: "save_rehab_plan",
+        tool_input: { condition_id: 2 },
+        status: "ok",
+      }),
+      makeCall({
+        tool_use_id: "kb-nested",
+        tool_name: "save_topic_kb",
+        tool_input: {},
+        result_preview: '{"status":"saved","other":{"slug":"wrong-slug"}}',
+        status: "ok",
+      }),
+    ]);
+
+    expect(outcomes.map((o) => o.key)).toEqual([
+      "save_rehab_plan:1",
+      "save_rehab_plan:2",
+      "save_topic_kb:kb-nested",
     ]);
   });
 });

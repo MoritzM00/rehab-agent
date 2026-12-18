@@ -360,14 +360,3 @@
   font-size: 12px;
   text-align: center;
 }
-
-@media (max-width: 640px) {
-  .usage-popover {
-    position: fixed;
-    top: 56px;
-    left: 12px;
-    right: 12px;
-    width: auto;
-    max-width: none;
-  }
-}

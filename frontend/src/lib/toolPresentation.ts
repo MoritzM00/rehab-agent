@@ -260,16 +260,27 @@ function extractPreviewField(preview: string, nestedKey: string, field: string):
       const parsed = JSON.parse(trimmed) as Record<string, unknown>;
       const nested = readStringField(parsed[nestedKey], field);
       if (nested) return nested;
-      const top = readStringField(parsed, field);
-      if (top) return top;
+      return readStringField(parsed, field);
     } catch {
       // Result preview may be truncated JSON; fall back to regex match below.
     }
   }
 
-  const pattern = new RegExp(`"${field}"\\s*:\\s*"([^"]+)"`);
+  const pattern = new RegExp(`"${field}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)+)"`);
   const match = trimmed.match(pattern);
-  return match?.[1]?.trim() ?? "";
+  if (!match?.[1]) return "";
+  try {
+    return (JSON.parse(`"${match[1]}"`) as string).trim();
+  } catch {
+    return match[1].trim();
+  }
+}
+
+function readConditionKey(toolCall: ToolCallRecord): string {
+  const raw = toolCall.tool_input?.condition_id;
+  if (typeof raw === "number" && Number.isFinite(raw)) return String(raw);
+  if (typeof raw === "string" && raw.trim()) return raw.trim();
+  return "";
 }
 
 function resolveSlug(
@@ -323,8 +334,9 @@ export function extractToolOutcomes(toolCalls: readonly ToolCallRecord[]): ToolO
             toolName: base,
           };
     } else if (base === "save_rehab_plan") {
+      const condId = readConditionKey(tc);
       pill = {
-        key: "save_rehab_plan",
+        key: condId ? `save_rehab_plan:${condId}` : "save_rehab_plan",
         label: "Saved Rehab Plan",
         toolName: base,
       };
@@ -341,8 +353,9 @@ export function extractToolOutcomes(toolCalls: readonly ToolCallRecord[]): ToolO
         toolName: base,
       };
     } else if (base === "log_checkin") {
+      const condId = readConditionKey(tc);
       pill = {
-        key: "log_checkin",
+        key: condId ? `log_checkin:${condId}` : "log_checkin",
         label: "Logged Check-in",
         toolName: base,
       };

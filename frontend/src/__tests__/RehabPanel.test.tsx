@@ -213,6 +213,15 @@ describe("My Rehab side panel", () => {
       expect(screen.getByText("Spanish squat holds 5x45s")).toBeInTheDocument();
     });
 
+    // Switching back to the latest version (v2) returns to follow-latest without ?plan_version=2.
+    fireEvent.change(screen.getByLabelText("Plan version"), { target: { value: "2" } });
+    await waitFor(() => {
+      expect(screen.getByText("Phase 2: Heavy Slow Resistance")).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("tabpanel")).getByText("Tempo leg press 4x8"),
+      ).toBeInTheDocument();
+    });
+
     // Quick-prompt buttons prefill composer.
     const composer = screen.getByLabelText("Chat message") as HTMLTextAreaElement;
     fireEvent.click(screen.getByRole("button", { name: "Log check-in" }));
@@ -270,6 +279,25 @@ describe("My Rehab side panel", () => {
     // Clicking earlier check-in row updates readout
     fireEvent.click(screen.getByRole("button", { name: /Spanish squat 5x45s/i }));
     expect(screen.getByText("Stairs next morning")).toBeInTheDocument();
+
+    // High-density check-ins (30 points): hit targets must not overlap adjacent points
+    const denseCheckins: CheckinRecord[] = Array.from({ length: 30 }, (_, idx) => ({
+      id: idx + 100,
+      condition_id: 1,
+      pain_during: idx % 5,
+      pain_24h: (idx + 1) % 5,
+      completed_summary: `Session ${idx + 1}`,
+      aggravating_factors: "",
+      notes: "",
+      created_at: `2026-06-${String(30 - idx).padStart(2, "0")}T08:00:00Z`,
+    }));
+    rerender(<PainTrendChart checkins={denseCheckins} />);
+    const hitRects = Array.from(
+      container.querySelectorAll<SVGRectElement>(".rehab-chart-point-group rect"),
+    );
+    expect(hitRects).toHaveLength(30);
+    const firstWidth = Number(hitRects[0]?.getAttribute("width"));
+    expect(firstWidth).toBeLessThanOrEqual(316 / 29 + 0.01);
   });
 
   it("renders contextual Ask Coach and Refresh stale topic actions in KnowledgeDetailView", async () => {
@@ -321,7 +349,12 @@ describe("My Rehab side panel", () => {
 
     await waitFor(() => {
       expect(overviewCalls).toBe(1);
+      expect(screen.getByText("None today")).toBeInTheDocument();
     });
+
+    // Select an earlier check-in before triggering a chat turn.
+    fireEvent.click(screen.getByRole("button", { name: /Spanish squat 5x45s/i }));
+    expect(screen.getByText("Stairs next morning")).toBeInTheDocument();
 
     const composer = screen.getByLabelText("Chat message");
     fireEvent.change(composer, { target: { value: "Logged 2/10 pain today." } });
@@ -331,5 +364,7 @@ describe("My Rehab side panel", () => {
       expect(screen.getByText("Logged your check-in.")).toBeInTheDocument();
       expect(overviewCalls).toBeGreaterThanOrEqual(2);
     });
+    // Background refresh keeps ConditionContent mounted and preserves selected check-in.
+    expect(screen.getByText("Stairs next morning")).toBeInTheDocument();
   });
 });

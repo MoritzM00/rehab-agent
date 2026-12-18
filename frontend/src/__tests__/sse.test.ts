@@ -65,5 +65,22 @@ describe("sse", () => {
       },
     };
     expect(await extractHttpError(plainResp, "Request failed")).toBe("Request failed (500)");
+
+    const validationResp = {
+      status: 422,
+      json: async () => ({
+        detail: [
+          {
+            type: "string_too_long",
+            loc: ["query", "q"],
+            msg: "String should have at most 200 characters",
+          },
+          { type: "missing", loc: ["body", "message"], msg: "Field required" },
+        ],
+      }),
+    };
+    expect(await extractHttpError(validationResp, "Search failed")).toBe(
+      "String should have at most 200 characters; Field required",
+    );
   });
 });

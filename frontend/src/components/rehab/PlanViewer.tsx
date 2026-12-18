@@ -1,8 +1,9 @@
 import type { ReactElement } from "react";
+import { isSafeHttpUrl } from "../../lib/http.ts";
 import type { PlanRecord, PlanVersionSummary } from "../../types/rehab.ts";
 import { ExternalLinkIcon } from "../Icons.tsx";
 import { MarkdownProse } from "../MarkdownProse.tsx";
-import { formatShortDate, isSafeHttpUrl } from "./formatDate.ts";
+import { formatShortDate } from "./formatDate.ts";
 
 export type PlanPillar = "why" | "exercises";
 
@@ -70,7 +71,10 @@ export function PlanViewer({
             onChange={(e) => {
               const next = Number(e.target.value);
               if (Number.isFinite(next) && next >= 1) {
-                onSelectVersion(next);
+                const latestVersion = planHistory[0]?.version;
+                onSelectVersion(
+                  latestVersion !== undefined && next === latestVersion ? null : next,
+                );
               }
             }}
           >

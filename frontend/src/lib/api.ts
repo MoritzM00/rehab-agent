@@ -6,7 +6,7 @@ import type {
   SessionsResponse,
   SlashCommandResult,
 } from "../types/api.ts";
-import { extractHttpError } from "./sse.ts";
+import { extractHttpError } from "./http.ts";
 
 export async function fetchHealthApi(): Promise<HealthResponse | null> {
   const res = await fetch("/api/health");

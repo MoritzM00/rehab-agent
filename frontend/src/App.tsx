@@ -118,6 +118,7 @@ export function App(): ReactElement {
           inputRef={inputRef}
           value={composerValue}
           onChange={setComposerValue}
+          ready={chat.sessionId !== null}
           streaming={chat.streaming}
           commandRunning={chat.commandRunning}
           commands={chat.commands}

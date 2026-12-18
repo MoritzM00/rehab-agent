@@ -4,6 +4,7 @@ import type {
   KnowledgeLists,
   KnowledgeSelection,
 } from "../../hooks/useKnowledgePanel.ts";
+import { isSafeHttpUrl } from "../../lib/http.ts";
 import type { KnowledgeEntityType, KnowledgeHit, KnowledgeScope } from "../../types/knowledge.ts";
 import { ExternalLinkIcon } from "../Icons.tsx";
 
@@ -18,10 +19,6 @@ export function humanizeTier(tier: string): string {
   return tier.replace(/_/g, " ");
 }
 
-function isSafeHttpUrl(url: string | null): url is string {
-  return url !== null && /^https?:\/\//i.test(url);
-}
-
 interface RowProps {
   type: KnowledgeEntityType;
   title: string;
@@ -30,6 +27,7 @@ interface RowProps {
 }
 
 function RowContent({ type, title, snippet, badges }: RowProps): ReactElement {
+  const uniqueBadges = Array.from(new Set(badges));
   return (
     <>
       <span className="kp-row-head">
@@ -37,9 +35,9 @@ function RowContent({ type, title, snippet, badges }: RowProps): ReactElement {
         <span className="kp-row-title">{title}</span>
       </span>
       {snippet ? <span className="kp-row-snippet">{snippet}</span> : null}
-      {badges.length > 0 ? (
+      {uniqueBadges.length > 0 ? (
         <span className="kp-badges">
-          {badges.map((badge) => (
+          {uniqueBadges.map((badge) => (
             <span key={badge} className="kp-badge">
               {badge}
             </span>

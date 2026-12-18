@@ -1,13 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
-
-function jsonResponse(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
+import { jsonResponse } from "./testHelpers.ts";
 
 function mockBaseEndpoints(extra?: (url: string) => Response | null) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {

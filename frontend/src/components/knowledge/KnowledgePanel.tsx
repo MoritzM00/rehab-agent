@@ -196,6 +196,7 @@ export function KnowledgePanel({
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search topics, exercises, videos, papers…"
                 aria-label="Search local knowledge"
+                maxLength={200}
                 autoComplete="off"
                 spellCheck={false}
               />

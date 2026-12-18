@@ -1,4 +1,5 @@
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
+import { usePopoverDismiss } from "../hooks/usePopoverDismiss.ts";
 import type { Theme } from "../hooks/useTheme.ts";
 import { formatNumber } from "../lib/format.ts";
 import type { SessionSummary, UsageSummary } from "../types/api.ts";
@@ -61,57 +62,17 @@ export function Topbar({
 
   const usageText = formatUsagePill(usage);
 
+  const closeSessionPopover = useCallback(() => setPopoverOpen(false), []);
+  const closeUsagePopover = useCallback(() => setUsageOpen(false), []);
+
   useEffect(() => {
     if (!usageText) {
       setUsageOpen(false);
     }
   }, [usageText]);
 
-  useEffect(() => {
-    if (!popoverOpen) return;
-    const handleDocumentClick = (e: MouseEvent) => {
-      if (menuRef.current && e.target instanceof Node && !menuRef.current.contains(e.target)) {
-        setPopoverOpen(false);
-      }
-    };
-    const handleKeydown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setPopoverOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("click", handleDocumentClick);
-    document.addEventListener("keydown", handleKeydown);
-    return () => {
-      document.removeEventListener("click", handleDocumentClick);
-      document.removeEventListener("keydown", handleKeydown);
-    };
-  }, [popoverOpen]);
-
-  useEffect(() => {
-    if (!usageOpen) return;
-    const handleDocumentClick = (e: MouseEvent) => {
-      if (
-        usageMenuRef.current &&
-        e.target instanceof Node &&
-        !usageMenuRef.current.contains(e.target)
-      ) {
-        setUsageOpen(false);
-      }
-    };
-    const handleKeydown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setUsageOpen(false);
-        usageTriggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("click", handleDocumentClick);
-    document.addEventListener("keydown", handleKeydown);
-    return () => {
-      document.removeEventListener("click", handleDocumentClick);
-      document.removeEventListener("keydown", handleKeydown);
-    };
-  }, [usageOpen]);
+  usePopoverDismiss(popoverOpen, menuRef, triggerRef, closeSessionPopover);
+  usePopoverDismiss(usageOpen, usageMenuRef, usageTriggerRef, closeUsagePopover);
 
   const baseUrl = import.meta.env.BASE_URL;
 

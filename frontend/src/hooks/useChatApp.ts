@@ -8,6 +8,7 @@ import {
   fetchSessionsApi,
 } from "../lib/api.ts";
 import { type AssistantTimelineItem, streamChatTurn } from "../lib/chatStream.ts";
+import { isAbortError } from "../lib/http.ts";
 import type {
   ApiChatMessage,
   SessionSummary,
@@ -138,13 +139,14 @@ export function useChatApp(focusComposer: () => void) {
         sessionIdRef.current = nextSessionId;
         setSessionId(nextSessionId);
         syncUrlSession(nextSessionId);
+        showBanner(apiKeyConfiguredRef.current ? "" : MISSING_KEY_BANNER, false);
         const messages = Array.isArray(data.messages) ? data.messages : [];
         setItems(toTimelineItems(messages));
         setUsage(data.usage ?? null);
         requestScroll(true);
         return true;
       } catch (err) {
-        if ((err instanceof DOMException || err instanceof Error) && err.name === "AbortError") {
+        if (isAbortError(err)) {
           return false;
         }
         if (reqSeq === sessionLoadSeqRef.current) {
@@ -260,7 +262,7 @@ export function useChatApp(focusComposer: () => void) {
   const sendMessage = useCallback(
     async (text: string) => {
       const targetSessionId = sessionIdRef.current;
-      if (!text || streamingRef.current || !targetSessionId) return;
+      if (!text || streamingRef.current || commandRunningRef.current || !targetSessionId) return;
 
       showBanner(apiKeyConfiguredRef.current ? "" : MISSING_KEY_BANNER, false);
 

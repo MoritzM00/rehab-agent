@@ -115,13 +115,6 @@ body.kp-resizing {
   min-width: 0;
 }
 
-.kp-header-icon {
-  width: 17px;
-  height: 17px;
-  color: var(--accent);
-  flex-shrink: 0;
-}
-
 .kp-title {
   margin: 0;
   font-size: 14px;

@@ -1,4 +1,4 @@
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { memo, type ReactElement, useEffect, useRef, useState } from "react";
 import { formatNumber } from "../lib/format.ts";
 import { getLiveStatusText, type ToolOutcomeTarget } from "../lib/toolPresentation.ts";
 import type { TimelineItem } from "../types/api.ts";
@@ -58,7 +58,10 @@ interface MessageRowProps {
   onOpenKnowledge?: (target: ToolOutcomeTarget) => void;
 }
 
-export function MessageRow({ item, onOpenKnowledge }: MessageRowProps): ReactElement {
+export const MessageRow = memo(function MessageRow({
+  item,
+  onOpenKnowledge,
+}: MessageRowProps): ReactElement {
   if (item.kind === "user") {
     return (
       <div className="message-row user">
@@ -75,7 +78,6 @@ export function MessageRow({ item, onOpenKnowledge }: MessageRowProps): ReactEle
         </span>
         <article
           className={`assistant-card command-card${item.status === "error" ? " error" : ""}`}
-          data-raw-markdown={item.markdown}
         >
           <div className="assistant-header">
             <div className="command-title-wrap">
@@ -102,7 +104,7 @@ export function MessageRow({ item, onOpenKnowledge }: MessageRowProps): ReactEle
       <span className="assistant-avatar">
         <BrandMark />
       </span>
-      <article className="assistant-card" data-raw-markdown={item.text}>
+      <article className="assistant-card">
         <div className="assistant-header">
           <span className="assistant-role">Rehab Agent</span>
           <CopyButton rawMarkdown={item.text} ariaLabel="Copy response" />
@@ -135,4 +137,4 @@ export function MessageRow({ item, onOpenKnowledge }: MessageRowProps): ReactEle
       </article>
     </div>
   );
-}
+});
