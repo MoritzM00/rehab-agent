@@ -351,4 +351,69 @@ describe("KnowledgePanel", () => {
     expect(panel.style.getPropertyValue("--kp-width")).toBe("");
     expect(window.localStorage.getItem("rehab-agent-knowledge-panel-width")).toBeNull();
   });
+
+  it("groups exercise cards by body area by default and filters via body-area chips", async () => {
+    mockBaseEndpoints((url) => {
+      if (url === "/api/knowledge/exercises") {
+        return jsonResponse({
+          exercises: [
+            {
+              slug: "spanish-squat",
+              title: "Spanish Squat Isometric",
+              body_area: "knee",
+              equipment: "Heavy band",
+              revision: 1,
+              demo_video_count: 1,
+              paper_count: 2,
+            },
+            {
+              slug: "wall-sit",
+              title: "Wall Sit Isometric",
+              body_area: "knee",
+              equipment: "Wall",
+              revision: 1,
+              demo_video_count: 1,
+              paper_count: 1,
+            },
+            {
+              slug: "side-lying-er",
+              title: "Side-Lying External Rotation",
+              body_area: "shoulder",
+              equipment: "Light dumbbell",
+              revision: 1,
+              demo_video_count: 1,
+              paper_count: 1,
+            },
+          ],
+        });
+      }
+      return null;
+    });
+
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /knowledge/i }));
+
+    // Wait for exercise cards and body-area filter chips to appear.
+    const kneeFilter = await screen.findByRole("button", { name: "Knee (2)" });
+    const shoulderFilter = screen.getByRole("button", { name: "Shoulder (1)" });
+    expect(screen.getByRole("button", { name: "All (3)" })).toHaveAttribute("aria-pressed", "true");
+
+    // Grouped visually by default (Knee + Shoulder headings present, all 3 cards shown).
+    expect(screen.getByRole("heading", { name: /Knee/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Shoulder/i })).toBeInTheDocument();
+    expect(screen.getByText("Spanish Squat Isometric")).toBeInTheDocument();
+    expect(screen.getByText("Side-Lying External Rotation")).toBeInTheDocument();
+
+    // Filter to Knee -> hides Shoulder exercise.
+    fireEvent.click(kneeFilter);
+    expect(kneeFilter).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Spanish Squat Isometric")).toBeInTheDocument();
+    expect(screen.getByText("Wall Sit Isometric")).toBeInTheDocument();
+    expect(screen.queryByText("Side-Lying External Rotation")).not.toBeInTheDocument();
+
+    // Filter to Shoulder -> shows only Shoulder exercise.
+    fireEvent.click(shoulderFilter);
+    expect(screen.getByText("Side-Lying External Rotation")).toBeInTheDocument();
+    expect(screen.queryByText("Spanish Squat Isometric")).not.toBeInTheDocument();
+  });
 });

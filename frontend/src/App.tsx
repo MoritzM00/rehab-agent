@@ -65,10 +65,25 @@ export function App(): ReactElement {
   const handleOpenKnowledge = useCallback(
     (target: ToolOutcomeTarget) => {
       knowledge.setOpen(true);
+      if (target.kind === "rehab") {
+        knowledge.setActiveTab("rehab");
+        knowledge.select(null);
+        if (target.conditionId !== undefined) {
+          rehab.selectCondition(target.conditionId);
+        }
+        rehab.refresh();
+        return;
+      }
       knowledge.setActiveTab("knowledge");
       knowledge.select(target);
     },
-    [knowledge.setOpen, knowledge.setActiveTab, knowledge.select],
+    [
+      knowledge.setOpen,
+      knowledge.setActiveTab,
+      knowledge.select,
+      rehab.selectCondition,
+      rehab.refresh,
+    ],
   );
 
   const activeMessageCount = chat.items.filter((item) => item.kind !== "command").length;

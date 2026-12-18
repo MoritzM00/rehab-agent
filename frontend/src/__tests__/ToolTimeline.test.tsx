@@ -198,6 +198,7 @@ describe("toolPresentation helpers", () => {
         key: "save_rehab_plan:1",
         label: "Saved Rehab Plan",
         toolName: "save_rehab_plan",
+        target: { kind: "rehab", conditionId: 1 },
       },
       {
         key: "save_condition:saved condition: patellar tendinopathy",
@@ -321,9 +322,13 @@ describe("ToolTimeline & MessageRow", () => {
       slug: "patellar-tendinopathy",
     });
 
-    // Non-knowledge outcome renders as text, not a button.
-    expect(screen.getByText("Saved Rehab Plan")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Saved Rehab Plan/i })).toBeNull();
+    // Saved Rehab Plan outcome pill opens My Rehab directly for that condition.
+    const planPill = screen.getByRole("button", { name: /Saved Rehab Plan/i });
+    fireEvent.click(planPill);
+    expect(onOpenKnowledge).toHaveBeenCalledWith({
+      kind: "rehab",
+      conditionId: 1,
+    });
   });
 
   it("displays live Researcher step status in MessageRow thinking indicator", () => {
@@ -468,5 +473,47 @@ describe("App integration: process timeline & knowledge pill navigation", () => 
     await waitFor(() => {
       expect(screen.getByText("Heavy slow resistance is well supported.")).toBeInTheDocument();
     });
+  });
+
+  it("extracts clickable My Rehab target for save_rehab_plan and exercise targets for prepare_exercise_cards", () => {
+    const outcomes = extractToolOutcomes([
+      makeCall({
+        tool_use_id: "tu-cur",
+        tool_name: "prepare_exercise_cards",
+        result_preview: JSON.stringify({
+          status: "ok",
+          cards: [
+            { slug: "wall-sit-isometric", name: "Wall Sit Isometric" },
+            { slug: "spanish-squat-isometric", name: "Spanish Squat Isometric" },
+          ],
+        }),
+      }),
+      makeCall({
+        tool_use_id: "tu-plan",
+        tool_name: "save_rehab_plan",
+        tool_input: { condition_id: 2, title: "Knee Plan" },
+      }),
+    ]);
+
+    expect(outcomes).toEqual([
+      {
+        key: "exercise:wall-sit-isometric",
+        label: "Saved Exercise: wall-sit-isometric",
+        toolName: "prepare_exercise_cards",
+        target: { kind: "exercise", slug: "wall-sit-isometric" },
+      },
+      {
+        key: "exercise:spanish-squat-isometric",
+        label: "Saved Exercise: spanish-squat-isometric",
+        toolName: "prepare_exercise_cards",
+        target: { kind: "exercise", slug: "spanish-squat-isometric" },
+      },
+      {
+        key: "save_rehab_plan:2",
+        label: "Saved Rehab Plan",
+        toolName: "save_rehab_plan",
+        target: { kind: "rehab", conditionId: 2 },
+      },
+    ]);
   });
 });

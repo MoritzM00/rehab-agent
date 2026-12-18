@@ -1,11 +1,16 @@
-import type { ReactElement } from "react";
+import { type ReactElement, useMemo, useState } from "react";
 import type {
   AsyncState,
   KnowledgeLists,
   KnowledgeSelection,
 } from "../../hooks/useKnowledgePanel.ts";
 import { isSafeHttpUrl } from "../../lib/http.ts";
-import type { KnowledgeEntityType, KnowledgeHit, KnowledgeScope } from "../../types/knowledge.ts";
+import type {
+  ExerciseListItem,
+  KnowledgeEntityType,
+  KnowledgeHit,
+  KnowledgeScope,
+} from "../../types/knowledge.ts";
 import { ExternalLinkIcon } from "../Icons.tsx";
 
 const TYPE_LABELS: Record<KnowledgeEntityType, string> = {
@@ -124,6 +129,138 @@ export function SearchResults({ results, query, onSelect }: SearchResultsProps):
   );
 }
 
+function normalizeBodyArea(area: string): string {
+  const clean = area.trim().toLowerCase();
+  return clean || "other";
+}
+
+function formatBodyAreaLabel(areaKey: string): string {
+  return areaKey
+    .split(/\s+/)
+    .map((word) => (word ? word.charAt(0).toUpperCase() + word.slice(1) : ""))
+    .join(" ");
+}
+
+interface ExerciseGroup {
+  areaKey: string;
+  label: string;
+  items: ExerciseListItem[];
+}
+
+function groupExercisesByArea(exercises: readonly ExerciseListItem[]): ExerciseGroup[] {
+  const byArea = new Map<string, ExerciseListItem[]>();
+  for (const card of exercises) {
+    const key = normalizeBodyArea(card.body_area);
+    const list = byArea.get(key);
+    if (list) {
+      list.push(card);
+    } else {
+      byArea.set(key, [card]);
+    }
+  }
+  return Array.from(byArea.entries())
+    .sort(([a], [b]) => {
+      if (a === "other" && b !== "other") return 1;
+      if (b === "other" && a !== "other") return -1;
+      return a.localeCompare(b);
+    })
+    .map(([areaKey, items]) => ({
+      areaKey,
+      label: formatBodyAreaLabel(areaKey),
+      items,
+    }));
+}
+
+interface ExerciseCardsSectionProps {
+  exercises: readonly ExerciseListItem[];
+  onSelect: (selection: KnowledgeSelection) => void;
+}
+
+function ExerciseCardsSection({ exercises, onSelect }: ExerciseCardsSectionProps): ReactElement {
+  const [selectedArea, setSelectedArea] = useState<string>("all");
+  const groups = useMemo(() => groupExercisesByArea(exercises), [exercises]);
+
+  const effectiveArea =
+    selectedArea !== "all" && groups.some((g) => g.areaKey === selectedArea) ? selectedArea : "all";
+  const visibleGroups =
+    effectiveArea === "all" ? groups : groups.filter((g) => g.areaKey === effectiveArea);
+  const showGroupHeadings = effectiveArea === "all" && groups.length > 1;
+  const visibleCount =
+    effectiveArea === "all" ? exercises.length : (visibleGroups[0]?.items.length ?? 0);
+
+  return (
+    <section className="kp-section" aria-label="Exercise cards">
+      <h3 className="kp-section-title">
+        Exercise cards <span className="kp-count">{visibleCount}</span>
+      </h3>
+      {exercises.length === 0 ? (
+        <StatusLine text="No exercise cards saved yet." />
+      ) : (
+        <>
+          {groups.length > 1 ? (
+            <fieldset className="kp-area-filters" aria-label="Filter exercise cards by body area">
+              <button
+                type="button"
+                className={`kp-area-chip${effectiveArea === "all" ? " active" : ""}`}
+                aria-pressed={effectiveArea === "all"}
+                onClick={() => setSelectedArea("all")}
+              >
+                All ({exercises.length})
+              </button>
+              {groups.map((group) => {
+                const active = effectiveArea === group.areaKey;
+                return (
+                  <button
+                    key={group.areaKey}
+                    type="button"
+                    className={`kp-area-chip${active ? " active" : ""}`}
+                    aria-pressed={active}
+                    onClick={() => setSelectedArea(group.areaKey)}
+                  >
+                    {group.label} ({group.items.length})
+                  </button>
+                );
+              })}
+            </fieldset>
+          ) : null}
+
+          {visibleGroups.map((group) => (
+            <div key={group.areaKey} className="kp-area-group">
+              {showGroupHeadings ? (
+                <h4 className="kp-area-group-title">
+                  {group.label} <span className="kp-count">{group.items.length}</span>
+                </h4>
+              ) : null}
+              <ul className="kp-list">
+                {group.items.map((card) => (
+                  <li key={card.slug}>
+                    <button
+                      type="button"
+                      className="kp-row"
+                      onClick={() => onSelect({ kind: "exercise", slug: card.slug })}
+                    >
+                      <RowContent
+                        type="exercise"
+                        title={card.title}
+                        badges={[
+                          showGroupHeadings ? "" : card.body_area,
+                          card.equipment,
+                          card.demo_video_count ? `${card.demo_video_count} videos` : "",
+                          card.paper_count ? `${card.paper_count} papers` : "",
+                        ].filter(Boolean)}
+                      />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </>
+      )}
+    </section>
+  );
+}
+
 interface BrowseListsProps {
   lists: AsyncState<KnowledgeLists>;
   scope: KnowledgeScope;
@@ -179,39 +316,7 @@ export function BrowseLists({ lists, scope, onSelect }: BrowseListsProps): React
           )}
         </section>
       ) : null}
-      {showExercises ? (
-        <section className="kp-section" aria-label="Exercise cards">
-          <h3 className="kp-section-title">
-            Exercise cards <span className="kp-count">{exercises.length}</span>
-          </h3>
-          {exercises.length === 0 ? (
-            <StatusLine text="No exercise cards saved yet." />
-          ) : (
-            <ul className="kp-list">
-              {exercises.map((card) => (
-                <li key={card.slug}>
-                  <button
-                    type="button"
-                    className="kp-row"
-                    onClick={() => onSelect({ kind: "exercise", slug: card.slug })}
-                  >
-                    <RowContent
-                      type="exercise"
-                      title={card.title}
-                      badges={[
-                        card.body_area,
-                        card.equipment,
-                        card.demo_video_count ? `${card.demo_video_count} videos` : "",
-                        card.paper_count ? `${card.paper_count} papers` : "",
-                      ].filter(Boolean)}
-                    />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      ) : null}
+      {showExercises ? <ExerciseCardsSection exercises={exercises} onSelect={onSelect} /> : null}
     </>
   );
 }

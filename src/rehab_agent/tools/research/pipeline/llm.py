@@ -18,7 +18,7 @@ from rehab_agent.clients.http import check_cancel_signal
 from rehab_agent.config import Settings
 from rehab_agent.tracing import SimpleTraceHook, _preview_text
 
-PipelineStageName = Literal["plan_queries", "triage_sources", "synthesize_kb"]
+PipelineStageName = Literal["plan_queries", "triage_sources", "synthesize_kb", "curate_cards"]
 
 
 class StageUsage(TypedDict, total=False):
@@ -110,6 +110,8 @@ def create_gemini_stage_llm(
     *,
     settings: Settings,
     cancel_signal: threading.Event | None = None,
+    agent_prefix: str = "researcher",
+    agent_display_name: str = "Rehab Researcher",
 ) -> StageLLMCallable:
     """Create a production single-turn tool-less Gemini caller backed by Strands GeminiModel."""
 
@@ -120,7 +122,7 @@ def create_gemini_stage_llm(
         user_prompt: str,
         temperature: float = 0.1,
     ) -> StageLLMResponse:
-        check_cancel_signal(cancel_signal, "Research cancelled by user.")
+        check_cancel_signal(cancel_signal, "Operation cancelled by user.")
         model = GeminiModel(
             client_args={"api_key": settings.gemini_api_key},
             model_id=settings.research_model_id,
@@ -131,8 +133,8 @@ def create_gemini_stage_llm(
             tools=[],
             system_prompt=system_prompt,
             session_manager=None,
-            agent_id=f"researcher_{stage}",
-            name="Rehab Researcher",
+            agent_id=f"{agent_prefix}_{stage}",
+            name=agent_display_name,
             hooks=[],
             callback_handler=None,
         )
@@ -141,7 +143,7 @@ def create_gemini_stage_llm(
             cancel_signal=cancel_signal,
             limits={"turns": 2},
         )
-        check_cancel_signal(cancel_signal, "Research cancelled by user.")
+        check_cancel_signal(cancel_signal, "Operation cancelled by user.")
         return StageLLMResponse(
             text=str(result).strip(),
             usage=extract_agent_usage(result),
@@ -162,9 +164,14 @@ class StageTraceResult:
 class PipelineTraceEmitter:
     """Emits SimpleTraceHook child events and aggregates token usage for the staged pipeline."""
 
-    def __init__(self, parent_trace_hook: SimpleTraceHook | None) -> None:
+    def __init__(
+        self,
+        parent_trace_hook: SimpleTraceHook | None,
+        *,
+        agent_name: str = "researcher",
+    ) -> None:
         self._child_hook = (
-            parent_trace_hook.create_child_hook(agent_name="researcher")
+            parent_trace_hook.create_child_hook(agent_name=agent_name)
             if parent_trace_hook is not None
             else None
         )

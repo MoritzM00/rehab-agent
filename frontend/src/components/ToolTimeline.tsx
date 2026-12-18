@@ -73,7 +73,9 @@ export const ToolTimeline = memo(function ToolTimeline({
                   key={outcome.key}
                   type="button"
                   className="outcome-pill interactive"
-                  title="Open in Knowledge panel"
+                  title={
+                    target.kind === "rehab" ? "Open in My Rehab panel" : "Open in Knowledge panel"
+                  }
                   onClick={() => onOpenKnowledge(target)}
                 >
                   <CheckIcon />

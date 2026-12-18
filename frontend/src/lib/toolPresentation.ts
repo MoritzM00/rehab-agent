@@ -15,7 +15,15 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   get_exercise_card: "Reading Exercise Card",
   get_exercise_cards: "Reading Exercise Cards",
   save_exercise_card: "Saving Exercise Card",
+  prepare_exercise_cards: "Preparing Exercise Cards",
+  resolve_existing: "Checking existing cards",
+  search_demos: "Searching YouTube demos",
+  curate_cards: "Saving Exercise Cards",
   research_topic: "Researching topic",
+  plan_queries: "Planning queries",
+  search_sources: "Searching sources",
+  triage_sources: "Triaging sources",
+  extract_sources: "Extracting sources",
   search_pubmed: "Searching PubMed",
   fetch_paper_details: "Verifying paper",
   fetch_papers: "Verifying papers",
@@ -47,10 +55,8 @@ export interface ToolTimelineGroup {
   children: ToolCallRecord[];
 }
 
-export interface ToolOutcomeTarget {
-  kind: "topic" | "exercise";
-  slug: string;
-}
+export type ToolOutcomeTarget =
+  { kind: "topic" | "exercise"; slug: string } | { kind: "rehab"; conditionId?: number };
 
 export interface ToolOutcomePill {
   key: string;
@@ -177,7 +183,8 @@ export function groupToolCalls(toolCalls: readonly ToolCallRecord[]): ToolTimeli
       if (tc.tool_use_id) {
         groupById.set(tc.tool_use_id, group);
       }
-      if (getBaseToolName(tc.tool_name) === "research_topic") {
+      const baseName = getBaseToolName(tc.tool_name);
+      if (baseName === "research_topic" || baseName === "prepare_exercise_cards") {
         lastResearchGroup = group;
       }
       continue;
@@ -333,12 +340,49 @@ export function extractToolOutcomes(toolCalls: readonly ToolCallRecord[]): ToolO
             label: "Saved Exercise Card",
             toolName: base,
           };
+    } else if (base === "prepare_exercise_cards") {
+      try {
+        const parsed = JSON.parse((tc.result_preview || "").trim()) as Record<string, unknown>;
+        const rawCards = parsed.cards;
+        if (Array.isArray(rawCards) && rawCards.length > 0) {
+          for (const item of rawCards) {
+            if (!item || typeof item !== "object") continue;
+            const slug = readStringField(item, "slug");
+            if (!slug) continue;
+            const key = `exercise:${slug}`;
+            if (!seenKeys.has(key)) {
+              seenKeys.add(key);
+              outcomes.push({
+                key,
+                label: `Saved Exercise: ${slug}`,
+                toolName: base,
+                target: { kind: "exercise", slug },
+              });
+            }
+          }
+          continue;
+        }
+      } catch {
+        // Preview may be truncated JSON; fall through to summary pill.
+      }
+      pill = {
+        key: `prepare_exercise_cards:${tc.tool_use_id}`,
+        label: "Prepared Exercise Cards",
+        toolName: base,
+      };
     } else if (base === "save_rehab_plan") {
       const condId = readConditionKey(tc);
+      const parsedCondId = condId ? Number(condId) : Number.NaN;
+      const validCondId =
+        Number.isFinite(parsedCondId) && parsedCondId > 0 ? parsedCondId : undefined;
       pill = {
         key: condId ? `save_rehab_plan:${condId}` : "save_rehab_plan",
         label: "Saved Rehab Plan",
         toolName: base,
+        target:
+          validCondId !== undefined
+            ? { kind: "rehab", conditionId: validCondId }
+            : { kind: "rehab" },
       };
     } else if (base === "save_condition") {
       const diagnosis =

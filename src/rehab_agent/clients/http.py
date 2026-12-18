@@ -96,10 +96,20 @@ def http_get_bounded(
                     f"{label} exceeded maximum allowed size ({max_bytes} bytes)."
                 )
             chunks.append(chunk)
+        body = b"".join(chunks)
+        # resp.iter_bytes() already decompresses Content-Encoding; drop encoding/length
+        # headers so httpx.Response does not attempt to decode already-decoded bytes.
+        cleaned_headers = httpx.Headers(
+            [
+                (k, v)
+                for k, v in resp.headers.multi_items()
+                if k.lower() not in {"content-encoding", "content-length"}
+            ]
+        )
         return httpx.Response(
             status_code=resp.status_code,
-            headers=resp.headers,
-            content=b"".join(chunks),
+            headers=cleaned_headers,
+            content=body,
             request=resp.request,
         )
 

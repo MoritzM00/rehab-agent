@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping, Sequence
@@ -37,6 +38,7 @@ def run_candidate_search(
     preferred_youtube_channels: Sequence[str],
     user_paper_refs: Sequence[tuple[str, str]],
     user_video_refs: Sequence[str],
+    topic: str = "",
     cancel_signal: threading.Event | None = None,
     secrets: Sequence[str | None] = (),
 ) -> SearchStageResult:
@@ -213,6 +215,27 @@ def run_candidate_search(
         executor.shutdown(wait=not cancelled, cancel_futures=cancelled)
 
     check_cancel_signal(cancel_signal, "Research cancelled by user.")
+
+    # Supplement/fallback with relevant papers already verified in local paper_cache.
+    local_query = topic.strip() or (pubmed_queries[0].strip() if pubmed_queries else "")
+    if local_query:
+        try:
+            local_hits = lit_client.db.search_knowledge(
+                local_query,
+                scope="papers",
+                limit=6,
+            )
+        except (ValueError, sqlite3.Error):
+            local_hits = []
+        for hit in local_hits:
+            entity_id = str(hit.get("entity_id") or "")
+            cached_paper: PaperRecord | None = None
+            if entity_id.startswith("pmid:"):
+                cached_paper = lit_client.db.get_cached_paper(pmid=entity_id[5:])
+            elif entity_id.startswith("doi:"):
+                cached_paper = lit_client.db.get_cached_paper(doi=entity_id[4:])
+            if cached_paper is not None:
+                _add_paper(cached_paper)
 
     ranked_papers = sorted(
         papers_by_cit.values(),
