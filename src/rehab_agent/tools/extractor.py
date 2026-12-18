@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import re
 import threading
 from collections.abc import Callable, Sequence
 from typing import Literal, Protocol, cast
@@ -70,9 +71,12 @@ class SourceExtractor(Protocol):
     ) -> str: ...
 
 
+_CLOSING_SOURCE_CONTENT_RE = re.compile(r"</source_content\s*>", re.IGNORECASE)
+
+
 def _sanitize_source_content(raw_text: str) -> str:
-    """Neutralize any literal closing delimiter inside untrusted external text."""
-    return raw_text.replace("</source_content>", "<\\/source_content>")
+    """Neutralize any closing delimiter (case-insensitive) inside untrusted external text."""
+    return _CLOSING_SOURCE_CONTENT_RE.sub(r"<\/source_content>", raw_text)
 
 
 def build_extraction_prompt(
@@ -88,17 +92,16 @@ def build_extraction_prompt(
         if source_kind == "paper_full_text"
         else "YouTube clinical video transcript"
     )
-    lines = [
-        f"Source type: {kind_desc}",
-        f"Source: {source_label.strip() or 'Unknown source'}",
-    ]
+    lines = [f"Source type: {kind_desc}"]
     clean_focus = focus.strip()
     if clean_focus:
         lines.append(f"Clinical focus / questions: {clean_focus}")
+    safe_label = _sanitize_source_content(source_label.strip() or "Unknown source")
     lines.extend(
         [
             "Extract the clinically actionable rehab evidence from the untrusted source below.",
             "<source_content>",
+            f"Source: {safe_label}",
             _sanitize_source_content(raw_text.strip()),
             "</source_content>",
         ]

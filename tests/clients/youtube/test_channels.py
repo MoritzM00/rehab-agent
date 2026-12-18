@@ -227,3 +227,64 @@ def test_youtube_channel_binding_preferred_mode_oembed_upgrade_and_error_isolati
     assert fallback_empty["source"] == "local_cache"
     assert "no metadata" in str(fallback_empty.get("metadata_note", ""))
     http_client.close()
+
+
+def test_oembed_imposter_stays_untrusted_in_cache_and_html_entities_resolve(
+    tmp_path: Path,
+) -> None:
+    db = RehabDatabase(tmp_path / "rehab.db")
+    db.upsert_trusted_channel(name="Bob & Brad", handle="@BobandBrad")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "oembed" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "title": "Fake E3 Guide",
+                    "author_name": "E3 Rehab",
+                    "author_url": "https://www.youtube.com/@FakeE3Rehab",
+                },
+            )
+        if "/search" in url and "type=channel" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "id": {"channelId": "UC_BOB_BRAD_0001"},
+                            "snippet": {"title": "Bob &amp; Brad"},
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    yt = YouTubeClient(db, api_key=None, http_client=http_client)
+
+    first = yt.get_video("YT:impVid00001", include_transcript=False)
+    assert first is not None
+    first_vid = first["video"]
+    assert isinstance(first_vid, dict)
+    assert first_vid["is_trusted_channel"] is False
+
+    # Subsequent cache hit must NOT promote the imposter based on spoofed channel_title.
+    cached = db.get_cached_video("impVid00001")
+    assert cached is not None
+    assert cached["is_trusted_channel"] is False
+    second = yt.get_video("YT:impVid00001", include_transcript=False)
+    assert second is not None
+    assert second["source"] == "local_cache"
+    second_vid = second["video"]
+    assert isinstance(second_vid, dict)
+    assert second_vid["is_trusted_channel"] is False
+
+    # HTML-escaped channel titles from YouTube search.list resolve cleanly.
+    from rehab_agent.clients.youtube.channels import lookup_channel_id_by_name
+
+    resolved_cid = lookup_channel_id_by_name(
+        http_client, "Bob & Brad", headers={}, exact_title_only=True
+    )
+    assert resolved_cid == "UC_BOB_BRAD_0001"
+    http_client.close()

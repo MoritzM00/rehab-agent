@@ -315,7 +315,12 @@ def remove_trusted_channel_in_conn(conn: sqlite3.Connection, identifier: str) ->
     return deleted
 
 
-def cache_video_in_conn(conn: sqlite3.Connection, video: VideoRecord) -> VideoRecord:
+def cache_video_in_conn(
+    conn: sqlite3.Connection,
+    video: VideoRecord,
+    *,
+    trusted_override: bool | None = None,
+) -> VideoRecord:
     """Store or refresh a retrieved YouTube video in local SQLite cache."""
     video_id = video["video_id"].strip()
     if not video_id:
@@ -329,7 +334,7 @@ def cache_video_in_conn(conn: sqlite3.Connection, video: VideoRecord) -> VideoRe
     extracted = video.get("extracted_citations") or []
 
     existing_vid = conn.execute(
-        "SELECT channel_id, channel_title FROM video_cache WHERE video_id = ?",
+        "SELECT channel_id, channel_title, is_trusted_channel FROM video_cache WHERE video_id = ?",
         (video_id,),
     ).fetchone()
     effective_channel_id = channel_id or (
@@ -338,11 +343,18 @@ def cache_video_in_conn(conn: sqlite3.Connection, video: VideoRecord) -> VideoRe
     effective_channel_title = channel_title or (
         str(existing_vid["channel_title"]) if existing_vid is not None else ""
     )
-    trusted = is_channel_trusted_in_conn(
-        conn,
-        channel_id=effective_channel_id,
-        channel_title=effective_channel_title,
-    )
+    if trusted_override is not None:
+        trusted = bool(trusted_override)
+    elif not effective_channel_id and existing_vid is not None:
+        # Preserve prior verified trust decision (e.g. oEmbed handle/author_url check) when
+        # updating transcript/chapters on a record without a canonical YouTube channel ID.
+        trusted = bool(existing_vid["is_trusted_channel"])
+    else:
+        trusted = is_channel_trusted_in_conn(
+            conn,
+            channel_id=effective_channel_id,
+            channel_title=effective_channel_title,
+        )
     conn.execute(
         """
         INSERT INTO video_cache (

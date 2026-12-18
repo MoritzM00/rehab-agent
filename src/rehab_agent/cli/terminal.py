@@ -100,10 +100,12 @@ class RichMarkdownStreamHandler:
                 # taller than the terminal overflow into scrollback before
                 # restore_cursor() can erase them, duplicating the final print.
                 with self._lock:
-                    live.update("", refresh=True)
-                    self._live = None
-                    self._buffer = []
-                    self._last_render = 0.0
+                    try:
+                        live.update("", refresh=True)
+                    finally:
+                        self._live = None
+                        self._buffer = []
+                        self._last_render = 0.0
 
     def __call__(self, **kwargs: object) -> None:
         with self._lock:

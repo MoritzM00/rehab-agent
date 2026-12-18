@@ -214,7 +214,8 @@ def create_literature_tools(
             return tool_error(f"Failed to parse PubMed XML: {exc}")
 
         if not compact_search:
-            return tool_json("ok", **result)
+            annotated_papers = [_attach_abstract_note(paper) for paper in result["papers"]]
+            return tool_json("ok", **{**result, "papers": annotated_papers})
 
         compact_papers = [_format_compact_search_paper(paper) for paper in result["papers"]]
         return tool_json(

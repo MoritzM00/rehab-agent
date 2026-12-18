@@ -143,3 +143,39 @@ def test_exercise_cards_crud_timestamp_validation_and_batch_lookup(tmp_path: Pat
     assert db.delete_exercise_card("side-lying-external-rotation") is True
     assert db.get_exercise_card("side-lying-external-rotation") is None
     assert db.search_knowledge("sidelying ER", scope="exercises") == []
+
+
+def test_exercise_card_alias_resolution_and_inline_citation_linking(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "rehab.db")
+    db.cache_paper(
+        {
+            "pmid": "32456789",
+            "doi": None,
+            "title": "Hamstring Loading Study",
+            "authors": "Smith A",
+            "journal": "BJSM",
+            "pub_year": "2024",
+            "pub_types": "RCT",
+            "abstract": "Eccentric loading helps.",
+            "url": "https://pubmed.ncbi.nlm.nih.gov/32456789/",
+        }
+    )
+
+    card = db.upsert_exercise_card(
+        slug="rdl",
+        name="Romanian Deadlift",
+        body_area="hamstring",
+        aliases=["RDL", "Stiff-Legged Hinge"],
+        why_it_helps="High eccentric hamstring stimulus (PMID:32456789).",
+        cues=["Hinge at hips"],
+    )
+    assert card["slug"] == "rdl"
+    assert [s["pmid"] for s in card["verified_sources"]] == ["32456789"]
+
+    by_name = db.get_exercise_card("Romanian Deadlift")
+    assert by_name is not None and by_name["slug"] == "rdl"
+    by_alias = db.get_exercise_card("Stiff-Legged Hinge")
+    assert by_alias is not None and by_alias["slug"] == "rdl"
+
+    assert db.delete_exercise_card("Romanian Deadlift") is True
+    assert db.get_exercise_card("rdl") is None

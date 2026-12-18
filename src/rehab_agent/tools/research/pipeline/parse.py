@@ -27,7 +27,13 @@ MAX_PREFERRED_CHANNELS = 4
 DEFAULT_YOUTUBE_CHANNELS: tuple[str, ...] = ("E3 Rehab",)
 
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*\n?(.*?)\n?\s*```", re.DOTALL | re.IGNORECASE)
-_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(((?:https?://)?[^)\s]+)\)")
+_JSON_FENCE_START_RE = re.compile(r"^```(?:json)?\s*\{", re.IGNORECASE)
+
+
+def _looks_like_malformed_json(raw: str) -> bool:
+    stripped = raw.lstrip()
+    return stripped.startswith("{") or bool(_JSON_FENCE_START_RE.match(stripped))
 
 
 def extract_json_object(raw: str) -> dict[str, object] | None:
@@ -35,11 +41,18 @@ def extract_json_object(raw: str) -> dict[str, object] | None:
     text = raw.strip()
     if not text:
         return None
-    candidates = [text]
+    try:
+        direct = json.loads(text)
+        if isinstance(direct, dict):
+            return direct
+    except json.JSONDecodeError:
+        pass
+    candidates: list[str] = []
     for match in _CODE_FENCE_RE.finditer(text):
         inner = match.group(1).strip()
         if inner:
-            candidates.insert(0, inner)
+            candidates.append(inner)
+    candidates.append(text)
     decoder = json.JSONDecoder()
     for candidate in candidates:
         try:
@@ -261,7 +274,7 @@ def _strip_single_citation(text: str, citation: str) -> str:
         num = re.escape(citation.split(":", 1)[1])
         patterns.append(
             re.compile(
-                rf"https?://(?:www\.)?pubmed\.ncbi\.nlm\.nih\.gov/{num}/?[^\s)\]]*",
+                rf"(?:https?://)?(?:www\.)?pubmed\.ncbi\.nlm\.nih\.gov/{num}(?!\d)/?[^\s)\]]*",
                 re.IGNORECASE,
             )
         )
@@ -270,8 +283,10 @@ def _strip_single_citation(text: str, citation: str) -> str:
         vid = re.escape(citation.split(":", 1)[1])
         patterns.append(
             re.compile(
-                rf"https?://(?:www\.|m\.)?(?:youtube\.com/(?:watch\?[^\s)\]]*v={vid}[^\s)\]]*|"
-                rf"(?:shorts|embed|live|v)/{vid}[^\s)\]]*)|youtu\.be/{vid}[^\s)\]]*)",
+                rf"(?:https?://)?(?:www\.|m\.|music\.)?"
+                rf"(?:youtube\.com/(?:watch\?[^\s)\]]*v={vid}(?![A-Za-z0-9_-])[^\s)\]]*|"
+                rf"(?:shorts|embed|live|v)/{vid}(?![A-Za-z0-9_-])[^\s)\]]*)"
+                rf"|(?:www\.)?youtu\.be/{vid}(?![A-Za-z0-9_-])[^\s)\]]*)",
                 re.IGNORECASE,
             )
         )
@@ -280,14 +295,24 @@ def _strip_single_citation(text: str, citation: str) -> str:
         )
     elif upper.startswith("DOI:"):
         doi = re.escape(citation.split(":", 1)[1])
-        patterns.append(re.compile(rf"https?://(?:dx\.)?doi\.org/{doi}[^\s)\]]*", re.IGNORECASE))
-        patterns.append(re.compile(rf"(?:\bdoi\s*[:#]\s*)?{doi}", re.IGNORECASE))
+        patterns.append(
+            re.compile(
+                rf"(?:https?://)?(?:dx\.)?doi\.org/{doi}(?=[\s,.;:\])}}]|$)",
+                re.IGNORECASE,
+            )
+        )
+        patterns.append(
+            re.compile(
+                rf"(?:\bdoi\s*[:#]\s*)?{doi}(?=[\s,.;:\])}}]|$)",
+                re.IGNORECASE,
+            )
+        )
     elif upper.startswith("PMC"):
         pmcid = re.escape(citation)
         patterns.append(
             re.compile(
-                rf"https?://(?:www\.)?(?:pmc\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov/pmc)"
-                rf"/articles/{pmcid}[^\s)\]]*",
+                rf"(?:https?://)?(?:www\.)?(?:pmc\.ncbi\.nlm\.nih\.gov|ncbi\.nlm\.nih\.gov/pmc)"
+                rf"/articles/{pmcid}(?!\d)[^\s)\]]*",
                 re.IGNORECASE,
             )
         )
@@ -319,9 +344,12 @@ def sanitize_synthesis_citations(
     allowed_citations: set[str],
     allowed_pmcids: set[str],
     fallback_sources: Sequence[str],
+    doi_aliases: Mapping[str, str] | None = None,
 ) -> tuple[str, list[str], list[str]]:
     """Strip unverified citations from body_md and return (clean_body, verified_cited, stripped)."""
     allowed_lower = {c.lower(): c for c in allowed_citations}
+    for alias_key, canonical_val in (doi_aliases or {}).items():
+        allowed_lower.setdefault(alias_key.lower(), canonical_val)
     allowed_pmcid_upper = {p.upper() for p in allowed_pmcids}
 
     clean_body = strip_existing_verified_sources_section(body_md)
@@ -366,6 +394,7 @@ def parse_synthesis_output(
     allowed_citations: set[str],
     allowed_pmcids: set[str],
     fallback_sources: Sequence[str],
+    doi_aliases: Mapping[str, str] | None = None,
 ) -> SynthesisOutput:
     """Parse Stage 5 JSON (or raw Markdown fallback) and strictly sanitize citations."""
     default_slug = (
@@ -375,6 +404,7 @@ def parse_synthesis_output(
     )
     data = extract_json_object(raw_text)
     used_fallback = False
+    malformed_json_fallback = False
 
     if data is not None and isinstance(data.get("body_md"), str) and str(data["body_md"]).strip():
         raw_slug = str(data.get("slug") or "").strip()
@@ -397,6 +427,7 @@ def parse_synthesis_output(
         )
     else:
         used_fallback = True
+        malformed_json_fallback = _looks_like_malformed_json(raw_text)
         resolved_slug = default_slug
         resolved_topic = topic.strip()
         raw_body = raw_text.strip()
@@ -408,6 +439,7 @@ def parse_synthesis_output(
         allowed_citations=allowed_citations,
         allowed_pmcids=allowed_pmcids,
         fallback_sources=fallback_sources,
+        doi_aliases=doi_aliases,
     )
     if not clean_body:
         clean_body = (
@@ -423,4 +455,5 @@ def parse_synthesis_output(
         cited_sources=final_cited,
         stripped_unverified=stripped,
         used_fallback=used_fallback,
+        malformed_json_fallback=malformed_json_fallback,
     )

@@ -96,3 +96,34 @@ def test_parse_youtube_timestamp_and_video_ref() -> None:
     assert parse_youtube_video_ref(f"YT:{vid}@5:45") == (vid, 345)
     assert parse_youtube_video_ref(f"YT:{vid}") == (vid, 0)
     assert parse_youtube_video_ref("not-a-video") is None
+
+
+def test_identifier_boundaries_and_settings_repr_redaction(tmp_path: Path) -> None:
+    from rehab_agent.config import Settings
+    from rehab_agent.utils.identifiers import (
+        extract_citations_from_text,
+        parse_identifier,
+        parse_youtube_video_id,
+    )
+
+    # Over-long IDs in URLs must not be silently truncated into fabricated IDs.
+    assert parse_identifier("https://pubmed.ncbi.nlm.nih.gov/1234567890/") is None
+    assert (
+        extract_citations_from_text("https://youtu.be/dQw4w9WgXcQ123", include_youtube=True) == []
+    )
+    # YT:<id>@<timestamp> accepted by parse_youtube_video_id.
+    assert parse_youtube_video_id("YT:dQw4w9WgXcQ@1m30s", allow_bare_id=True) == "dQw4w9WgXcQ"
+    # Balanced closing parentheses in DOIs are preserved; unmatched trailing punctuation stripped.
+    assert parse_identifier("10.1000/abc(1)") == ("doi", "10.1000/abc(1)")
+    assert parse_identifier("(10.1000/abc(1)).") == ("doi", "10.1000/abc(1)")
+
+    # Settings repr must never leak API keys.
+    s = Settings(
+        gemini_api_key="super-secret-gemini",
+        gemini_model_id="gemini-test",
+        data_dir=tmp_path,
+        youtube_api_key="super-secret-yt",
+    )
+    rendered = repr(s)
+    assert "super-secret-gemini" not in rendered
+    assert "super-secret-yt" not in rendered

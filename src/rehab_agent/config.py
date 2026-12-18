@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -18,13 +18,13 @@ DEFAULT_GEMINI_RESEARCH_MODEL_ID = "gemini-3.8-flash"
 class Settings:
     """Runtime settings for rehab-agent."""
 
-    gemini_api_key: str
+    gemini_api_key: str = field(repr=False)
     gemini_model_id: str
     data_dir: Path
     gemini_research_model_id: str | None = None
     gemini_extractor_model_id: str | None = None
     ncbi_email: str | None = None
-    youtube_api_key: str | None = None
+    youtube_api_key: str | None = field(default=None, repr=False)
 
     @property
     def research_model_id(self) -> str:

@@ -398,7 +398,13 @@ class TopicKnowledgeBase:
         now: datetime | None = None,
     ) -> list[KnowledgeSearchHit]:
         """Search local KBs, exercises, cached videos, and papers, enriching topic freshness."""
-        hits = self.db.search_knowledge(query, scope=scope, limit=limit)
+        clean_limit = max(1, int(limit))
+        fetch_limit = (
+            min(clean_limit * 2, 25)
+            if scope.strip().lower() in ("all", "topics", "topic", "kb")
+            else clean_limit
+        )
+        hits = self.db.search_knowledge(query, scope=scope, limit=fetch_limit)
         topic_slugs = [
             str(hit["metadata"].get("slug") or hit["entity_id"])
             for hit in hits
@@ -435,4 +441,4 @@ class TopicKnowledgeBase:
             meta["freshness_warning"] = freshness["freshness_warning"]
             meta["file_exists"] = True
             enriched.append(hit)
-        return enriched
+        return enriched[:clean_limit]

@@ -274,15 +274,20 @@ class PipelineTraceEmitter:
         try:
             yield handle
         except Exception as exc:
-            exc_error = str(exc) or type(exc).__name__
+            exc_error = self._child_hook.redact_text(str(exc) or type(exc).__name__)
             handle.status = "error"
             handle.error = exc_error
             raise
         finally:
             duration_ms = round((time.monotonic() - start) * 1000.0, 1)
-            error_msg = handle.error or exc_error
+            raw_error_msg = handle.error or exc_error
+            error_msg = (
+                self._child_hook.redact_text(raw_error_msg) if raw_error_msg is not None else None
+            )
             status = "error" if error_msg is not None else handle.status
-            preview = _preview_text(handle.result_preview or (error_msg or ""), max_chars=400)
+            preview = self._child_hook.redact_text(
+                _preview_text(handle.result_preview or (error_msg or ""), max_chars=400)
+            )
             self._child_hook._write_event(
                 {
                     "event": "tool_end",

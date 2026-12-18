@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
+from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TypedDict
@@ -20,6 +22,8 @@ from strands.hooks.registry import HookProvider, HookRegistry
 
 from rehab_agent.utils.fs import append_private_line, ensure_private_dir
 from rehab_agent.utils.time import utc_now
+
+logger = logging.getLogger(__name__)
 
 
 class TurnUsage(TypedDict):
@@ -111,6 +115,7 @@ class SimpleTraceHook(HookProvider):
         parent_hook: SimpleTraceHook | None = None,
         bound_listener: Callable[[dict[str, object]], None] | None = None,
         bound_cancel_signal: threading.Event | None = None,
+        secrets: Sequence[str | None] = (),
     ) -> None:
         cleaned_sid = session_id.strip()
         if not cleaned_sid or "/" in cleaned_sid or "\\" in cleaned_sid or ".." in cleaned_sid:
@@ -128,9 +133,21 @@ class SimpleTraceHook(HookProvider):
         self._parent_hook = parent_hook
         self._bound_listener = bound_listener
         self._bound_cancel_signal = bound_cancel_signal
+        self._secrets: tuple[str, ...] = tuple(
+            s for s in secrets if isinstance(s, str) and s.strip()
+        ) or (parent_hook._secrets if parent_hook is not None else ())
         self._lock = parent_hook._lock if parent_hook is not None else threading.Lock()
+        self._listener_lock = (
+            parent_hook._listener_lock if parent_hook is not None else threading.Lock()
+        )
         self.active_cancel_signal: threading.Event | None = None
         self._tool_call_count = 0
+
+    def redact_text(self, text: str) -> str:
+        """Sanitize URL credentials and configured secrets before writing traces or console logs."""
+        from rehab_agent.tools.responses import redact_secrets
+
+        return redact_secrets(text, secrets=self._secrets)
 
     def create_child_hook(self, *, agent_name: str = "researcher") -> SimpleTraceHook:
         """Create a sub-agent trace hook writing into the same session trace and UI listener."""
@@ -144,6 +161,7 @@ class SimpleTraceHook(HookProvider):
             parent_hook=self,
             bound_listener=self.event_listener,
             bound_cancel_signal=self.active_cancel_signal,
+            secrets=self._secrets,
         )
 
     def register_hooks(self, registry: HookRegistry, **kwargs: object) -> None:
@@ -187,14 +205,20 @@ class SimpleTraceHook(HookProvider):
             payload["is_subagent"] = True
         serialized = json.dumps(payload, ensure_ascii=False, default=str)
         with self._lock:
-            append_private_line(self.trace_file, serialized)
+            try:
+                append_private_line(self.trace_file, serialized)
+            except OSError as exc:
+                logger.warning(
+                    "Failed to append trace event for session %s: %s", self.session_id, exc
+                )
             listener = self._resolve_listener()
         if listener is not None:
-            try:
-                listener(payload)
-            except Exception:
-                # Never allow a UI listener failure to interrupt agent execution or trace logging.
-                pass
+            with self._listener_lock:
+                try:
+                    listener(payload)
+                except Exception:
+                    # Never allow a UI listener failure to interrupt agent execution or trace logging.
+                    pass
 
     def on_before_invocation(self, event: BeforeInvocationEvent) -> None:
         event_name = "subagent_invocation_start" if self.is_subagent else "invocation_start"
@@ -245,9 +269,12 @@ class SimpleTraceHook(HookProvider):
             str(event.result.get("status", "ok")) if isinstance(event.result, dict) else "ok"
         )
         json_error = None if event.exception else extract_tool_json_error(result_text)
-        error_msg = str(event.exception) if event.exception else json_error
-        if error_msg is None and raw_status.lower() == "error":
-            error_msg = _preview_text(result_text, max_chars=240) or "Tool returned error status."
+        raw_error_msg = str(event.exception) if event.exception else json_error
+        if raw_error_msg is None and raw_status.lower() == "error":
+            raw_error_msg = (
+                _preview_text(result_text, max_chars=240) or "Tool returned error status."
+            )
+        error_msg = self.redact_text(raw_error_msg) if raw_error_msg is not None else None
         status = "error" if error_msg is not None else raw_status
 
         self._write_event(
@@ -324,7 +351,11 @@ def read_trace_events(trace_file: Path, *, limit: int | None = 20) -> list[dict[
     """Read trace events from a JSONL trace file (optionally limited to the most recent N)."""
     if not trace_file.exists():
         return []
-    events: list[dict[str, object]] = []
+    if limit is not None and limit <= 0:
+        return []
+    events: deque[dict[str, object]] | list[dict[str, object]] = (
+        deque(maxlen=limit) if limit is not None else []
+    )
     with trace_file.open("r", encoding="utf-8") as f:
         for line in f:
             line = line.strip()
@@ -336,9 +367,7 @@ def read_trace_events(trace_file: Path, *, limit: int | None = 20) -> list[dict[
                 continue
             if isinstance(parsed, dict):
                 events.append(parsed)
-    if limit is None:
-        return events
-    return events[-limit:]
+    return list(events)
 
 
 def summarize_usage_events(events: Sequence[Mapping[str, object]]) -> SessionUsageSummary:

@@ -7,7 +7,7 @@ from typing import Literal
 from urllib.parse import parse_qs, urlparse
 
 _PMID_RE = re.compile(r"^(?:pmid\s*[:#]?\s*)?(\d{5,9})$", re.IGNORECASE)
-_PUBMED_URL_RE = re.compile(r"pubmed\.ncbi\.nlm\.nih\.gov/(\d{5,9})", re.IGNORECASE)
+_PUBMED_URL_RE = re.compile(r"pubmed\.ncbi\.nlm\.nih\.gov/(\d{5,9})(?!\d)", re.IGNORECASE)
 _DOI_RE = re.compile(r"(10\.\d{4,9}/[^\s\"'<>`]+)", re.IGNORECASE)
 _PMCID_EXACT_RE = re.compile(r"^(?:pmcid\s*[:#]?\s*)?PMC(\d+)$", re.IGNORECASE)
 _PMC_URL_EXACT_RE = re.compile(
@@ -28,11 +28,12 @@ _YT_IN_TEXT_RE = re.compile(
 )
 _YT_URL_IN_TEXT_RE = re.compile(
     r"(?:https?://)?(?:www\.|m\.|music\.)?"
-    r"(?:youtube\.com/(?:watch\?[^\s)\]>\"'`]+|(?:shorts|embed|live|v)/[A-Za-z0-9_-]{11})"
-    r"|youtu\.be/[A-Za-z0-9_-]{11})",
+    r"(?:youtube\.com/(?:watch\?[^\s)\]>\"'`]+|(?:shorts|embed|live|v)/[A-Za-z0-9_-]{11}(?![A-Za-z0-9_-]))"
+    r"|(?:www\.)?youtu\.be/[A-Za-z0-9_-]{11}(?![A-Za-z0-9_-]))",
     re.IGNORECASE,
 )
-_DOI_TRAILING_PUNCT = ".,;)]}\"'`*:"
+_DOI_TRAILING_PUNCT = ".,;\"'`*:"
+_DOI_CLOSING_PAIRS = {")": "(", "]": "[", "}": "{"}
 _YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _YT_PREFIX_RE = re.compile(r"^(?:yt|youtube)\s*[:#]?\s*([A-Za-z0-9_-]{11})$", re.IGNORECASE)
 _YT_PREFIX_AT_TS_RE = re.compile(
@@ -55,7 +56,17 @@ _YT_HOSTS = frozenset(
 
 
 def _clean_doi(raw_doi: str) -> str | None:
-    doi = raw_doi.rstrip(_DOI_TRAILING_PUNCT).lower()
+    doi = raw_doi
+    while doi:
+        if doi[-1] in _DOI_TRAILING_PUNCT:
+            doi = doi[:-1]
+        elif doi[-1] in _DOI_CLOSING_PAIRS and doi.count(doi[-1]) > doi.count(
+            _DOI_CLOSING_PAIRS[doi[-1]]
+        ):
+            doi = doi[:-1]
+        else:
+            break
+    doi = doi.lower()
     if not doi or ".." in doi.split("/"):
         return None
     return doi
@@ -179,6 +190,10 @@ def parse_youtube_video_id(raw: str, *, allow_bare_id: bool = False) -> str | No
     prefix_match = _YT_PREFIX_RE.match(text)
     if prefix_match:
         return prefix_match.group(1)
+
+    at_match = _YT_PREFIX_AT_TS_RE.match(text)
+    if at_match and parse_youtube_timestamp(at_match.group(2)) is not None:
+        return at_match.group(1)
 
     if allow_bare_id and _YT_ID_RE.match(text):
         return text

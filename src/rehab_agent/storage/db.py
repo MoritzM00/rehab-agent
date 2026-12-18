@@ -53,7 +53,6 @@ from rehab_agent.utils.fs import (
     ensure_private_sqlite_files,
     touch_private_file,
 )
-from rehab_agent.utils.identifiers import slugify_slug
 
 __all__ = [
     "DEFAULT_TRUSTED_CHANNELS",
@@ -298,10 +297,12 @@ class RehabDatabase:
                 conn, channel_id=channel_id, channel_title=channel_title
             )
 
-    def cache_video(self, video: VideoRecord) -> VideoRecord:
+    def cache_video(
+        self, video: VideoRecord, *, trusted_override: bool | None = None
+    ) -> VideoRecord:
         """Store or refresh a retrieved YouTube video in local SQLite cache."""
         with self._connect(immediate=True) as conn:
-            return video_repo.cache_video_in_conn(conn, video)
+            return video_repo.cache_video_in_conn(conn, video, trusted_override=trusted_override)
 
     def get_cached_video(self, video_id: str) -> VideoRecord | None:
         """Look up a cached YouTube video by its 11-character video ID."""
@@ -406,13 +407,9 @@ class RehabDatabase:
             )
 
     def get_exercise_card(self, slug_or_name: str) -> ExerciseCardRecord | None:
-        """Retrieve a full structured Exercise Card by slug or name."""
-        try:
-            clean_slug = slugify_slug(slug_or_name, label="exercise slug")
-        except ValueError:
-            return None
+        """Retrieve a full structured Exercise Card by slug, name, or alias."""
         with self._connect() as conn:
-            return exercise_repo.get_exercise_card_in_conn(conn, clean_slug)
+            return exercise_repo.resolve_exercise_card_in_conn(conn, slug_or_name)
 
     def get_exercise_cards(self, slugs: list[str]) -> tuple[list[ExerciseCardRecord], list[str]]:
         """Batch-fetch Exercise Cards by slug or name, returning (found, missing)."""

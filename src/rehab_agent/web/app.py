@@ -177,7 +177,7 @@ def create_web_app(
                 "title": "Command Error",
                 "markdown": str(exc),
                 "status": "error",
-                "action": None,
+                "action": "none",
                 "target_session_id": None,
                 "refresh_sessions": False,
             }
@@ -188,7 +188,7 @@ def create_web_app(
                 "title": "Command Error",
                 "markdown": "Failed to read or update local storage. Check server logs for details.",
                 "status": "error",
-                "action": None,
+                "action": "none",
                 "target_session_id": None,
                 "refresh_sessions": False,
             }
@@ -415,8 +415,6 @@ def create_web_app(
                     stream_closed = True
                     if trace_hook.event_listener is _on_trace_event:
                         trace_hook.event_listener = None
-                    if trace_hook.active_cancel_signal is cancel_signal:
-                        trace_hook.active_cancel_signal = None
                     if not producer.done():
                         turn_cancelled = True
                         cancel_signal.set()
@@ -443,6 +441,8 @@ def create_web_app(
                     if producer.done():
                         if turn_cancelled or turn_failed or cancel_signal.is_set():
                             runtime.invalidate(validated_id)
+                        elif trace_hook.active_cancel_signal is cancel_signal:
+                            trace_hook.active_cancel_signal = None
                     else:
                         # Worker thread is still finishing: keep session locked until it exits
                         # so no concurrent turn writes to the same session files or trace log.
