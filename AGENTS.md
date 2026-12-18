@@ -4,7 +4,7 @@
 
 - `main` is protected (requires all CI checks) — never push directly to `main`.
 - Create a feature branch from up-to-date `main` (`feat/...`, `fix/...`, `docs/...`, `chore/...`) in a separate git worktree, push it, and open a PR targeting `main`.
-- Run `make check` before pushing (runs lint, format check, typecheck, and tests; see `Makefile` for individual targets).
+- Run `make check` before pushing (runs lint/format checks, typecheck, tests, and web build for Python and frontend; see `Makefile` for individual targets).
 - Use fast-forward merges (do not squash merge). After merging, remove the worktree, delete the feature branch, and fast-forward local `main`.
 
 ## Conventions
