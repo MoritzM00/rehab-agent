@@ -194,8 +194,8 @@ data/
 make sync          # Install Python (uv) + frontend (pnpm) dependencies
 make web           # Build web bundle if missing and start local Web UI
 make web-dev       # Run Vite dev server with HMR (proxies /api to 127.0.0.1:8000)
-make check         # Full local CI: ruff, ty, Biome, TypeScript, Vitest, Vite build, pytest
-make test          # Fast offline pytest suite (tmp_path SQLite + mocked HTTP)
+make check         # Full local CI: lint, typecheck, tests, and Vite build (Python + frontend)
+make test          # Fast offline pytest + Vitest suites
 make build         # Build web UI bundle, sdist, and wheel
 ```
 
