@@ -1,0 +1,152 @@
+"""Offline tests for the Exercise Card Curator sub-pipeline (`prepare_exercise_cards`)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import httpx
+
+from rehab_agent.clients.youtube import YouTubeClient
+from rehab_agent.config import Settings
+from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.tools.curator import create_curator_tool
+from rehab_agent.tools.research.pipeline.llm import StageLLMResponse
+
+
+def _make_settings(tmp_path: Path) -> Settings:
+    return Settings(
+        gemini_api_key="test-key",
+        gemini_model_id="gemini-2.5-pro",
+        data_dir=tmp_path / "data",
+        youtube_api_key="yt-test-key",
+    )
+
+
+def _seed_paper_and_video(db: RehabDatabase) -> None:
+    db.cache_paper(
+        {
+            "pmid": "39045713",
+            "doi": "",
+            "title": "Dutch guideline on patellar tendinopathy",
+            "authors": "van der Vlist AC",
+            "journal": "Br J Sports Med",
+            "pub_year": "2025",
+            "pub_types": "Practice Guideline",
+            "abstract": "Progressive tendon loading.",
+            "url": "https://pubmed.ncbi.nlm.nih.gov/39045713/",
+        }
+    )
+    db.cache_video(
+        {
+            "video_id": "abc12345678",
+            "title": "Spanish Squat Isometric Demo",
+            "channel_id": "UCe3rehab000000000000001",
+            "channel_title": "E3 Rehab",
+            "published_at": "2025-01-01T00:00:00Z",
+            "description": "How to perform the Spanish squat for patellar tendinopathy.",
+            "duration_seconds": 180,
+            "url": "https://www.youtube.com/watch?v=abc12345678",
+            "transcript": "",
+            "transcript_language": "",
+            "extracted_citations": [],
+            "chapters": [
+                {
+                    "seconds": 30,
+                    "time": "0:30",
+                    "title": "Spanish Squat Setup",
+                    "url": "https://www.youtube.com/watch?v=abc12345678&t=30s",
+                }
+            ],
+            "is_trusted_channel": True,
+        }
+    )
+
+
+def test_prepare_exercise_cards_creates_cards_with_strict_grounding(tmp_path: Path) -> None:
+    """Curator creates cards, keeps only verified URLs/PMIDs, and drops hallucinated ones."""
+    settings = _make_settings(tmp_path)
+    db = RehabDatabase(tmp_path / "rehab.db")
+    db.init_db()
+    _seed_paper_and_video(db)
+
+    def yt_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"items": []}, request=request)
+
+    llm_calls: list[str] = []
+
+    def fake_stage_llm(
+        *,
+        stage: str,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.1,
+    ) -> StageLLMResponse:
+        llm_calls.append(stage)
+        assert "Spanish Squat Isometric" in user_prompt
+        payload = {
+            "cards": [
+                {
+                    "name": "Spanish Squat Isometric",
+                    "slug": "spanish-squat-isometric",
+                    "body_area": "knee",
+                    "aliases": ["spanish squat"],
+                    "target_tissues": "quadriceps, patellar tendon",
+                    "movement_pattern": "isometric knee extension",
+                    "equipment": "heavy resistance band, sturdy anchor",
+                    "why_it_helps": "Loads the patellar tendon with upright shin alignment.",
+                    "cues": ["Loop band behind knees.", "Keep shins vertical and sit back."],
+                    "regressions": ["Wall sit isometric"],
+                    "progressions": ["Hold a dumbbell at chest"],
+                    "precautions": "Keep knee discomfort within tolerable range.",
+                    "demo_videos": [
+                        "https://www.youtube.com/watch?v=abc12345678&t=30s",
+                        "https://www.youtube.com/watch?v=HALLUCINATE",
+                    ],
+                    "cited_sources": ["PMID:39045713", "PMID:99999999"],
+                }
+            ]
+        }
+        return StageLLMResponse(text=json.dumps(payload))
+
+    with httpx.Client(transport=httpx.MockTransport(yt_handler)) as http_client:
+        yt_client = YouTubeClient(db, api_key="", http_client=http_client)
+        [prepare_exercise_cards] = create_curator_tool(
+            settings=settings,
+            db=db,
+            youtube_client=yt_client,
+            stage_llm=fake_stage_llm,
+        )
+        raw = prepare_exercise_cards(
+            exercises=[{"name": "Spanish Squat Isometric", "body_area": "knee"}],
+            body_area="knee",
+            cited_sources=["PMID:39045713", "PMID:99999999"],
+            clinical_context="patellar tendinopathy",
+            include_videos=True,
+        )
+
+    result = json.loads(raw)
+    assert result["status"] == "ok"
+    assert result["curated_count"] == 1
+    assert result["reused_count"] == 0
+    assert llm_calls == ["curate_cards"]
+
+    card_receipt = result["cards"][0]
+    assert card_receipt["slug"] == "spanish-squat-isometric"
+    assert card_receipt["action"] == "created"
+    assert [v["url"] for v in card_receipt["demo_videos"]] == [
+        "https://www.youtube.com/watch?v=abc12345678&t=30s"
+    ]
+    assert card_receipt["paper_count"] == 1
+
+    # Calling again for the same already-complete card short-circuits with 0 LLM calls.
+    raw_second = prepare_exercise_cards(
+        exercises=["Spanish Squat Isometric"],
+        body_area="knee",
+        include_videos=True,
+    )
+    second = json.loads(raw_second)
+    assert second["status"] == "ok"
+    assert second["reused_count"] == 1
+    assert second["curated_count"] == 0
+    assert len(llm_calls) == 1

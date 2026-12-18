@@ -191,6 +191,7 @@ def run_research_pipeline(
                 preferred_youtube_channels=plan.preferred_youtube_channels,
                 user_paper_refs=user_paper_refs,
                 user_video_refs=user_video_refs,
+                topic=clean_topic,
                 cancel_signal=effective_cancel,
                 secrets=configured_secrets,
             )

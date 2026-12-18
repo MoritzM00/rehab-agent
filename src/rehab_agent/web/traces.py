@@ -5,11 +5,13 @@ from __future__ import annotations
 import threading
 from collections.abc import Mapping, Sequence
 
+_SUBAGENT_PARENT_TOOLS = frozenset({"research_topic", "prepare_exercise_cards"})
+
 
 def select_subagent_parent(active_parents: Sequence[tuple[str, str]]) -> str | None:
-    """Select the active Coach tool_use_id that spawned a sub-agent (preferring research_topic)."""
+    """Select the active Coach tool_use_id that spawned a sub-agent."""
     for parent_id, parent_name in reversed(active_parents):
-        if parent_name == "research_topic":
+        if parent_name in _SUBAGENT_PARENT_TOOLS:
             return parent_id
     return active_parents[-1][0] if active_parents else None
 

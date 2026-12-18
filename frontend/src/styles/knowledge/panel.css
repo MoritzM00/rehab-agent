@@ -257,6 +257,58 @@ body.kp-resizing {
   color: var(--accent-strong);
 }
 
+.kp-area-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  border: 0;
+  margin: 0 0 10px;
+  padding: 0;
+}
+
+.kp-area-chip {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 550;
+  padding: 3px 9px;
+  cursor: pointer;
+  transition:
+    background 0.15s var(--ease),
+    border-color 0.15s var(--ease),
+    color 0.15s var(--ease);
+}
+
+.kp-area-chip:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.kp-area-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-ring);
+  color: var(--accent-strong);
+}
+
+.kp-area-group + .kp-area-group {
+  margin-top: 12px;
+}
+
+.kp-area-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
 .kp-body {
   flex: 1;
   min-height: 0;
