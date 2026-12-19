@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Mapping, Sequence
 
-_SUBAGENT_PARENT_TOOLS = frozenset({"research_topic", "prepare_exercise_cards"})
+_SUBAGENT_PARENT_TOOLS = frozenset({"research_topic", "prepare_exercise_cards", "save_rehab_plan"})
 
 
 def select_subagent_parent(active_parents: Sequence[tuple[str, str]]) -> str | None:

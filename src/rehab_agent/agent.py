@@ -67,7 +67,11 @@ def create_rehab_agent(
     kb = TopicKnowledgeBase(db, settings.kb_dir)
 
     tools: Sequence[DecoratedFunctionTool[..., str]] = (
-        *create_memory_tools(db),
+        *create_memory_tools(
+            db,
+            settings=settings,
+            parent_trace_hook=trace_hook,
+        ),
         *create_kb_tools(kb, read_only=True),
         *create_exercise_tools(db),
         *create_curator_tool(
