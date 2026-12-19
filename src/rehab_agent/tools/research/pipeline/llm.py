@@ -18,7 +18,13 @@ from rehab_agent.clients.http import check_cancel_signal
 from rehab_agent.config import Settings
 from rehab_agent.tracing import SimpleTraceHook, _preview_text
 
-PipelineStageName = Literal["plan_queries", "triage_sources", "synthesize_kb", "curate_cards"]
+PipelineStageName = Literal[
+    "plan_queries",
+    "triage_sources",
+    "synthesize_kb",
+    "curate_cards",
+    "verify_plan",
+]
 
 
 class StageUsage(TypedDict, total=False):

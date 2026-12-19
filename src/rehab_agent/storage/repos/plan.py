@@ -5,15 +5,18 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import cast
 
 from rehab_agent.storage.fts import parse_str_list
 from rehab_agent.storage.models import (
     ExerciseCardRecord,
     LinkedPaperRecord,
+    PaperRecord,
     PlanPhase,
     PlanRecord,
     VideoBase,
+    VideoRecord,
 )
 from rehab_agent.storage.repos.paper import resolve_verified_sources_in_conn
 from rehab_agent.storage.repos.plan_render import (
@@ -89,7 +92,24 @@ def hydrate_plan(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> Pl
     }
 
 
-def save_plan_in_conn(
+@dataclass(frozen=True)
+class PreparedPlan:
+    """Validated, rendered, and citation-resolved plan ready for audit or persistence."""
+
+    condition_id: int
+    title: str
+    understanding_md: str
+    action_plan_md: str
+    phases: list[PlanPhase]
+    resolved_cards: dict[str, ExerciseCardRecord]
+    verified_papers: list[PaperRecord]
+    verified_videos: list[VideoRecord]
+    paper_entries: list[tuple[str, str]]
+    video_ids: list[str]
+    stored_sources: list[str]
+
+
+def prepare_plan_for_save_in_conn(
     conn: sqlite3.Connection,
     *,
     condition_id: int,
@@ -99,8 +119,8 @@ def save_plan_in_conn(
     phases: Sequence[Mapping[str, object]] | None = None,
     cited_sources: list[str] | None = None,
     require_verified_sources: bool = False,
-) -> PlanRecord:
-    """Save a new versioned 2-pillar rehab plan for a condition."""
+) -> PreparedPlan:
+    """Validate inputs, render Pillar 2 from Exercise Cards, and verify all citations without writing."""
     clean_title = title.strip()
     if not clean_title:
         raise ValueError("Plan title cannot be empty.")
@@ -117,7 +137,6 @@ def save_plan_in_conn(
     if not has_phases and not supplemental_action_plan:
         raise ValueError("Plan must provide either non-empty phases or action_plan_md.")
 
-    now = utc_now()
     raw_sources = [s.strip() for s in (cited_sources or []) if s and s.strip()]
     require_condition(conn, condition_id)
 
@@ -226,6 +245,45 @@ def save_plan_in_conn(
                 seen_raw.add(yt_cite)
                 stored_sources.append(yt_cite)
 
+    return PreparedPlan(
+        condition_id=condition_id,
+        title=clean_title,
+        understanding_md=clean_understanding,
+        action_plan_md=clean_action_plan,
+        phases=normalized_phases,
+        resolved_cards=resolved_cards,
+        verified_papers=verified_papers,
+        verified_videos=verified_videos,
+        paper_entries=paper_entries,
+        video_ids=video_ids,
+        stored_sources=stored_sources,
+    )
+
+
+def save_plan_in_conn(
+    conn: sqlite3.Connection,
+    *,
+    condition_id: int,
+    title: str,
+    understanding_md: str,
+    action_plan_md: str = "",
+    phases: Sequence[Mapping[str, object]] | None = None,
+    cited_sources: list[str] | None = None,
+    require_verified_sources: bool = False,
+) -> PlanRecord:
+    """Save a new versioned 2-pillar rehab plan for a condition."""
+    prepared = prepare_plan_for_save_in_conn(
+        conn,
+        condition_id=condition_id,
+        title=title,
+        understanding_md=understanding_md,
+        action_plan_md=action_plan_md,
+        phases=phases,
+        cited_sources=cited_sources,
+        require_verified_sources=require_verified_sources,
+    )
+    now = utc_now()
+
     max_ver_row = conn.execute(
         "SELECT COALESCE(MAX(version), 0) AS max_ver FROM plans WHERE condition_id = ?",
         (condition_id,),
@@ -241,26 +299,26 @@ def save_plan_in_conn(
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
-            condition_id,
+            prepared.condition_id,
             next_version,
-            clean_title,
-            clean_understanding,
-            clean_action_plan,
-            json.dumps(normalized_phases),
-            json.dumps(stored_sources),
+            prepared.title,
+            prepared.understanding_md,
+            prepared.action_plan_md,
+            json.dumps(prepared.phases),
+            json.dumps(prepared.stored_sources),
             now,
         ),
     )
     assert cursor.lastrowid is not None
     plan_id = int(cursor.lastrowid)
 
-    for cache_key, _ in paper_entries:
+    for cache_key, _ in prepared.paper_entries:
         conn.execute(
             "INSERT OR IGNORE INTO plan_sources (plan_id, paper_cache_key) VALUES (?, ?)",
             (plan_id, cache_key),
         )
 
-    for vid in video_ids:
+    for vid in prepared.video_ids:
         conn.execute(
             "INSERT OR IGNORE INTO plan_videos (plan_id, video_id) VALUES (?, ?)",
             (plan_id, vid),

@@ -5,11 +5,22 @@ from __future__ import annotations
 from strands import tool
 from strands.tools.decorator import DecoratedFunctionTool
 
+from rehab_agent.clients.http import OperationCancelledError
+from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.tools.plan_verifier import PlanVerificationResult, run_plan_verification
+from rehab_agent.tools.research.pipeline.llm import StageLLMCallable
 from rehab_agent.tools.responses import tool_error, tool_json
+from rehab_agent.tracing import SimpleTraceHook
 
 
-def create_memory_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., str]]:
+def create_memory_tools(
+    db: RehabDatabase,
+    *,
+    settings: Settings | None = None,
+    parent_trace_hook: SimpleTraceHook | None = None,
+    stage_llm: StageLLMCallable | None = None,
+) -> list[DecoratedFunctionTool[..., str]]:
     """Build Strands @tool functions bound to the given local RehabDatabase."""
 
     @tool
@@ -143,6 +154,48 @@ def create_memory_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., st
         if not phases and not action_plan_md.strip():
             return tool_error("Provide either non-empty phases or action_plan_md.")
 
+        try:
+            prepared = db.preview_plan_for_save(
+                condition_id=condition_id,
+                title=title,
+                understanding_md=understanding_md,
+                action_plan_md=action_plan_md,
+                phases=phases,
+                cited_sources=cited_sources or [],
+                require_verified_sources=True,
+            )
+        except ValueError as exc:
+            return tool_error(str(exc))
+
+        verification: PlanVerificationResult | None = None
+        if settings is not None or stage_llm is not None:
+            try:
+                verification = run_plan_verification(
+                    db=db,
+                    prepared=prepared,
+                    settings=settings,
+                    stage_llm=stage_llm,
+                    parent_trace_hook=parent_trace_hook,
+                )
+            except OperationCancelledError:
+                return tool_error("Plan verification cancelled by user.")
+
+            if verification.should_block:
+                if verification.status == "error_fail_closed":
+                    return tool_error(
+                        verification.error_message
+                        or "Plan safety verification failed while active doctor precautions exist."
+                    )
+                return tool_json(
+                    "rejected",
+                    error=(
+                        "Plan blocked by clinical safety verification. Resolve all "
+                        "critical_violations and call save_rehab_plan again."
+                    ),
+                    critical_violations=[v.to_dict() for v in verification.critical_violations],
+                    warnings=[w.to_dict() for w in verification.warnings],
+                )
+
         prior_plan = db.get_latest_plan(condition_id)
         try:
             plan = db.save_plan(
@@ -157,7 +210,7 @@ def create_memory_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., st
         except ValueError as exc:
             return tool_error(str(exc))
 
-        extra: dict[str, str] = {}
+        extra: dict[str, object] = {}
         has_verified_evidence = bool(
             plan.get("verified_sources")
             or any(v.get("is_trusted_channel") for v in plan.get("verified_videos", []))
@@ -214,6 +267,13 @@ def create_memory_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., st
             "verified_videos": plan["verified_videos"],
             "created_at": plan["created_at"],
         }
+        if verification is not None and verification.status != "skipped":
+            extra["verification_status"] = verification.status
+            if verification.warnings:
+                extra["verification_warnings"] = [w.to_dict() for w in verification.warnings]
+            if verification.error_message:
+                extra["verification_warning"] = verification.error_message
+
         return tool_json("saved", plan=compact_plan, **extra)
 
     @tool

@@ -47,6 +47,7 @@ from rehab_agent.storage.repos import (
     video as video_repo,
 )
 from rehab_agent.storage.repos.clinical import VALID_CONDITION_SIDES, VALID_CONDITION_STATUSES
+from rehab_agent.storage.repos.plan import PreparedPlan
 from rehab_agent.storage.repos.video import DEFAULT_TRUSTED_CHANNELS
 from rehab_agent.utils.fs import (
     ensure_private_dir,
@@ -172,6 +173,30 @@ class RehabDatabase:
         """Retrieve a condition by ID."""
         with self._connect() as conn:
             return clinical_repo.get_condition_in_conn(conn, condition_id)
+
+    def preview_plan_for_save(
+        self,
+        *,
+        condition_id: int,
+        title: str,
+        understanding_md: str,
+        action_plan_md: str = "",
+        phases: Sequence[Mapping[str, object]] | None = None,
+        cited_sources: list[str] | None = None,
+        require_verified_sources: bool = False,
+    ) -> PreparedPlan:
+        """Validate, render, and resolve citations for a draft plan without writing to SQLite."""
+        with self._connect() as conn:
+            return plan_repo.prepare_plan_for_save_in_conn(
+                conn,
+                condition_id=condition_id,
+                title=title,
+                understanding_md=understanding_md,
+                action_plan_md=action_plan_md,
+                phases=phases,
+                cited_sources=cited_sources,
+                require_verified_sources=require_verified_sources,
+            )
 
     def save_plan(
         self,
