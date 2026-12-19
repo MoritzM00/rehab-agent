@@ -122,7 +122,11 @@ def get_kb_topic_in_conn(conn: sqlite3.Connection, slug: str) -> KBTopicRecord |
         """
         SELECT ks.paper_cache_key AS cache_key,
                pc.pmid, pc.doi, pc.title, pc.authors, pc.journal,
-               pc.pub_year, pc.pub_types, pc.url
+               pc.pub_year, pc.pub_types, pc.url,
+               CASE
+                   WHEN length(trim(pc.full_text)) > 0 THEN 'full_text'
+                   ELSE 'abstract_only'
+               END AS evidence_depth
         FROM kb_sources ks
         JOIN paper_cache pc ON pc.cache_key = ks.paper_cache_key
         WHERE ks.kb_slug = ?

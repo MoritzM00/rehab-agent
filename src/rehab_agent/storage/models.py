@@ -23,6 +23,7 @@ VALID_EVIDENCE_TIERS: frozenset[str] = frozenset(
 )
 
 PaperSource = Literal["local_cache", "pubmed", "crossref"]
+EvidenceDepth = Literal["full_text", "abstract_only"]
 VideoSource = Literal["local_cache", "youtube_api", "oembed"]
 SearchEntityType = Literal["topic", "exercise", "video", "paper"]
 SearchScope = Literal["all", "topics", "exercises", "videos", "papers"]
@@ -107,6 +108,7 @@ class PaperBase(TypedDict):
 
 class LinkedPaperRecord(PaperBase):
     cache_key: str
+    evidence_depth: NotRequired[EvidenceDepth]
 
 
 class PaperRecord(PaperBase):
@@ -252,6 +254,7 @@ class VerifiedSourceSummary(TypedDict):
     pub_year: str
     pub_types: str
     url: str
+    evidence_depth: NotRequired[EvidenceDepth]
 
 
 class FreshnessResult(TypedDict):

@@ -239,6 +239,9 @@ def format_verified_sources(sources: Sequence[LinkedPaperRecord]) -> list[Verifi
             "pub_year": str(s.get("pub_year", "")),
             "pub_types": str(s.get("pub_types", "")),
             "url": str(s.get("url", "")),
+            "evidence_depth": (
+                "full_text" if s.get("evidence_depth") == "full_text" else "abstract_only"
+            ),
         }
         for s in sources
     ]

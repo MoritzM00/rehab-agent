@@ -476,4 +476,48 @@ def test_research_topic_excludes_uninspected_search_triage_hits_from_verified_li
     out = json.loads(research_topic(topic="supraspinatus tendinopathy"))
     assert out["status"] == "ok"
     assert [s["citation"] for s in out["verified_sources"]] == ["PMID:40165544"]
+    assert out["verified_sources"][0]["evidence_depth"] == "abstract_only"
     assert [v["citation"] for v in out["verified_videos"]] == ["YT:inspVid0001"]
+
+
+def test_guard_and_merge_upgrade_evidence_depth_to_full_text(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    db = RehabDatabase(settings.db_path)
+    kb = TopicKnowledgeBase(db, settings.kb_dir)
+
+    def _ev(name: str, payload: dict[str, object]) -> Any:
+        return cast(
+            Any,
+            SimpleNamespace(
+                tool_use={"name": name},
+                exception=None,
+                result={"content": [{"text": json.dumps(payload)}]},
+            ),
+        )
+
+    def depth_factory(_tools: list[Any], hooks: list[HookProvider]) -> Any:
+        guard = next(h for h in hooks if isinstance(h, ResearchGuardHook))
+
+        def _run(prompt: str) -> str:
+            cpg = {"pmid": "40165544", "title": "Rotator Cuff CPG", "pub_year": "2025"}
+            nma = {"pmid": "41276811", "title": "Rotator Cuff NMA", "pub_year": "2025"}
+            guard.on_after_tool(_ev("fetch_papers", {"status": "ok", "papers": [cpg, nma]}))
+            guard.on_after_tool(
+                _ev("fetch_paper_full_text", {"status": "unavailable", "paper": cpg})
+            )
+            guard.on_after_tool(_ev("fetch_paper_full_text", {"status": "ok", "paper": nma}))
+            # A later abstract-only observation must not downgrade full_text back to abstract_only.
+            guard.on_after_tool(_ev("fetch_paper_details", {"status": "ok", "paper": nma}))
+            return "Done."
+
+        return _run
+
+    [research_topic] = create_research_tool(
+        settings=settings, db=db, kb=kb, agent_factory=depth_factory
+    )
+    out = json.loads(research_topic(topic="supraspinatus tendinopathy"))
+    depth_by_cit = {s["citation"]: s["evidence_depth"] for s in out["verified_sources"]}
+    assert depth_by_cit == {
+        "PMID:40165544": "abstract_only",
+        "PMID:41276811": "full_text",
+    }

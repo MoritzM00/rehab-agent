@@ -390,7 +390,11 @@ def run_research_pipeline(
         check_cancel_signal(effective_cancel, "Research cancelled by user.")
 
         curated_papers: list[VerifiedSourceSummary] = [
-            paper_to_verified_summary(item.paper) for item in extracted.papers
+            paper_to_verified_summary(
+                item.paper,
+                full_text_extracted=bool(item.full_text_summary) or item.full_text_mode != "none",
+            )
+            for item in extracted.papers
         ]
         curated_videos: list[VerifiedVideoSummary] = [
             video_to_verified_summary(vid) for vid in extracted.videos
