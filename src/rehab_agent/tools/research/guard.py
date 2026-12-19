@@ -10,7 +10,7 @@ from strands.hooks.events import AfterToolCallEvent, BeforeToolCallEvent
 from strands.hooks.registry import HookProvider, HookRegistry
 
 from rehab_agent.clients.http import OperationCancelledError
-from rehab_agent.storage.models import VerifiedSourceSummary, VerifiedVideoSummary
+from rehab_agent.storage.models import EvidenceDepth, VerifiedSourceSummary, VerifiedVideoSummary
 from rehab_agent.utils.identifiers import (
     canonical_paper_url,
     canonical_youtube_url,
@@ -44,12 +44,20 @@ def merge_verified_sources(
 ) -> list[VerifiedSourceSummary]:
     """Merge and deduplicate verified paper summaries by canonical citation."""
     merged: list[VerifiedSourceSummary] = []
-    seen: set[str] = set()
+    index_by_cit: dict[str, int] = {}
     for item in (*primary, *secondary):
         cit = item["citation"].strip()
-        if not cit or cit in seen:
+        if not cit:
             continue
-        seen.add(cit)
+        existing_idx = index_by_cit.get(cit)
+        if existing_idx is not None:
+            if (
+                item.get("evidence_depth") == "full_text"
+                and merged[existing_idx].get("evidence_depth") != "full_text"
+            ):
+                merged[existing_idx] = {**merged[existing_idx], "evidence_depth": "full_text"}
+            continue
+        index_by_cit[cit] = len(merged)
         merged.append(item)
     return merged
 
@@ -130,6 +138,7 @@ class ResearchGuardHook(HookProvider):
         item: Mapping[str, object],
         *,
         target: dict[str, VerifiedSourceSummary] | None = None,
+        full_text_fetched: bool = False,
     ) -> None:
         raw_pmid = item.get("pmid")
         raw_doi = item.get("doi")
@@ -144,12 +153,21 @@ class ResearchGuardHook(HookProvider):
         if not citation:
             return
         dest = self.observed_sources if target is None else target
+        existing = dest.get(citation)
+        has_full_text = (
+            full_text_fetched
+            or item.get("evidence_depth") == "full_text"
+            or bool(str(item.get("full_text") or "").strip())
+            or (existing is not None and existing.get("evidence_depth") == "full_text")
+        )
+        evidence_depth: EvidenceDepth = "full_text" if has_full_text else "abstract_only"
         dest[citation] = {
             "citation": citation,
             "title": str(item.get("title") or ""),
             "pub_year": str(item.get("pub_year") or ""),
             "pub_types": str(item.get("pub_types") or ""),
             "url": str(item.get("url") or canonical_paper_url(pmid=pmid, doi=doi)),
+            "evidence_depth": evidence_depth,
         }
 
     def _record_video(
@@ -229,7 +247,7 @@ class ResearchGuardHook(HookProvider):
                 if status in {"ok", "unavailable"}:
                     paper = payload.get("paper")
                     if isinstance(paper, dict):
-                        self._record_paper(paper)
+                        self._record_paper(paper, full_text_fetched=(status == "ok"))
                 return
 
             if status != "ok":

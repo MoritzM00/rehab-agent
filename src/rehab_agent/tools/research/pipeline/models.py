@@ -10,6 +10,7 @@ import httpx
 
 from rehab_agent.clients.youtube.parsers import format_duration, truncate_text
 from rehab_agent.storage.models import (
+    EvidenceDepth,
     KBTopicDetail,
     PaperRecord,
     VerifiedSourceSummary,
@@ -280,16 +281,27 @@ def coerce_candidate_video(
     )
 
 
-def paper_to_verified_summary(paper: Mapping[str, object]) -> VerifiedSourceSummary:
+def paper_to_verified_summary(
+    paper: Mapping[str, object],
+    *,
+    full_text_extracted: bool = False,
+) -> VerifiedSourceSummary:
     """Convert a cached paper record into a compact VerifiedSourceSummary."""
     pmid = str(paper.get("pmid") or "").strip() or None
     doi = str(paper.get("doi") or "").strip() or None
+    has_full_text = (
+        full_text_extracted
+        or paper.get("evidence_depth") == "full_text"
+        or bool(str(paper.get("full_text") or "").strip())
+    )
+    evidence_depth: EvidenceDepth = "full_text" if has_full_text else "abstract_only"
     return {
         "citation": format_canonical_citation(pmid=pmid, doi=doi),
         "title": str(paper.get("title") or ""),
         "pub_year": str(paper.get("pub_year") or ""),
         "pub_types": str(paper.get("pub_types") or ""),
         "url": str(paper.get("url") or "") or canonical_paper_url(pmid=pmid, doi=doi),
+        "evidence_depth": evidence_depth,
     }
 
 

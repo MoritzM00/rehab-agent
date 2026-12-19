@@ -182,6 +182,13 @@ def test_pipeline_happy_path_extracts_saves_kb_and_excludes_triage_noise(
     video_cits = {v["citation"] for v in payload["verified_videos"]}
     assert "PMID:40100004" not in source_cits and "YT:e3Noise0002" not in video_cits
     assert source_cits == {"PMID:40100001", "PMID:40100002", "PMID:40100003", "PMID:40100005"}
+    depth_by_cit = {s["citation"]: s["evidence_depth"] for s in payload["verified_sources"]}
+    assert depth_by_cit == {
+        "PMID:40100001": "abstract_only",
+        "PMID:40100002": "full_text",
+        "PMID:40100003": "full_text",
+        "PMID:40100005": "abstract_only",
+    }
     assert video_cits == {"YT:e3Guide0001"}
     lit_http.close()
     yt_http.close()
