@@ -14,3 +14,10 @@
 - **SQLite migrations:** When changing the schema in `src/rehab_agent/storage/schema.py`, bump `SCHEMA_VERSION`, add an idempotent step in `migrate_schema()` in `src/rehab_agent/storage/migrations.py` (called from `RehabDatabase._migrate()` in `src/rehab_agent/storage/db.py`, tracked via `PRAGMA user_version`), and add a migration test.
 - **Offline tests:** Keep `pytest` fast and offline using `tmp_path` SQLite DBs and mocked HTTP clients (`httpx.MockTransport`).
 - **Privacy & safety:** Never commit `.env`, secrets, or `data/`. Preserve `0o700`/`0o600` local file permissions, non-diagnostic scope, doctor precaution adherence, and tool-grounded citations only.
+
+## Feature development
+
+- Start with ROADMAP.md and the relevant specification in docs/design/. Check the linked issue and current code for dependencies and implementation status.
+- Keep each PR independently reviewable. Link its issue, state acceptance criteria and include focused regression tests.
+- Update the roadmap and applicable design document when behavior or delivery status changes. Record significant architectural decisions, alternatives and rationale in docs/decisions/ when settled.
+- Preserve existing local data and public tool behavior through migrations and compatibility tests.
