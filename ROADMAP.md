@@ -2,6 +2,28 @@
 
 This document tracks the evolution of **`rehab-agent`**—both as a practical personal physiotherapy companion that compounds knowledge over time and as a hands-on project for clean agent-engineering patterns.
 
+## Backend implementation plan
+
+Start with the [verification and reliability milestone](https://github.com/MoritzM00/rehab-agent/milestone/1). [PR #51](https://github.com/MoritzM00/rehab-agent/pull/51) covers audit parsing, citation handling, recent check-ins and exercise-specific evidence. The design documents describe proposed behavior and completion criteria. Track delivery in the linked issues.
+
+| Milestone | Design | Starting point |
+| --- | --- | --- |
+| 1. Reliability | [Verification and reliable plan saves](docs/design/01-verification.md) and [Exercise card reuse and evidence](docs/design/02-exercise-curator.md) | Card reuse and audit context can proceed independently after #51 |
+| 2. Planning | [Structured plans and revisions](docs/design/03-plan-building.md) | Start with backward-compatible prescriptions, then phase criteria and diffs |
+| 3. Evidence | [Research and claim attribution](docs/design/04-researcher.md) | Study extraction can proceed alongside planning. Claim review needs passage links |
+| 4. Follow-up | [Workout tracking and adaptive follow-up](docs/design/05-adaptive-rehab.md) | Session logs need stable prescription IDs. Activation needs verified snapshots |
+| All milestones | [Offline evaluations and release checks](docs/design/06-evaluations.md) | Start with scripted cases and add regressions in every feature PR |
+
+### Milestone 1 issues
+
+- [#52 Refresh exercise cards when evidence or equipment changes](https://github.com/MoritzM00/rehab-agent/issues/52) — Small · follows #51
+- [#53 Build a dedicated patient context for plan verification](https://github.com/MoritzM00/rehab-agent/issues/53) — Small · follows #51
+- [#54 Persist verification outcomes against immutable plan drafts](https://github.com/MoritzM00/rehab-agent/issues/54) — Medium · depends on the verification context
+- [#55 Introduce pending, active and superseded plan states](https://github.com/MoritzM00/rehab-agent/issues/55) — Medium · depends on persisted audits
+- [#56 Activate only the exact verified plan snapshot](https://github.com/MoritzM00/rehab-agent/issues/56) — Medium · depends on draft lifecycle
+- [#57 Repair rejected plan sections with a bounded retry loop](https://github.com/MoritzM00/rehab-agent/issues/57) — Medium · depends on verified snapshot activation
+- [#58 Build an offline evaluation suite for verification and grounding](https://github.com/MoritzM00/rehab-agent/issues/58) — Medium · start alongside #51 and extend with each PR
+
 ---
 
 ## V1 — Lean Foundation *(Implemented)*
