@@ -12,7 +12,7 @@ Start with the [verification and reliability milestone](https://github.com/Morit
 | 2. Planning | [Structured plans and revisions](docs/design/03-plan-building.md) | Start with backward-compatible prescriptions, then phase criteria and diffs |
 | 3. Evidence | [Research and claim attribution](docs/design/04-researcher.md) | Study extraction can proceed alongside planning. Claim review needs passage links |
 | 4. Follow-up | [Workout tracking and adaptive follow-up](docs/design/05-adaptive-rehab.md) | Session logs need stable prescription IDs. Activation needs verified snapshots |
-| All milestones | [Offline evaluations and release checks](docs/design/06-evaluations.md) | Start with scripted cases and add regressions in every feature PR |
+| All milestones | [Offline evaluations and release checks](docs/design/06-evaluations.md) | Scripted audit and refresh cases implemented. Extend coverage in each feature PR |
 
 ### Milestone 1 issues
 

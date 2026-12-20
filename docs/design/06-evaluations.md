@@ -4,6 +4,10 @@
 
 Start with deterministic tests for the first milestone. Extend the same cases across planning, research and adaptation. A scripted model tests the application’s response to a known output. Assess model quality separately with reviewed examples.
 
+## Running the initial matrix
+
+Run `uv run pytest -v tests/tools/{plan_verifier,research}/test_evaluations.py` to see case IDs and exact counts. The five audit cases check scripted responses, invocation counts, traces and active versions. Four refresh cases each seed a valid topic before testing the next synthesis. Keep concurrent activation and repair cases alongside the features that introduce them.
+
 ## Harness
 
 Place small synthetic fixtures in tests/tools alongside the corresponding workflows. Reuse tests/conftest.py, tmp_path SQLite stores and httpx.MockTransport. Call create_memory_tools, create_research_tool and create_curator_tool with scripted stage responses. Assert the tool result, persisted state and trace metadata. Run through make check without credentials or network calls.
