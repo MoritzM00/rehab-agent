@@ -147,6 +147,10 @@ def test_parse_plan_verification_output_normalizes_unknown_categories() -> None:
         "Not JSON at all",
         '{"unrelated": true}',
         '{"status": "pass", "critical_violations": "not-a-list"}',
+        '{"status": "fail", "critical_violations": []}',
+        '{"status": "fail", "critical_violations": ["Violates lumbar precaution"]}',
+        '{"status": "fail", "critical_violations": [{"reason": "Wrong key name"}]}',
+        '{"status": "pass", "critical_violations": [{"detail": "   "}]}',
     ],
 )
 def test_parse_plan_verification_output_rejects_malformed(bad_output: str) -> None:

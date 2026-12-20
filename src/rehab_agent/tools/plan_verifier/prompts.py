@@ -316,6 +316,13 @@ def parse_plan_verification_output(
         default_category="precaution_conflict",
         allowed_categories=CRITICAL_CATEGORIES,
     )
+    raw_status = str(data.get("status") or "").strip().lower()
+    if raw_critical and not critical:
+        raise ValueError("Plan verifier reported critical_violations that could not be parsed.")
+    if raw_status == "fail" and not critical:
+        raise ValueError(
+            "Plan verifier returned status='fail' without any parseable critical_violations."
+        )
     warnings = _parse_violation_list(
         raw_warnings,
         default_category="completeness",
