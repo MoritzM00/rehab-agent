@@ -19,6 +19,24 @@ def equipment_set(value: str) -> set[str]:
     }
 
 
+def _matches_base(base: ExerciseCardRecord, name: str) -> bool:
+    return name.casefold() in {label.casefold() for label in (base["name"], *base["aliases"])}
+
+
+def _base_card(db: RehabDatabase, card: ExerciseCardRecord) -> ExerciseCardRecord:
+    """Follow generated equipment suffixes only when the parent confirms the identity."""
+    while card["equipment"]:
+        suffix = "-" + slugify_slug("-".join(sorted(equipment_set(card["equipment"]))))
+        parent_slug = card["slug"].removesuffix(suffix)
+        if parent_slug == card["slug"]:
+            break
+        parent = db.get_exercise_card(parent_slug)
+        if not parent or parent["slug"] != parent_slug or not _matches_base(parent, card["name"]):
+            break
+        card = parent
+    return card
+
+
 def resolve_variant(
     db: RehabDatabase, request: ExerciseRequest
 ) -> tuple[ExerciseRequest, ExerciseCardRecord | None]:
@@ -32,18 +50,21 @@ def resolve_variant(
     ):
         return request, card
 
-    # A change in required equipment gets its own reusable card.
+    card = _base_card(db, card)
+    if equipment == equipment_set(card["equipment"]):
+        return replace(request, slug=card["slug"]), card
+
     variant = slugify_slug(
         card["slug"] + "-" + "-".join(sorted(equipment)), label="equipment variant"
     )
     existing = db.get_exercise_card(variant)
     if existing and (
         existing["slug"] != variant
-        or existing["name"].casefold() not in {card["name"].casefold(), request.name.casefold()}
+        or not _matches_base(card, existing["name"])
         or equipment_set(existing["equipment"]) != equipment
     ):
         raise ValueError(f"Equipment variant slug {variant} is already in use.")
-    return replace(request, slug=variant), existing
+    return replace(request, slug=variant, canonical_name=card["name"]), existing
 
 
 def verified_citations(db: RehabDatabase, request: ExerciseRequest) -> list[str]:

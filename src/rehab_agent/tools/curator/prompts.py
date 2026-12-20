@@ -19,6 +19,7 @@ class ExerciseRequest:
     name: str
     body_area: str
     slug: str | None = None
+    canonical_name: str | None = None
     equipment: str | None = None
     notes: str | None = None
     cited_sources: tuple[str, ...] = ()
