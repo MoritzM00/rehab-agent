@@ -429,7 +429,7 @@ def test_full_v1_to_v7_migration_preserves_all_clinical_and_cache_data(tmp_path:
     assert db.search_knowledge("patellar tendon", scope="papers")[0]["entity_id"] == "pmid:22222222"
 
 
-def test_schema_v8_to_v9_migration_adds_phases_json_and_is_idempotent(tmp_path: Path) -> None:
+def test_v8_migration_adds_phases_and_unknown_audit_history_idempotently(tmp_path: Path) -> None:
     db_path = tmp_path / "legacy_v8.db"
     with sqlite3.connect(db_path) as conn:
         _init_legacy_schema(conn, 8)
@@ -478,3 +478,11 @@ def test_schema_v8_to_v9_migration_adds_phases_json_and_is_idempotent(tmp_path: 
     latest = reopened.get_latest_plan(1)
     assert latest is not None and latest["version"] == 2
     assert latest["phases"][0]["exercises"][0]["exercise_slug"] == "side-lying-external-rotation"
+    assert {"plan_drafts", "plan_audits"} <= _table_names(db_path)
+    assert reopened.get_plan_by_version(1, 1) == legacy_plan
+    assert legacy_plan["audit_status"] == "unknown"
+    details = reopened.get_condition_details(1)
+    assert details and [item["audit_status"] for item in details["plan_history"]] == [
+        "unknown",
+        "unknown",
+    ]

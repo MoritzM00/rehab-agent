@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import json
 import threading
+from uuid import uuid4
 
 from rehab_agent.clients.http import OperationCancelledError, check_cancel_signal
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.storage.repos.audit import AuditAttempt
 from rehab_agent.storage.repos.plan import PreparedPlan
 from rehab_agent.tools.plan_verifier.prompts import (
     PLAN_VERIFIER_SYSTEM_PROMPT,
     PlanVerificationResult,
+    PlanViolation,
     build_plan_verification_prompt,
     parse_plan_verification_output,
 )
@@ -43,7 +46,6 @@ def run_plan_verification(
         if cancel_signal is not None
         else (parent_trace_hook.active_cancel_signal if parent_trace_hook is not None else None)
     )
-    check_cancel_signal(effective_cancel, "Plan verification cancelled by user.")
 
     configured_secrets: tuple[str | None, ...] = (
         (settings.gemini_api_key, settings.youtube_api_key, settings.ncbi_email)
@@ -58,35 +60,56 @@ def run_plan_verification(
         item["condition"]["doctor_precautions"].strip() for item in context
     )
 
+    draft_id = db.audit_history.freeze(uuid4().hex, prepared, context)
+    model_id = settings.research_model_id if settings and stage_llm is None else "custom"
+
+    def record(attempt: int, status: str, result: PlanVerificationResult | None = None) -> None:
+        db.audit_history.record(
+            AuditAttempt(
+                draft_id=draft_id,
+                attempt=attempt,
+                model_id=model_id,
+                verifier_version="1",
+                prompt_version="1",
+                status=status,
+                critical_violations=tuple(v.to_dict() for v in result.critical_violations)
+                if result
+                else (),
+                warnings=tuple(v.to_dict() for v in result.warnings) if result else (),
+            )
+        )
+
+    def sanitize(finding: PlanViolation) -> PlanViolation:
+        return PlanViolation(
+            category=finding.category,
+            exercise_or_section=redact_secrets(
+                finding.exercise_or_section, secrets=configured_secrets
+            ),
+            detail=redact_secrets(finding.detail, secrets=configured_secrets),
+            suggested_fix=redact_secrets(finding.suggested_fix, secrets=configured_secrets),
+        )
+
     emitter = PipelineTraceEmitter(parent_trace_hook, agent_name="plan_verifier")
     emitter.start_invocation()
-    stop_reason: str | None = "end_turn"
-
+    stop_reason = "end_turn"
     try:
-        active_llm = stage_llm
-        if active_llm is None:
-            assert settings is not None
-            active_llm = create_gemini_stage_llm(
-                settings=settings,
-                cancel_signal=effective_cancel,
-                agent_prefix="plan_verifier",
-                agent_display_name="Plan Safety Verifier",
-            )
-
         with emitter.stage(
             "verify_plan",
-            {
-                "condition_id": prepared.condition_id,
-                "phase_count": len(prepared.phases),
-                "has_precautions": has_doctor_precautions,
-                "other_active_conditions": len(context) - 1,
-            },
+            {"phase_count": len(prepared.phases), "other_active_conditions": len(context) - 1},
         ) as st:
             prompt = build_plan_verification_prompt(context=context, prepared=prepared)
-            invalid_response = False
-            try:
-                for attempt in range(2):
+            active_llm = stage_llm
+            for attempt in (1, 2):
+                try:
                     check_cancel_signal(effective_cancel, "Plan verification cancelled by user.")
+                    if active_llm is None:
+                        assert settings is not None
+                        active_llm = create_gemini_stage_llm(
+                            settings=settings,
+                            cancel_signal=effective_cancel,
+                            agent_prefix="plan_verifier",
+                            agent_display_name="Plan Safety Verifier",
+                        )
                     resp = normalize_stage_response(
                         active_llm(
                             stage="verify_plan",
@@ -97,63 +120,57 @@ def run_plan_verification(
                     )
                     emitter.record_usage(resp.usage)
                     check_cancel_signal(effective_cancel, "Plan verification cancelled by user.")
+                except OperationCancelledError:
+                    stop_reason = "cancelled"
+                    record(attempt, "cancelled")
+                    raise OperationCancelledError("Plan verification cancelled by user.") from None
+                except Exception:
+                    result = _failure(has_doctor_precautions, invalid_response=attempt == 2)
+                else:
                     try:
                         critical, warnings = parse_plan_verification_output(resp.text)
-                        break
                     except ValueError:
-                        invalid_response = True
-                        if attempt:
-                            raise
-            except OperationCancelledError:
-                stop_reason = "cancelled"
-                raise
-            except Exception as exc:
-                safe_err = redact_secrets(str(exc), secrets=configured_secrets)
-                err_msg = f"Plan safety verification failed ({type(exc).__name__}: {safe_err})"
-                if has_doctor_precautions or invalid_response:
-                    reason = (
-                        "Active doctor_precautions require verification"
-                        if has_doctor_precautions
-                        else "The verifier returned an invalid audit"
-                    )
+                        if attempt == 1:
+                            record(attempt, "invalid_response")
+                            continue
+                        result = _failure(has_doctor_precautions, invalid_response=True)
+                    else:
+                        status = "passed_with_warnings" if warnings else "passed"
+                        result = PlanVerificationResult(
+                            status="rejected" if critical else status,
+                            critical_violations=tuple(map(sanitize, critical)),
+                            warnings=tuple(map(sanitize, warnings)),
+                        )
+                if result.error_message:
                     st.status = "error"
-                    st.error = err_msg
-                    return PlanVerificationResult(
-                        status="error_fail_closed",
-                        error_message=(
-                            f"{err_msg}. {reason}. Plan was not saved. Retry save_rehab_plan once verification is available."
-                        ),
-                    )
-                st.result_preview = json.dumps({"status": "error_fail_open", "error": safe_err})
-                return PlanVerificationResult(
-                    status="error_fail_open",
-                    error_message=(
-                        f"{err_msg}. Plan saved because no doctor_precautions are recorded, "
-                        "but automated verification could not complete."
-                    ),
-                )
-
-            if critical:
+                    st.error = result.status
+                record(attempt, result.status, result)
                 st.result_preview = json.dumps(
                     {
-                        "status": "rejected",
-                        "critical_count": len(critical),
-                        "warning_count": len(warnings),
+                        "status": result.status,
+                        "critical_count": len(result.critical_violations),
+                        "warning_count": len(result.warnings),
                     }
                 )
-                return PlanVerificationResult(
-                    status="rejected",
-                    critical_violations=critical,
-                    warnings=warnings,
-                )
-
-            result_status = "passed_with_warnings" if warnings else "passed"
-            st.result_preview = json.dumps(
-                {"status": result_status, "warning_count": len(warnings)}
-            )
-            return PlanVerificationResult(
-                status=result_status,
-                warnings=warnings,
-            )
+                return result
+            raise AssertionError("Missing verification outcome")
     finally:
         emitter.end_invocation(stop_reason=stop_reason)
+
+
+def _failure(has_precautions: bool, *, invalid_response: bool) -> PlanVerificationResult:
+    # Provider exceptions may echo patient details or credentials.
+    if has_precautions or invalid_response:
+        reason = (
+            "Active doctor_precautions require verification"
+            if has_precautions
+            else "The verifier returned an invalid audit"
+        )
+        return PlanVerificationResult(
+            status="error_fail_closed",
+            error_message=f"Plan safety verification failed. {reason}. Plan was not saved. Retry save_rehab_plan once verification is available.",
+        )
+    return PlanVerificationResult(
+        status="error_fail_open",
+        error_message="Plan safety verification failed. Plan saved because no doctor_precautions are recorded, but automated verification could not complete.",
+    )
