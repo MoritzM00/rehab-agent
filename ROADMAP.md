@@ -18,7 +18,7 @@ Start with the [verification and reliability milestone](https://github.com/Morit
 
 - [#52 Refresh exercise cards when evidence or equipment changes](https://github.com/MoritzM00/rehab-agent/issues/52) — Small · ready after #51
 - [#53 Build a dedicated patient context for plan verification](https://github.com/MoritzM00/rehab-agent/issues/53) — Small · ready after #51
-- [#54 Persist verification outcomes against immutable plan drafts](https://github.com/MoritzM00/rehab-agent/issues/54) — Medium · depends on the verification context
+- [#54 Persist verification outcomes against immutable plan drafts](https://github.com/MoritzM00/rehab-agent/issues/54) — Implemented for verified drafts. Plan activation follows in #55 and #56.
 - [#55 Introduce pending, active and superseded plan states](https://github.com/MoritzM00/rehab-agent/issues/55) — Medium · depends on persisted audits
 - [#56 Activate only the exact verified plan snapshot](https://github.com/MoritzM00/rehab-agent/issues/56) — Medium · depends on draft lifecycle
 - [#57 Repair rejected plan sections with a bounded retry loop](https://github.com/MoritzM00/rehab-agent/issues/57) — Medium · depends on verified snapshot activation
@@ -77,7 +77,8 @@ The agent already renders structured phases from reusable exercise cards, checks
 ### 2. Reliable plan saves · medium · next
 
 - [ ] **Verified snapshots (P1).** Save the exact rendered plan reviewed by the verifier. Compare condition, check-in, previous plan and exercise card revisions in the write transaction. Reverify stale drafts. Test simultaneous edits and retries without holding a database lock during model calls.
-- [ ] **Verification history (P1).** Persist audit status, findings, input revisions, model and time alongside each plan version. A service outage currently allows a save with a warning when no doctor precautions are recorded. Keep such drafts pending verification and retain the prior active plan. Support retry, revision required, active and superseded states. Mark legacy plans as unaudited.
+- [x] **Draft verification history (#54).** Store rendered drafts, input fingerprints and per-attempt findings, outcomes, model, versions and time. Unlinked plans have unknown audit status.
+- [ ] **Plan lifecycle (P1).** Link activated versions to their exact audits. A service outage currently allows a save with a warning when no doctor precautions are recorded. Keep such drafts pending verification and retain the prior active plan. Support retry, revision required, active and superseded states. Mark legacy plans as unaudited.
 - [ ] **Context and repair.** Include previous prescriptions, other active plans and changes in restrictions. Return precise field references for conflicts, missing information and warnings. Repair only affected fields, validate again and stop after two attempts. Ask for clarification when information is missing.
 - [ ] **Regression gate.** Use synthetic patient histories and mocked responses to measure missed conflicts, false rejections, invalid passes, attribution failures and unintended changes. Include cancellation, outdated snapshots and unavailable services.
 

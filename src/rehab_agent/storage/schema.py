@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS conditions (
@@ -239,3 +239,59 @@ def split_sql_statements(script: str) -> tuple[str, ...]:
     if trailing:
         statements.append(trailing + ";")
     return tuple(statements)
+
+
+SCHEMA_V10_STATEMENTS = (
+    """
+    CREATE TABLE IF NOT EXISTS plan_drafts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        request_id TEXT NOT NULL UNIQUE,
+        condition_id INTEGER NOT NULL REFERENCES conditions(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        understanding_md TEXT NOT NULL,
+        action_plan_md TEXT NOT NULL,
+        phases_json TEXT NOT NULL,
+        cited_sources_json TEXT NOT NULL,
+        paper_entries_json TEXT NOT NULL,
+        video_ids_json TEXT NOT NULL,
+        input_fingerprint TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS plan_audits (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        draft_id INTEGER NOT NULL REFERENCES plan_drafts(id) ON DELETE CASCADE,
+        attempt INTEGER NOT NULL CHECK (attempt > 0),
+        verifier_version TEXT NOT NULL,
+        model_id TEXT NOT NULL,
+        prompt_version TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN (
+            'passed', 'passed_with_warnings', 'rejected', 'invalid_response',
+            'error_fail_open', 'error_fail_closed', 'cancelled'
+        )),
+        critical_violations_json TEXT NOT NULL,
+        warnings_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (draft_id, attempt),
+        CHECK ((status = 'rejected') = (critical_violations_json != '[]')),
+        CHECK (status != 'passed' OR warnings_json = '[]')
+    )
+    """,
+    *(
+        f"""CREATE TRIGGER IF NOT EXISTS {table}_immutable
+            BEFORE UPDATE ON {table}
+            BEGIN SELECT RAISE(ABORT, 'Immutable verification history'); END"""
+        for table in ("plan_drafts", "plan_audits")
+    ),
+    *(
+        f"""CREATE TRIGGER IF NOT EXISTS {table}_no_delete
+            BEFORE DELETE ON {table}
+            WHEN EXISTS (SELECT 1 FROM {parent} WHERE id = OLD.{key})
+            BEGIN SELECT RAISE(ABORT, 'Immutable verification history'); END"""
+        for table, parent, key in (
+            ("plan_drafts", "conditions", "condition_id"),
+            ("plan_audits", "plan_drafts", "draft_id"),
+        )
+    ),
+)

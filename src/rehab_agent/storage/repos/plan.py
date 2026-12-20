@@ -79,6 +79,7 @@ def hydrate_plan(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> Pl
 
     return {
         "id": plan_id,
+        "audit_status": "unknown",
         "condition_id": int(row["condition_id"]),
         "version": int(row["version"]),
         "title": str(row["title"]),

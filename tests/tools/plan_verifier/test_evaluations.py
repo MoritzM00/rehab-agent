@@ -77,6 +77,13 @@ def test_audit_policy(
     )
     assert len(prompts) == expected_attempts
     assert all("Avoid standing fixture" in prompt and action in prompt for prompt in prompts)
+    with db._connect() as conn:
+        attempts = conn.execute("SELECT status FROM plan_audits ORDER BY attempt").fetchall()
+        assert conn.execute("SELECT count(*) FROM plan_drafts").fetchone()[0] == 1
+    outcome = {"saved": "passed", "rejected": "rejected", "error": "error_fail_closed"}[status]
+    assert [row["status"] for row in attempts] == ["invalid_response"] * (expected_attempts - 1) + [
+        outcome
+    ]
     assert result["status"] == status
     if status == "rejected":
         assert result["critical_violations"] == json.loads(BLOCK)["critical_violations"]

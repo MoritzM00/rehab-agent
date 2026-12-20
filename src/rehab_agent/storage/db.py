@@ -46,6 +46,7 @@ from rehab_agent.storage.repos import (
 from rehab_agent.storage.repos import (
     video as video_repo,
 )
+from rehab_agent.storage.repos.audit import AuditHistory
 from rehab_agent.storage.repos.clinical import VALID_CONDITION_SIDES, VALID_CONDITION_STATUSES
 from rehab_agent.storage.repos.plan import PreparedPlan
 from rehab_agent.storage.repos.video import DEFAULT_TRUSTED_CHANNELS
@@ -70,6 +71,7 @@ class RehabDatabase:
         self.db_path = Path(db_path)
         ensure_private_dir(self.db_path.parent)
         self.init_db()
+        self.audit_history = AuditHistory(self)
 
     def _default_kb_dir(self) -> Path:
         return self.db_path.parent / "kb"

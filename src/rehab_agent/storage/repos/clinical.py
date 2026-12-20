@@ -305,7 +305,7 @@ def get_condition_details_in_conn(
 
     history_rows = conn.execute(
         """
-        SELECT id, version, title, created_at
+        SELECT id, version, title, created_at, 'unknown' AS audit_status
         FROM plans
         WHERE condition_id = ?
         ORDER BY version DESC, id DESC
