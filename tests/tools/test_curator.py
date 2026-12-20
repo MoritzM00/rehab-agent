@@ -257,3 +257,63 @@ def test_reuse_refresh_and_equipment_variants(tmp_path: Path) -> None:
     assert len(calls) == 3
     base = db.get_exercise_card("exercise")
     assert base is not None and base["equipment"] == "Band, bench"
+
+
+def test_variant_identity_across_aliases_and_returned_slugs(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "variants.db")
+    db.upsert_exercise_card(
+        name="Exercise",
+        aliases=["Alias"],
+        body_area="arm",
+        equipment="Band",
+        cues=["Original"],
+        why_it_helps="Original",
+    )
+    calls = []
+
+    def generate(*, user_prompt: str, **kwargs: object) -> str:
+        calls.append(user_prompt)
+        return json.dumps(
+            {
+                "cards": [
+                    {
+                        "name": "Alias" if len(calls) == 1 else "Exercise",
+                        "body_area": "arm",
+                        "why_it_helps": "Variant",
+                        "cues": ["Updated"],
+                    }
+                ]
+            }
+        )
+
+    [prepare] = create_curator_tool(settings=_make_settings(tmp_path), db=db, stage_llm=generate)
+
+    def lookup(name: str, equipment: str, slug: str | None = None) -> str:
+        result = json.loads(
+            prepare(
+                exercises=[{"name": name, "equipment": equipment, "slug": slug}],
+                include_videos=False,
+            )
+        )
+        return result["cards"][0]["slug"]
+
+    cable = lookup("Alias", "Cable")
+    assert cable == "exercise-cable"
+    assert lookup("Exercise", "Cable") == cable
+    assert lookup("Exercise", "Band", cable) == "exercise"
+    assert lookup("Exercise", "Dumbbell", cable) == "exercise-dumbbell"
+    assert lookup("Exercise", "Dumbbell", "exercise") == "exercise-dumbbell"
+    assert len(calls) == 2
+
+    # Cards written before canonical names were persisted may still use the alias.
+    db.upsert_exercise_card(
+        name="Alias",
+        slug=cable,
+        body_area="arm",
+        equipment="Cable",
+        cues=["Legacy"],
+        why_it_helps="Legacy",
+    )
+    assert lookup("Exercise", "Cable") == cable
+    assert lookup("Alias", "Band", cable) == "exercise"
+    assert len(calls) == 2

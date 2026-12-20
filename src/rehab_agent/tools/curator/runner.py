@@ -380,7 +380,7 @@ def run_exercise_curator(
                 slug = existing["slug"] if existing else req.slug
                 try:
                     saved = db.upsert_exercise_card(
-                        name=existing["name"] if existing else draft.name,
+                        name=existing["name"] if existing else req.canonical_name or draft.name,
                         body_area=draft.body_area,
                         why_it_helps=draft.why_it_helps,
                         cues=list(draft.cues),
