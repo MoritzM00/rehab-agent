@@ -287,8 +287,8 @@ def run_research_pipeline(
 
         # Stage 5: LLM Call #3 — Single-Pass Topic KB Synthesis & Persistence
         check_cancel_signal(effective_cancel, "Research cancelled by user.")
-        ordered_allowed, allowed_set, allowed_pmcids, fallback_sources, doi_aliases = (
-            collect_allowed_citations(extracted, existing_kb)
+        ordered_allowed, allowed_set, allowed_pmcids, doi_aliases = collect_allowed_citations(
+            extracted, existing_kb
         )
         can_synthesize = bool(
             extracted.papers or extracted.videos or extracted.auto_verified_citations
@@ -299,6 +299,7 @@ def run_research_pipeline(
         resolved_slug = clean_existing_slug
         summary_text = ""
         synthesis_warnings: list[str] = []
+        stripped_unverified: list[str] = []
 
         with emitter.stage(
             "save_topic_kb",
@@ -341,21 +342,29 @@ def run_research_pipeline(
                     existing_slug=clean_existing_slug,
                     allowed_citations=allowed_set,
                     allowed_pmcids=allowed_pmcids,
-                    fallback_sources=fallback_sources,
                     doi_aliases=doi_aliases,
                 )
+                stripped_unverified = synthesis.stripped_unverified
                 summary_text = synthesis.body_md
 
                 if synthesis.malformed_json_fallback:
+                    summary_text = ""
                     synthesis_warnings.append(
                         "Stage 5 synthesis returned malformed/truncated JSON; skipped saving to Topic KB."
                     )
                     st.result_preview = json.dumps(
                         {"status": "skipped", "reason": "malformed_json_fallback"}
                     )
-                elif synthesis.cited_sources and has_kb_eligible_citation(
-                    synthesis.cited_sources, extracted, existing_kb
-                ):
+                elif synthesis.stripped_unverified or not synthesis.cited_sources:
+                    summary_text = ""
+                    synthesis_warnings.append(
+                        "Synthesis withheld due to missing or unverified citations. "
+                        "Retrieved sources require review before use."
+                    )
+                    st.result_preview = json.dumps(
+                        {"status": "skipped", "reason": "invalid_citations"}
+                    )
+                elif has_kb_eligible_citation(synthesis.cited_sources, extracted, existing_kb):
                     try:
                         saved = kb.save_topic(
                             topic=synthesis.topic,
@@ -420,12 +429,14 @@ def run_research_pipeline(
             "summary": summary_text,
             "pipeline_mode": "staged",
         }
+        if stripped_unverified:
+            payload["stripped_unverified"] = stripped_unverified
         if kb_read_warning is not None:
             payload["kb_read_warning"] = kb_read_warning
         if refresh_kb and not kb_updated:
             payload["kb_not_saved_warning"] = (
-                "refresh_kb=True was requested, but no verifiable PubMed papers or trusted "
-                "YouTube videos were available to save a Topic Knowledge Base."
+                "Topic refresh did not save a new version. "
+                "Check source coverage and synthesis warnings."
             )
         all_warnings = [
             *plan_warnings,

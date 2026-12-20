@@ -42,7 +42,6 @@ class CuratedCardDraft:
     """Parsed Exercise Card payload returned by the curator LLM."""
 
     name: str
-    slug: str | None
     body_area: str
     why_it_helps: str
     cues: tuple[str, ...]
@@ -72,8 +71,7 @@ Your sole job is to create or update concise, reusable, **patient-agnostic** Exe
 {
   "cards": [
     {
-      "name": "Canonical Exercise Name",
-      "slug": "optional-kebab-slug-or-null",
+      "name": "Exact requested exercise name",
       "body_area": "knee",
       "aliases": ["alias 1", "alias 2"],
       "target_tissues": "quadriceps, patellar tendon",
@@ -98,19 +96,13 @@ def build_curator_prompt(
     requests: Sequence[ExerciseRequest],
     existing_cards: Mapping[str, ExerciseCardRecord],
     candidates_by_name: Mapping[str, Sequence[CandidateDemoVideo]],
-    allowed_citations: Sequence[str],
+    citations_by_name: Mapping[str, Sequence[str]],
     clinical_context: str = "",
 ) -> str:
     """Build a compact user prompt for single-pass Exercise Card curation."""
     lines: list[str] = ["Curate patient-agnostic Exercise Cards for the requested exercises."]
     if clinical_context.strip():
         lines.append(f"\nClinical context (patient-agnostic): {clinical_context.strip()}")
-
-    if allowed_citations:
-        lines.append("\nAllowed verified citations (use ONLY these IDs):")
-        lines.append(", ".join(allowed_citations))
-    else:
-        lines.append("\nAllowed verified citations: (none — return empty cited_sources)")
 
     lines.append("\n## Requested Exercises")
     for idx, req in enumerate(requests, start=1):
@@ -122,8 +114,8 @@ def build_curator_prompt(
             lines.append(f"- equipment_hint: {req.equipment}")
         if req.notes:
             lines.append(f"- clinical_notes: {req.notes}")
-        if req.cited_sources:
-            lines.append(f"- suggested_citations: {', '.join(req.cited_sources)}")
+        citations = citations_by_name[req.name.lower()]
+        lines.append(f"- Allowed verified citations: {', '.join(citations) or '(none)'}")
 
         existing = existing_cards.get(req.name.lower())
         if existing is not None:
@@ -207,7 +199,6 @@ def parse_curator_output(raw_text: str) -> list[CuratedCardDraft]:
         drafts.append(
             CuratedCardDraft(
                 name=name,
-                slug=_opt_str(item.get("slug")),
                 body_area=body_area,
                 why_it_helps=why,
                 cues=cues,

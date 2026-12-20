@@ -328,15 +328,14 @@ def format_task_error(exc: Exception, *, secrets: Sequence[str | None]) -> str:
 def collect_allowed_citations(
     extracted: ExtractionStageResult,
     existing_kb: KBTopicDetail | None,
-) -> tuple[list[str], set[str], set[str], list[str], dict[str, str]]:
-    """Return (ordered_allowed, allowed_set, allowed_pmcids, fallback_sources, doi_aliases)."""
+) -> tuple[list[str], set[str], set[str], dict[str, str]]:
+    """Return (ordered_allowed, allowed_set, allowed_pmcids, doi_aliases)."""
     ordered: list[str] = []
     seen_lower: set[str] = set()
     allowed_pmcids: set[str] = set()
-    fallback_sources: list[str] = []
     doi_aliases: dict[str, str] = {}
 
-    def _add(cit: str, *, add_fallback: bool = False) -> None:
+    def _add(cit: str) -> None:
         clean = cit.strip()
         if not clean:
             return
@@ -344,11 +343,9 @@ def collect_allowed_citations(
         if low not in seen_lower:
             seen_lower.add(low)
             ordered.append(clean)
-        if add_fallback and clean not in fallback_sources:
-            fallback_sources.append(clean)
 
     for paper_item in extracted.papers:
-        _add(paper_item.citation, add_fallback=True)
+        _add(paper_item.citation)
         pmcid = str(paper_item.paper.get("pmcid") or "").strip().upper()
         if pmcid:
             allowed_pmcids.add(pmcid)
@@ -356,19 +353,16 @@ def collect_allowed_citations(
         if doi:
             doi_aliases[f"doi:{doi.lower()}"] = paper_item.citation
     for video_item in extracted.videos:
-        _add(video_item.citation, add_fallback=video_item.is_trusted_channel)
+        _add(video_item.citation)
     for auto_cit in extracted.auto_verified_citations:
-        _add(auto_cit, add_fallback=False)
+        _add(auto_cit)
     if existing_kb is not None:
         for src in existing_kb["verified_sources"]:
-            _add(src["citation"], add_fallback=False)
+            _add(src["citation"])
         for vid in existing_kb["verified_videos"]:
-            _add(vid["citation"], add_fallback=False)
+            _add(vid["citation"])
 
-    if not fallback_sources and extracted.auto_verified_citations:
-        fallback_sources.extend(extracted.auto_verified_citations.keys())
-
-    return ordered, set(ordered), allowed_pmcids, fallback_sources, doi_aliases
+    return ordered, set(ordered), allowed_pmcids, doi_aliases
 
 
 def has_kb_eligible_citation(

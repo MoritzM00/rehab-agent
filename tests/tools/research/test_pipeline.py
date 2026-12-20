@@ -7,6 +7,7 @@ import threading
 from collections.abc import Callable
 
 import httpx
+import pytest
 
 from rehab_agent.clients.http import OperationCancelledError
 from rehab_agent.clients.literature import LiteratureClient
@@ -35,7 +36,9 @@ ArticleFn = Callable[..., str]
 LlmMapFn = Callable[..., Callable[..., str | StageLLMResponse]]
 
 
-def test_pipeline_happy_path_extracts_saves_kb_and_excludes_triage_noise(
+@pytest.mark.parametrize("bad_cite", [False, True])
+def test_pipeline_only_saves_grounded_synthesis(
+    bad_cite: bool,
     research_env: EnvFn,
     mock_lit_client: LitFn,
     mock_yt_client: YtFn,
@@ -137,16 +140,16 @@ def test_pipeline_happy_path_extracts_saves_kb_and_excludes_triage_noise(
                 "body_md": (
                     "## Pathophysiology & Core Rehab Principles\n"
                     "Loading improves pain [PMID:40100002] and stiffness [PMID:40100005]. "
-                    "Scope-only CPG noted [PMID:40100001]. Bad cite [PMID:99999999].\n\n"
+                    "Scope-only CPG noted [PMID:40100001].\n\n"
                     "## Phased Exercise Selection & Progression\n"
                     "Side-lying external rotation 3x12 [YT:e3Guide0001]."
-                ),
+                )
+                + (" Bad cite [PMID:99999999]." if bad_cite else ""),
                 "cited_sources": [
                     "PMID:40100001",
                     "PMID:40100002",
                     "PMID:40100005",
                     "YT:e3Guide0001",
-                    "PMID:99999999",
                 ],
             },
         },
@@ -168,6 +171,13 @@ def test_pipeline_happy_path_extracts_saves_kb_and_excludes_triage_noise(
     )
     assert payload["status"] == "ok" and payload["pipeline_mode"] == "staged"
     assert stages == ["plan_queries", "triage_sources", "synthesize_kb"]
+    if bad_cite:
+        assert payload["kb_updated"] is False
+        assert payload["summary"] == ""
+        assert payload["stripped_unverified"] == ["PMID:99999999"]
+        lit_http.close()
+        yt_http.close()
+        return
     assert payload["kb_updated"] is True and payload["kb_slug"] == "supraspinatus-tendinopathy"
     assert (
         payload["evidence_tier"] == "clinical_practice_guideline" and payload["is_stale"] is False

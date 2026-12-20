@@ -38,7 +38,6 @@ def test_citation_stripping_handles_schemeless_urls_and_doi_prefix_collisions() 
         ["PMID:32456789", "DOI:10.1000/abc123"],
         allowed_citations={"PMID:32456789", "DOI:10.1000/abc123"},
         allowed_pmcids=set(),
-        fallback_sources=["PMID:32456789"],
     )
     assert "99999999" not in clean_body
     assert "FAKE1234567" not in clean_body
@@ -57,7 +56,6 @@ def test_doi_alias_for_allowed_pmid_paper_is_accepted_and_canonicalized() -> Non
         ["DOI:10.2519/jospt.2020.9123"],
         allowed_citations={"PMID:32456789"},
         allowed_pmcids=set(),
-        fallback_sources=["PMID:32456789"],
         doi_aliases={"doi:10.2519/jospt.2020.9123": "PMID:32456789"},
     )
     assert "10.2519/jospt.2020.9123" in clean_body
@@ -75,7 +73,6 @@ def test_malformed_json_synthesis_sets_fallback_flag_and_extract_json_prefers_ou
         existing_slug=None,
         allowed_citations={"PMID:32456789"},
         allowed_pmcids=set(),
-        fallback_sources=["PMID:32456789"],
     )
     assert synth.used_fallback is True
     assert synth.malformed_json_fallback is True
@@ -84,3 +81,11 @@ def test_malformed_json_synthesis_sets_fallback_flag_and_extract_json_prefers_ou
     parsed = extract_json_object(outer)
     assert parsed is not None
     assert parsed["slug"] == "ok"
+
+
+def test_retrieved_papers_are_not_substituted_for_invalid_citations() -> None:
+    _, cited, stripped = sanitize_synthesis_citations(
+        "Claim [PMID:99999999]", [], allowed_citations={"PMID:32456789"}, allowed_pmcids=set()
+    )
+    assert cited == []
+    assert stripped == ["PMID:99999999"]

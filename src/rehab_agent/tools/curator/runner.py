@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import threading
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
@@ -23,6 +22,10 @@ from rehab_agent.tools.curator.prompts import (
     build_curator_prompt,
     parse_curator_output,
 )
+from rehab_agent.tools.curator.videos import (
+    collect_cached_video_candidates,
+    extract_search_candidates,
+)
 from rehab_agent.tools.research.pipeline.llm import (
     PipelineTraceEmitter,
     StageLLMCallable,
@@ -33,9 +36,7 @@ from rehab_agent.tools.research.pipeline.models import format_task_error
 from rehab_agent.tools.responses import redact_secrets, tool_error, tool_json
 from rehab_agent.tracing import SimpleTraceHook
 from rehab_agent.utils.identifiers import (
-    canonical_youtube_url,
     format_canonical_citation,
-    parse_youtube_video_ref,
 )
 
 _MAX_EXERCISES_PER_CALL = 12
@@ -118,123 +119,6 @@ def _normalize_exercise_requests(
             )
         )
     return requests
-
-
-def _collect_cached_video_candidates(
-    db: RehabDatabase,
-    req: ExerciseRequest,
-) -> list[CandidateDemoVideo]:
-    """Search local video_cache via FTS5 for matching cached videos and chapter timestamps."""
-    cands: list[CandidateDemoVideo] = []
-    seen_urls: set[str] = set()
-
-    def _add(cand: CandidateDemoVideo) -> None:
-        if cand.url and cand.url not in seen_urls:
-            seen_urls.add(cand.url)
-            cands.append(cand)
-
-    # Include any explicit verified video URLs passed on the request.
-    for ref in req.demo_videos:
-        parsed_ref = parse_youtube_video_ref(ref)
-        if parsed_ref is None:
-            continue
-        vid_id, start_s = parsed_ref
-        cached = db.get_cached_video(vid_id)
-        if cached is None:
-            continue
-        url = canonical_youtube_url(vid_id, start_seconds=start_s)
-        _add(
-            CandidateDemoVideo(
-                url=url,
-                title=str(cached.get("title") or ""),
-                channel_title=str(cached.get("channel_title") or ""),
-                is_trusted_channel=bool(cached.get("is_trusted_channel")),
-            )
-        )
-
-    query = f"{req.name} {req.body_area}".strip()
-    try:
-        hits = db.search_knowledge(query, scope="videos", limit=4)
-    except (ValueError, sqlite3.Error):
-        hits = []
-
-    for hit in hits:
-        meta = hit.get("metadata")
-        if not isinstance(meta, Mapping):
-            continue
-        title = str(hit.get("title") or "")
-        channel = str(meta.get("channel_title") or "")
-        trusted = bool(meta.get("is_trusted_channel"))
-        matching_chapters = meta.get("matching_chapters")
-        if isinstance(matching_chapters, list):
-            for ch in matching_chapters:
-                if isinstance(ch, Mapping) and ch.get("url"):
-                    _add(
-                        CandidateDemoVideo(
-                            url=str(ch["url"]),
-                            title=title,
-                            channel_title=channel,
-                            is_trusted_channel=trusted,
-                            chapter_title=str(ch.get("title") or ""),
-                        )
-                    )
-        root_url = str(meta.get("url") or "")
-        if root_url:
-            _add(
-                CandidateDemoVideo(
-                    url=root_url,
-                    title=title,
-                    channel_title=channel,
-                    is_trusted_channel=trusted,
-                )
-            )
-    return cands
-
-
-def _extract_search_candidates(payload: Mapping[str, object]) -> list[CandidateDemoVideo]:
-    """Convert YouTubeClient.search_videos() output into CandidateDemoVideo items."""
-    out: list[CandidateDemoVideo] = []
-    seen: set[str] = set()
-    raw_videos = payload.get("videos")
-    if not isinstance(raw_videos, list):
-        return out
-
-    for vid in raw_videos:
-        if not isinstance(vid, Mapping):
-            continue
-        title = str(vid.get("title") or "")
-        channel = str(vid.get("channel_title") or "")
-        trusted = bool(vid.get("is_trusted_channel"))
-        desc = str(vid.get("description_snippet") or "")
-        url = str(vid.get("url") or "")
-        if url and url not in seen:
-            seen.add(url)
-            out.append(
-                CandidateDemoVideo(
-                    url=url,
-                    title=title,
-                    channel_title=channel,
-                    is_trusted_channel=trusted,
-                    description_snippet=desc,
-                )
-            )
-        chapters = vid.get("chapters")
-        if isinstance(chapters, list):
-            for ch in chapters[:6]:
-                if isinstance(ch, Mapping) and ch.get("url"):
-                    ch_url = str(ch["url"])
-                    if ch_url not in seen:
-                        seen.add(ch_url)
-                        out.append(
-                            CandidateDemoVideo(
-                                url=ch_url,
-                                title=title,
-                                channel_title=channel,
-                                is_trusted_channel=trusted,
-                                chapter_title=str(ch.get("title") or ""),
-                            )
-                        )
-    return out
 
 
 def _compact_card_receipt(card: ExerciseCardRecord, *, action: str) -> dict[str, object]:
@@ -354,7 +238,7 @@ def run_exercise_curator(
                         continue
 
                 to_curate.append(req)
-                candidates_by_name[req.name.lower()] = _collect_cached_video_candidates(db, req)
+                candidates_by_name[req.name.lower()] = collect_cached_video_candidates(db, req)
 
             st.result_preview = json.dumps(
                 {"reused": len(reused_receipts), "to_curate": len(to_curate)}
@@ -394,7 +278,7 @@ def run_exercise_curator(
                         trusted_only=False,
                         max_results=4,
                     )
-                    return req.name.lower(), _extract_search_candidates(res)
+                    return req.name.lower(), extract_search_candidates(res)
 
                 futures: dict[Future[tuple[str, list[CandidateDemoVideo]]], str] = {}
                 executor = ThreadPoolExecutor(max_workers=4)
@@ -437,21 +321,9 @@ def run_exercise_curator(
 
         # Stage 3: Single-pass fast-model curation + deterministic SQLite persistence
         check_cancel_signal(effective_cancel, "Exercise curation cancelled by user.")
-        all_requested_cites: list[str] = list(cited_sources or ())
-        for req in to_curate:
-            all_requested_cites.extend(req.cited_sources)
-        allowed_citations = _filter_verified_citations(db, all_requested_cites)
-        allowed_cite_set = set(allowed_citations)
-
-        allowed_video_urls: set[str] = set()
-        for cands in candidates_by_name.values():
-            for cand in cands:
-                allowed_video_urls.add(cand.url)
-        for existing in existing_by_name.values():
-            for v in existing.get("demo_videos", []):
-                if v.get("url"):
-                    allowed_video_urls.add(str(v["url"]))
-
+        citations_by_name = {
+            req.name.lower(): _filter_verified_citations(db, req.cited_sources) for req in to_curate
+        }
         active_llm = stage_llm or create_gemini_stage_llm(
             settings=settings,
             cancel_signal=effective_cancel,
@@ -464,13 +336,16 @@ def run_exercise_curator(
 
         with emitter.stage(
             "curate_cards",
-            {"exercises": [r.name for r in to_curate], "allowed_citations": len(allowed_citations)},
+            {
+                "exercises": [r.name for r in to_curate],
+                "allowed_citations": len({c for refs in citations_by_name.values() for c in refs}),
+            },
         ) as st:
             prompt = build_curator_prompt(
                 requests=to_curate,
                 existing_cards=existing_by_name,
                 candidates_by_name=candidates_by_name,
-                allowed_citations=allowed_citations,
+                citations_by_name=citations_by_name,
                 clinical_context=clinical_context,
             )
             drafts: list[CuratedCardDraft] = []
@@ -496,20 +371,20 @@ def run_exercise_curator(
 
             req_by_name = {r.name.lower(): r for r in to_curate}
             for draft in drafts:
-                req = req_by_name.get(draft.name.lower())
-                existing = existing_by_name.get(draft.name.lower())
+                key = draft.name.lower()
+                req = req_by_name.pop(key, None)
+                if req is None:
+                    warnings.append(f"Ignored unexpected or duplicate exercise: {draft.name}")
+                    continue
+                existing = existing_by_name.get(key)
                 action = "updated" if existing is not None else "created"
-
-                filtered_videos = [u for u in draft.demo_videos if u in allowed_video_urls][:2]
-                filtered_cites = [c for c in draft.cited_sources if c in allowed_cite_set]
-                if not filtered_cites and req is not None:
-                    filtered_cites = [c for c in req.cited_sources if c in allowed_cite_set]
-
-                slug = (
-                    existing["slug"]
-                    if existing is not None
-                    else (draft.slug or (req.slug if req else None))
-                )
+                allowed_urls = {candidate.url for candidate in candidates_by_name[key][:8]}
+                if existing:
+                    allowed_urls.update(video["url"] for video in existing["demo_videos"])
+                filtered_videos = [url for url in draft.demo_videos if url in allowed_urls][:2]
+                filtered_cites = [c for c in draft.cited_sources if c in citations_by_name[key]]
+                # Storage derives new slugs from the requested name unless explicitly supplied.
+                slug = existing["slug"] if existing else req.slug
                 try:
                     saved = db.upsert_exercise_card(
                         name=draft.name,
@@ -520,7 +395,7 @@ def run_exercise_curator(
                         aliases=list(draft.aliases) or None,
                         target_tissues=draft.target_tissues,
                         movement_pattern=draft.movement_pattern,
-                        equipment=draft.equipment or (req.equipment if req else None),
+                        equipment=draft.equipment or req.equipment,
                         regressions=list(draft.regressions) or None,
                         progressions=list(draft.progressions) or None,
                         precautions=draft.precautions,
@@ -533,6 +408,8 @@ def run_exercise_curator(
                 saved_receipts.append(_compact_card_receipt(saved, action=action))
                 curated_count += 1
 
+            for missing in req_by_name.values():
+                warnings.append(f"Curator omitted exercise: {missing.name}")
             st.result_preview = json.dumps({"saved": curated_count, "reused": len(reused_receipts)})
 
         payload: dict[str, object] = {

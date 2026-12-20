@@ -150,3 +150,41 @@ def test_prepare_exercise_cards_creates_cards_with_strict_grounding(tmp_path: Pa
     assert second["reused_count"] == 1
     assert second["curated_count"] == 0
     assert len(llm_calls) == 1
+
+
+def test_curator_limits_each_card_to_its_own_candidates(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "test.db")
+    _seed_paper_and_video(db)
+
+    def generate(**kwargs: object) -> str:
+        card = {
+            "name": "Wrist curl",
+            "body_area": "wrist",
+            "slug": "spanish-squat-isometric",
+            "why_it_helps": "Wrist exercise",
+            "cues": ["Controlled movement"],
+            "demo_videos": ["https://www.youtube.com/watch?v=abc12345678&t=30s"],
+            "cited_sources": ["PMID:39045713"],
+        }
+        return json.dumps({"cards": [card, {**card, "name": "Unexpected"}]})
+
+    [prepare] = create_curator_tool(settings=_make_settings(tmp_path), db=db, stage_llm=generate)
+    result = json.loads(
+        prepare(
+            exercises=[
+                {
+                    "name": "Spanish Squat Isometric",
+                    "cited_sources": ["PMID:39045713"],
+                    "demo_videos": ["https://www.youtube.com/watch?v=abc12345678&t=30s"],
+                },
+                {"name": "Wrist curl", "body_area": "wrist"},
+            ],
+            body_area="general",
+            include_videos=False,
+        )
+    )
+    assert result["count"] == 1
+    assert result["cards"][0]["slug"] == "wrist-curl"
+    assert result["cards"][0]["demo_videos"] == []
+    assert result["cards"][0]["paper_count"] == 0
+    assert len(result["warnings"]) == 2

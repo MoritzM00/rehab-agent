@@ -219,7 +219,7 @@ def test_save_rehab_plan_error_fail_closed_vs_fail_open(tmp_path: Path) -> None:
         user_prompt: str,
         temperature: float = 0.1,
     ) -> str:
-        return "not valid json"
+        raise RuntimeError("Service unavailable")
 
     # With active doctor precautions -> fail-closed (no plan persisted)
     db_prec, cid_prec = _seed_db(tmp_path / "prec", precautions="No heavy axial loading")
@@ -253,3 +253,22 @@ def test_save_rehab_plan_error_fail_closed_vs_fail_open(tmp_path: Path) -> None:
     assert res_open["verification_status"] == "error_fail_open"
     assert "verification_warning" in res_open
     assert len(db_open.list_plans(cid_open)) == 1
+
+
+def test_malformed_audit_prevents_save_without_precautions(tmp_path: Path) -> None:
+    db, cid = _seed_db(tmp_path, precautions="")
+
+    def invalid(**kwargs: object) -> str:
+        return "not valid json"
+
+    tools = {t.tool_name: t for t in create_memory_tools(db, stage_llm=invalid)}
+    result = json.loads(
+        tools["save_rehab_plan"](
+            condition_id=cid,
+            title="Knee Plan",
+            understanding_md="Load management.",
+            action_plan_md="Wall sits.",
+        )
+    )
+    assert result["status"] == "error"
+    assert db.list_plans(cid) == []
