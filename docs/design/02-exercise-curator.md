@@ -6,6 +6,8 @@ The curator in tools/curator/runner.py reuses cards mainly based on notes and de
 
 ## Reuse contract
 
+Implemented in tools/curator/reuse.py. Requests resolve aliases and compare canonical evidence, timestamps and equipment sets. Commas and semicolons separate equipment requirements. A changed set gets a deterministic variant slug. A missing equipment description can be filled during refresh. Existing links survive partial updates. Use distinct names for variants within a single batch until request IDs land.
+
 ~~~python
 def assess_reuse(request: ExerciseRequest, card: ExerciseCardRecord) -> ReuseDecision: ...
 ~~~

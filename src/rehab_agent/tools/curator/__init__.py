@@ -41,7 +41,7 @@ def create_curator_tool(
         Use this BEFORE `save_rehab_plan` whenever a plan introduces new exercises (or needs demo
         videos attached). This delegates YouTube demo lookup and Exercise Card creation to a fast
         stateless Curator sub-pipeline so your conversation stays lean:
-        - Reuses existing complete Exercise Cards immediately (0 extra calls).
+        - Reuses equivalent cards and reviews new evidence or equipment variants.
         - Concurrently searches cached video chapters and YouTube demos for exercises that need them.
         - Saves patient-agnostic Exercise Cards in SQLite with verified URLs and citations.
         - Returns compact `{slug, name, body_area, action, demo_videos, paper_count}` receipts ready
@@ -53,6 +53,7 @@ def create_curator_tool(
             exercises: List of exercise names (strings) or dicts with keys `name` (required),
                 optional `slug`, `body_area`, `equipment`, `notes` (patient-agnostic clinical focus),
                 `cited_sources`, and `demo_videos` (verified chapter/video URLs already returned by research).
+                Specify required equipment for this variant only. Use its returned slug in plans.
             body_area: Default anatomical region for exercises that omit `body_area` (e.g., "knee", "shoulder").
             cited_sources: Optional list of verified PMIDs/DOIs from `research_topic` or local knowledge to attach where relevant.
             clinical_context: Optional brief patient-agnostic topic context (e.g., "patellar tendinopathy progressive loading").

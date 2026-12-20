@@ -22,6 +22,12 @@ from rehab_agent.tools.curator.prompts import (
     build_curator_prompt,
     parse_curator_output,
 )
+from rehab_agent.tools.curator.reuse import (
+    linked_citations,
+    needs_refresh,
+    resolve_variant,
+    verified_citations,
+)
 from rehab_agent.tools.curator.videos import (
     collect_cached_video_candidates,
     extract_search_candidates,
@@ -35,9 +41,6 @@ from rehab_agent.tools.research.pipeline.llm import (
 from rehab_agent.tools.research.pipeline.models import format_task_error
 from rehab_agent.tools.responses import redact_secrets, tool_error, tool_json
 from rehab_agent.tracing import SimpleTraceHook
-from rehab_agent.utils.identifiers import (
-    format_canonical_citation,
-)
 
 _MAX_EXERCISES_PER_CALL = 12
 _DEFAULT_PREFERRED_CHANNELS = ("E3 Rehab",)
@@ -140,22 +143,6 @@ def _compact_card_receipt(card: ExerciseCardRecord, *, action: str) -> dict[str,
     }
 
 
-def _filter_verified_citations(db: RehabDatabase, citations: Sequence[str]) -> list[str]:
-    """Keep only citations that actually exist in local paper_cache."""
-    cleaned = [raw.strip() for raw in citations if isinstance(raw, str) and raw.strip()]
-    if not cleaned:
-        return []
-    verified_papers, _ = db.resolve_verified_papers(cleaned)
-    out: list[str] = []
-    seen: set[str] = set()
-    for paper in verified_papers:
-        cit = format_canonical_citation(paper.get("pmid"), paper.get("doi"))
-        if cit and cit not in seen:
-            seen.add(cit)
-            out.append(cit)
-    return out
-
-
 def run_exercise_curator(
     *,
     exercises: Sequence[str | Mapping[str, object]],
@@ -216,27 +203,26 @@ def run_exercise_curator(
             "resolve_existing",
             {"count": len(requests), "body_area": body_area or requests[0].body_area},
         ) as st:
-            lookup_keys = [req.slug or req.name for req in requests]
-            found_cards, _ = db.get_exercise_cards(lookup_keys)
-            found_by_slug = {c["slug"].lower(): c for c in found_cards}
-            found_by_name = {c["name"].lower(): c for c in found_cards}
-
-            for req in requests:
-                existing = (
-                    (found_by_slug.get(req.slug.lower()) if req.slug else None)
-                    or found_by_name.get(req.name.lower())
-                    or found_by_slug.get(req.name.lower())
-                )
+            citations_by_name: dict[str, list[str]] = {}
+            for request in requests:
+                try:
+                    req, existing = resolve_variant(db, request)
+                except ValueError as exc:
+                    warnings.append(str(exc))
+                    continue
+                citations = verified_citations(db, req)
                 if existing is not None:
-                    existing_by_name[req.name.lower()] = existing
-                    has_demos = bool(existing.get("demo_videos"))
-                    needs_update = bool(req.notes or req.demo_videos) or (
-                        include_videos and not has_demos and bool(active_yt.api_key)
-                    )
-                    if not needs_update:
+                    if not needs_refresh(
+                        req,
+                        existing,
+                        citations,
+                        search_demos=include_videos and bool(active_yt.api_key),
+                    ):
                         reused_receipts.append(_compact_card_receipt(existing, action="reused"))
                         continue
-
+                    existing_by_name[req.name.lower()] = existing
+                    citations = list(dict.fromkeys([*linked_citations(existing), *citations]))
+                citations_by_name[req.name.lower()] = citations
                 to_curate.append(req)
                 candidates_by_name[req.name.lower()] = collect_cached_video_candidates(db, req)
 
@@ -252,6 +238,7 @@ def run_exercise_curator(
                 cards=reused_receipts,
                 reused_count=len(reused_receipts),
                 curated_count=0,
+                **({"warnings": warnings} if warnings else {}),
             )
 
         # Stage 2: Concurrent YouTube demo search for exercises needing demos
@@ -321,9 +308,6 @@ def run_exercise_curator(
 
         # Stage 3: Single-pass fast-model curation + deterministic SQLite persistence
         check_cancel_signal(effective_cancel, "Exercise curation cancelled by user.")
-        citations_by_name = {
-            req.name.lower(): _filter_verified_citations(db, req.cited_sources) for req in to_curate
-        }
         active_llm = stage_llm or create_gemini_stage_llm(
             settings=settings,
             cancel_signal=effective_cancel,
@@ -383,11 +367,20 @@ def run_exercise_curator(
                     allowed_urls.update(video["url"] for video in existing["demo_videos"])
                 filtered_videos = [url for url in draft.demo_videos if url in allowed_urls][:2]
                 filtered_cites = [c for c in draft.cited_sources if c in citations_by_name[key]]
+                if existing:
+                    filtered_videos = list(
+                        dict.fromkeys(
+                            [*(v["url"] for v in existing["demo_videos"]), *filtered_videos]
+                        )
+                    )
+                    filtered_cites = list(
+                        dict.fromkeys([*linked_citations(existing), *filtered_cites])
+                    )
                 # Storage derives new slugs from the requested name unless explicitly supplied.
                 slug = existing["slug"] if existing else req.slug
                 try:
                     saved = db.upsert_exercise_card(
-                        name=draft.name,
+                        name=existing["name"] if existing else draft.name,
                         body_area=draft.body_area,
                         why_it_helps=draft.why_it_helps,
                         cues=list(draft.cues),
@@ -395,7 +388,9 @@ def run_exercise_curator(
                         aliases=list(draft.aliases) or None,
                         target_tissues=draft.target_tissues,
                         movement_pattern=draft.movement_pattern,
-                        equipment=draft.equipment or req.equipment,
+                        equipment=(existing["equipment"] if existing else "")
+                        or req.equipment
+                        or draft.equipment,
                         regressions=list(draft.regressions) or None,
                         progressions=list(draft.progressions) or None,
                         precautions=draft.precautions,

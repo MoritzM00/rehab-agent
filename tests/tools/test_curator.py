@@ -27,7 +27,7 @@ def _seed_paper_and_video(db: RehabDatabase) -> None:
     db.cache_paper(
         {
             "pmid": "39045713",
-            "doi": "",
+            "doi": "10.1000/test",
             "title": "Dutch guideline on patellar tendinopathy",
             "authors": "van der Vlist AC",
             "journal": "Br J Sports Med",
@@ -188,3 +188,72 @@ def test_curator_limits_each_card_to_its_own_candidates(tmp_path: Path) -> None:
     assert result["cards"][0]["demo_videos"] == []
     assert result["cards"][0]["paper_count"] == 0
     assert len(result["warnings"]) == 2
+
+
+def test_reuse_refresh_and_equipment_variants(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "cards.db")
+    _seed_paper_and_video(db)
+    paper = db.get_cached_paper(pmid="39045713")
+    assert paper is not None
+    db.cache_paper(
+        {**paper, "pmid": "39045714", "doi": "10.1000/other", "cache_key": "pmid:39045714"}
+    )
+    original = db.upsert_exercise_card(
+        name="Exercise",
+        aliases=["Alias"],
+        body_area="arm",
+        equipment="Band, bench",
+        cues=["Original"],
+        why_it_helps="Original",
+        cited_sources=["PMID:39045713"],
+        demo_videos=["https://www.youtube.com/watch?v=abc12345678&t=30s"],
+    )
+    calls: list[str] = []
+
+    def generate(*, user_prompt: str, **kwargs: object) -> str:
+        calls.append(user_prompt)
+        if len(calls) == 1:
+            raise RuntimeError("Unavailable")
+        return json.dumps(
+            {
+                "cards": [
+                    {
+                        "name": "Exercise",
+                        "body_area": "arm",
+                        "why_it_helps": "Updated",
+                        "cues": ["Updated"],
+                        "cited_sources": ["PMID:39045714"],
+                    }
+                ]
+            }
+        )
+
+    [prepare] = create_curator_tool(settings=_make_settings(tmp_path), db=db, stage_llm=generate)
+
+    def run(name: str, equipment: str, citation: str) -> dict:
+        return json.loads(
+            prepare(
+                exercises=[{"name": name, "equipment": equipment, "cited_sources": [citation]}],
+                include_videos=False,
+            )
+        )
+
+    assert run("Alias", " bench ; BAND", "DOI:10.1000/test")["reused_count"] == 1
+    assert not calls
+    assert run("Exercise", "band, bench", "PMID:39045714")["warnings"]
+    assert db.get_exercise_card("exercise") == original
+    refreshed = run("Exercise", "band, bench", "PMID:39045714")["cards"][0]
+    assert refreshed["paper_count"] == 2
+    assert refreshed["demo_videos"] == [
+        {
+            "title": "Spanish Squat Setup",
+            "channel": "E3 Rehab",
+            "url": "https://www.youtube.com/watch?v=abc12345678&t=30s",
+        }
+    ]
+    variant = run("Exercise", "Cable", "PMID:39045714")["cards"][0]
+    assert variant["slug"] == "exercise-cable"
+    assert run("Exercise", "cable", "PMID:39045714")["reused_count"] == 1
+    assert len(calls) == 3
+    base = db.get_exercise_card("exercise")
+    assert base is not None and base["equipment"] == "Band, bench"
