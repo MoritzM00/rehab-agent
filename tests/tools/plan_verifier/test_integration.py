@@ -8,6 +8,7 @@ from pathlib import Path
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.tools.memory import create_memory_tools
 from rehab_agent.tools.research.pipeline.llm import PipelineStageName
+from rehab_agent.tracing import extract_tool_json_error
 
 
 def _seed_db(
@@ -107,25 +108,25 @@ def test_save_rehab_plan_rejects_unsafe_plan_then_saves_revised_plan(tmp_path: P
     tools = {t.tool_name: t for t in create_memory_tools(db, stage_llm=verifier_llm)}
 
     # Attempt 1: unsafe plan is rejected and NOT persisted
-    rejected = json.loads(
-        tools["save_rehab_plan"](
-            condition_id=knee_id,
-            title="Knee Plan",
-            understanding_md="Build quad strength [PMID:29945921].",
-            phases=[
-                {
-                    "name": "Phase 1",
-                    "exercises": [
-                        {
-                            "exercise_slug": "barbell-back-squat",
-                            "prescription": "3x8 heavy",
-                        }
-                    ],
-                }
-            ],
-            cited_sources=["PMID:29945921"],
-        )
+    rejected_raw = tools["save_rehab_plan"](
+        condition_id=knee_id,
+        title="Knee Plan",
+        understanding_md="Build quad strength [PMID:29945921].",
+        phases=[
+            {
+                "name": "Phase 1",
+                "exercises": [
+                    {
+                        "exercise_slug": "barbell-back-squat",
+                        "prescription": "3x8 heavy",
+                    }
+                ],
+            }
+        ],
+        cited_sources=["PMID:29945921"],
     )
+    assert extract_tool_json_error(rejected_raw) is not None
+    rejected = json.loads(rejected_raw)
     assert rejected["status"] == "rejected"
     assert len(rejected["critical_violations"]) == 1
     assert rejected["critical_violations"][0]["category"] == "cross_condition_conflict"

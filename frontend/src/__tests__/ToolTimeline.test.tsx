@@ -40,6 +40,7 @@ describe("toolPresentation helpers", () => {
     expect(formatToolLabel("read_topic_kb")).toBe("Reading Topic KB");
     expect(formatToolLabel("get_topic_kb")).toBe("Reading Topic KB");
     expect(formatToolLabel("get_exercise_card")).toBe("Reading Exercise Card");
+    expect(formatToolLabel("plan_verifier:verify_plan")).toBe("Auditing plan safety");
     expect(formatToolLabel("researcher:custom_lookup_step")).toBe("Custom lookup step");
   });
 

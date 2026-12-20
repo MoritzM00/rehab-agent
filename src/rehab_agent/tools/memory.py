@@ -148,8 +148,10 @@ def create_memory_tools(
             cited_sources: Optional list of verified PMIDs, DOIs, and/or YouTube IDs/URLs already fetched via tools (e.g., ["PMID:32456789", "YT:abc12345678"]). Papers and videos linked on referenced Exercise Cards are merged automatically.
 
         Returns:
-            Compact JSON receipt for the saved versioned plan (ID, version, title, markdown char
-            counts, phase/exercise counts and slugs, verified paper and video links, and any evidence warning).
+            Compact JSON receipt for the saved versioned plan (`status: "saved"` with ID, version,
+            title, markdown char counts, phase/exercise counts and slugs, verified paper and video
+            links, and any evidence or `verification_warnings`), or `status: "rejected"` with
+            `critical_violations` if the pre-commit clinical safety audit blocks saving.
         """
         if not phases and not action_plan_md.strip():
             return tool_error("Provide either non-empty phases or action_plan_md.")

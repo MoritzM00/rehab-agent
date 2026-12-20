@@ -5,6 +5,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   get_condition_details: "Loading condition details",
   save_condition: "Saving condition",
   save_rehab_plan: "Saving rehab plan",
+  verify_plan: "Auditing plan safety",
   log_checkin: "Logging check-in",
   search_local_knowledge: "Searching local knowledge",
   list_topic_kbs: "Listing Topic KBs",
@@ -184,7 +185,11 @@ export function groupToolCalls(toolCalls: readonly ToolCallRecord[]): ToolTimeli
         groupById.set(tc.tool_use_id, group);
       }
       const baseName = getBaseToolName(tc.tool_name);
-      if (baseName === "research_topic" || baseName === "prepare_exercise_cards") {
+      if (
+        baseName === "research_topic" ||
+        baseName === "prepare_exercise_cards" ||
+        baseName === "save_rehab_plan"
+      ) {
         lastResearchGroup = group;
       }
       continue;
