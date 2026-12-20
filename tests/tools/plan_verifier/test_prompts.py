@@ -79,13 +79,8 @@ def test_build_plan_verification_prompt_includes_cross_conditions_and_escapes_ta
         cited_sources=["PMID:31234567"],
         require_verified_sources=True,
     )
-    overview = db.get_patient_overview(include_resolved=False)
-    target = next(c for c in overview if c["condition_id"] == shoulder_id)
-    others = [c for c in overview if c["condition_id"] != shoulder_id]
-
     prompt = build_plan_verification_prompt(
-        target_condition=target,
-        other_active_conditions=others,
+        context=db.get_patient_snapshot(target_id=shoulder_id),
         prepared=prepared,
     )
 

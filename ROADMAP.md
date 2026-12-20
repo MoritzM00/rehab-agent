@@ -69,7 +69,7 @@ The agent already renders structured phases from reusable exercise cards, checks
 
 - [x] **Verifier output (P0).** Require a consistent pass/fail status, both findings arrays and nonempty finding details. Retry malformed output once, then block the save if verification still fails. Cover incomplete, contradictory and invalid responses offline.
 - [x] **Research citations (P0).** Remove automatic substitution of retrieved sources for missing citations. Withhold summaries with missing or rejected citations, report rejected IDs and preserve the previous topic. Keep retrieved papers available for inspection.
-- [x] **Patient context (P1).** Give the verifier the three most recent check-ins per relevant condition, including notes, completed work, symptoms and aggravating factors. Keep the general overview compact.
+- [x] **Patient context (P1).** Give the verifier the three most recent check-ins per relevant condition, including notes, completed work, symptoms and aggravating factors. Read this context and prior prescriptions in one SQLite snapshot, including resolved targets. Keep the general overview compact.
 - [x] **Exercise curator (P1).** Restrict each draft to its own candidate demos and permitted papers, including explicitly shared batch sources. Match requested names, ignore model-selected slugs and report unexpected, duplicate or omitted exercises.
 - [x] **Card reuse (P2).** Compare verified papers, demo timestamps, cues and equipment before reuse. Preserve linked evidence on refresh and resolve separate equipment variants.
 - [ ] **Card quality.** Define freshness windows and evaluate precautions, progression options and demo relevance.

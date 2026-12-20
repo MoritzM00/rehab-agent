@@ -134,9 +134,7 @@ class RehabDatabase:
         """Apply idempotent, versioned migrations tracked via PRAGMA user_version."""
         migrate_schema(conn, kb_dir=self._default_kb_dir())
 
-    # ------------------------------------------------------------------
     # Conditions, Plans & Check-ins
-    # ------------------------------------------------------------------
 
     def upsert_condition(
         self,
@@ -266,9 +264,7 @@ class RehabDatabase:
         with self._connect() as conn:
             return clinical_repo.list_checkins_in_conn(conn, condition_id, limit=limit)
 
-    # ------------------------------------------------------------------
     # Paper Cache, Trusted Channels & Video Cache
-    # ------------------------------------------------------------------
 
     def cache_paper(self, paper: PaperRecord) -> None:
         """Store or refresh a retrieved scientific paper in local SQLite cache."""
@@ -339,9 +335,7 @@ class RehabDatabase:
         with self._connect() as conn:
             return video_repo.list_cached_videos_in_conn(conn, limit=limit)
 
-    # ------------------------------------------------------------------
     # Topic KBs & Exercise Cards
-    # ------------------------------------------------------------------
 
     def upsert_kb_topic(
         self,
@@ -451,9 +445,7 @@ class RehabDatabase:
         with self._connect(immediate=True) as conn:
             return exercise_repo.delete_exercise_card_in_conn(conn, slug_or_name)
 
-    # ------------------------------------------------------------------
     # Unified FTS5 Search & Progressive Disclosure Queries
-    # ------------------------------------------------------------------
 
     def rebuild_search_index(self, *, kb_dir: Path | None = None) -> dict[str, int]:
         """Rebuild the derived SQLite FTS5 index from all stored KBs, exercises, videos, and papers."""
@@ -486,12 +478,18 @@ class RehabDatabase:
             )
 
     def get_patient_snapshot(
-        self, *, include_resolved: bool = False, recent_checkins_per_condition: int = 5
+        self,
+        *,
+        include_resolved: bool = False,
+        recent_checkins_per_condition: int = 5,
+        target_id: int | None = None,
     ) -> list[PatientSnapshotItem]:
-        """Return conditions enriched with their latest plan and recent check-ins."""
+        """Read one consistent snapshot, including a resolved target when requested."""
         with self._connect() as conn:
+            conn.execute("BEGIN")
             return clinical_repo.get_patient_snapshot_in_conn(
                 conn,
+                target_id=target_id,
                 include_resolved=include_resolved,
                 recent_checkins_per_condition=recent_checkins_per_condition,
             )

@@ -8,7 +8,6 @@ import threading
 from rehab_agent.clients.http import OperationCancelledError, check_cancel_signal
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
-from rehab_agent.storage.models import PatientOverviewItem
 from rehab_agent.storage.repos.plan import PreparedPlan
 from rehab_agent.tools.plan_verifier.prompts import (
     PLAN_VERIFIER_SYSTEM_PROMPT,
@@ -24,34 +23,6 @@ from rehab_agent.tools.research.pipeline.llm import (
 )
 from rehab_agent.tools.responses import redact_secrets
 from rehab_agent.tracing import SimpleTraceHook
-
-
-def _load_patient_context(
-    db: RehabDatabase,
-    condition_id: int,
-) -> tuple[PatientOverviewItem, list[PatientOverviewItem]]:
-    """Load the target condition and all other active/monitoring conditions for cross-condition audit."""
-    active_overview = db.get_patient_overview(include_resolved=False)
-    target: PatientOverviewItem | None = None
-    others: list[PatientOverviewItem] = []
-
-    for item in active_overview:
-        if item["condition_id"] == condition_id:
-            target = item
-        else:
-            others.append(item)
-
-    if target is None:
-        # Target condition may be marked 'resolved'; fetch from full overview so we never fail lookup.
-        full_overview = db.get_patient_overview(include_resolved=True)
-        for item in full_overview:
-            if item["condition_id"] == condition_id:
-                target = item
-                break
-
-    if target is None:
-        raise ValueError(f"Condition ID {condition_id} not found.")
-    return target, others
 
 
 def run_plan_verification(
@@ -80,9 +51,11 @@ def run_plan_verification(
         else ()
     )
 
-    target_condition, other_conditions = _load_patient_context(db, prepared.condition_id)
-    has_doctor_precautions = bool(target_condition["doctor_precautions"].strip()) or any(
-        bool(cond["doctor_precautions"].strip()) for cond in other_conditions
+    context = db.get_patient_snapshot(
+        target_id=prepared.condition_id, recent_checkins_per_condition=3
+    )
+    has_doctor_precautions = any(
+        item["condition"]["doctor_precautions"].strip() for item in context
     )
 
     emitter = PipelineTraceEmitter(parent_trace_hook, agent_name="plan_verifier")
@@ -106,18 +79,10 @@ def run_plan_verification(
                 "condition_id": prepared.condition_id,
                 "phase_count": len(prepared.phases),
                 "has_precautions": has_doctor_precautions,
-                "other_active_conditions": len(other_conditions),
+                "other_active_conditions": len(context) - 1,
             },
         ) as st:
-            prompt = build_plan_verification_prompt(
-                target_condition=target_condition,
-                other_active_conditions=other_conditions,
-                prepared=prepared,
-                recent_checkins={
-                    item["condition_id"]: db.list_checkins(item["condition_id"], limit=3)
-                    for item in (target_condition, *other_conditions)
-                },
-            )
+            prompt = build_plan_verification_prompt(context=context, prepared=prepared)
             invalid_response = False
             try:
                 for attempt in range(2):
