@@ -343,7 +343,6 @@ def sanitize_synthesis_citations(
     *,
     allowed_citations: set[str],
     allowed_pmcids: set[str],
-    fallback_sources: Sequence[str],
     doi_aliases: Mapping[str, str] | None = None,
 ) -> tuple[str, list[str], list[str]]:
     """Strip unverified citations from body_md and return (clean_body, verified_cited, stripped)."""
@@ -373,15 +372,13 @@ def sanitize_synthesis_citations(
         canon = _normalize_candidate_id(raw, allowed_lower)
         if canon is None and isinstance(raw, str) and raw.upper() in allowed_pmcid_upper:
             canon = raw.upper()
-        if canon and canon.lower() not in seen:
+        if canon is None:
+            if raw not in stripped:
+                stripped.append(raw)
+            continue
+        if canon.lower() not in seen:
             seen.add(canon.lower())
             final_cited.append(canon)
-
-    if not final_cited:
-        for fb in fallback_sources:
-            if fb.lower() not in seen:
-                seen.add(fb.lower())
-                final_cited.append(fb)
 
     return clean_body.strip(), final_cited, stripped
 
@@ -393,7 +390,6 @@ def parse_synthesis_output(
     existing_slug: str | None,
     allowed_citations: set[str],
     allowed_pmcids: set[str],
-    fallback_sources: Sequence[str],
     doi_aliases: Mapping[str, str] | None = None,
 ) -> SynthesisOutput:
     """Parse Stage 5 JSON (or raw Markdown fallback) and strictly sanitize citations."""
@@ -438,7 +434,6 @@ def parse_synthesis_output(
         cited_list,
         allowed_citations=allowed_citations,
         allowed_pmcids=allowed_pmcids,
-        fallback_sources=fallback_sources,
         doi_aliases=doi_aliases,
     )
     if not clean_body:

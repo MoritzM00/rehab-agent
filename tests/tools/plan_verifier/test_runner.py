@@ -78,6 +78,10 @@ def test_runner_passes_and_emits_trace_with_temperature_0_1(tmp_path: Path) -> N
         ],
     )
 
+    db.add_checkin(
+        condition_id=cond_id, notes="Earlier symptom", completed_summary="Partial session"
+    )
+    db.add_checkin(condition_id=cond_id, notes="Latest symptom")
     recorded_calls: list[tuple[PipelineStageName, float]] = []
 
     def fake_llm(
@@ -87,6 +91,8 @@ def test_runner_passes_and_emits_trace_with_temperature_0_1(tmp_path: Path) -> N
         user_prompt: str,
         temperature: float = 0.1,
     ) -> StageLLMResponse:
+        assert "Earlier symptom" in user_prompt and "Latest symptom" in user_prompt
+        assert "Partial session" in user_prompt
         recorded_calls.append((stage, temperature))
         return StageLLMResponse(
             text='{"status": "pass", "critical_violations": [], "warnings": []}',
@@ -234,3 +240,24 @@ def test_runner_respects_cancel_signal(tmp_path: Path) -> None:
             cancel_signal=cancel,
         )
     assert not called
+
+
+def test_invalid_audit_retries_once_and_blocks_even_without_precautions(tmp_path: Path) -> None:
+    db, condition_id = _seed_plan_context(tmp_path)
+    prepared = db.preview_plan_for_save(
+        condition_id=condition_id,
+        title="Plan",
+        understanding_md="Context",
+        action_plan_md="Exercises",
+    )
+    calls = 0
+
+    def invalid(**kwargs: object) -> str:
+        nonlocal calls
+        calls += 1
+        return '{"status":"error"}'
+
+    result = run_plan_verification(db=db, prepared=prepared, stage_llm=invalid)
+    assert calls == 2
+    assert result.status == "error_fail_closed"
+    assert result.should_block

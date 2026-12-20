@@ -145,6 +145,12 @@ def test_parse_plan_verification_output_normalizes_unknown_categories() -> None:
     [
         "",
         "Not JSON at all",
+        '{"status":"error","critical_violations":[],"warnings":[]}',
+        '{"warnings":[]}',
+        '{"status":"pass","critical_violations":null,"warnings":[]}',
+        '{"status":"pass","critical_violations":[]}',
+        '{"status":"pass","critical_violations":[{"detail":"Conflict"}],"warnings":[]}',
+        '{"status":"pass","critical_violations":[],"warnings":[{"detail":2}]}',
         '{"unrelated": true}',
         '{"status": "pass", "critical_violations": "not-a-list"}',
         '{"status": "fail", "critical_violations": []}',

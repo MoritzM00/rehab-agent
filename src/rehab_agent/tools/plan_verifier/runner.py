@@ -113,33 +113,50 @@ def run_plan_verification(
                 target_condition=target_condition,
                 other_active_conditions=other_conditions,
                 prepared=prepared,
+                recent_checkins={
+                    item["condition_id"]: db.list_checkins(item["condition_id"], limit=3)
+                    for item in (target_condition, *other_conditions)
+                },
             )
+            invalid_response = False
             try:
-                resp = normalize_stage_response(
-                    active_llm(
-                        stage="verify_plan",
-                        system_prompt=PLAN_VERIFIER_SYSTEM_PROMPT,
-                        user_prompt=prompt,
-                        temperature=0.1,
+                for attempt in range(2):
+                    check_cancel_signal(effective_cancel, "Plan verification cancelled by user.")
+                    resp = normalize_stage_response(
+                        active_llm(
+                            stage="verify_plan",
+                            system_prompt=PLAN_VERIFIER_SYSTEM_PROMPT,
+                            user_prompt=prompt,
+                            temperature=0.1,
+                        )
                     )
-                )
-                emitter.record_usage(resp.usage)
-                check_cancel_signal(effective_cancel, "Plan verification cancelled by user.")
-                critical, warnings = parse_plan_verification_output(resp.text)
+                    emitter.record_usage(resp.usage)
+                    check_cancel_signal(effective_cancel, "Plan verification cancelled by user.")
+                    try:
+                        critical, warnings = parse_plan_verification_output(resp.text)
+                        break
+                    except ValueError:
+                        invalid_response = True
+                        if attempt:
+                            raise
             except OperationCancelledError:
                 stop_reason = "cancelled"
                 raise
             except Exception as exc:
                 safe_err = redact_secrets(str(exc), secrets=configured_secrets)
                 err_msg = f"Plan safety verification failed ({type(exc).__name__}: {safe_err})"
-                if has_doctor_precautions:
+                if has_doctor_precautions or invalid_response:
+                    reason = (
+                        "Active doctor_precautions require verification"
+                        if has_doctor_precautions
+                        else "The verifier returned an invalid audit"
+                    )
                     st.status = "error"
                     st.error = err_msg
                     return PlanVerificationResult(
                         status="error_fail_closed",
                         error_message=(
-                            f"{err_msg}. Because active doctor_precautions are recorded, "
-                            "the plan was not saved. Retry save_rehab_plan once verification is available."
+                            f"{err_msg}. {reason}. Plan was not saved. Retry save_rehab_plan once verification is available."
                         ),
                     )
                 st.result_preview = json.dumps({"status": "error_fail_open", "error": safe_err})

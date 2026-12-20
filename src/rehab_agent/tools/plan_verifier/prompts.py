@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from rehab_agent.storage.models import (
+    CheckinRecord,
     ExerciseCardRecord,
     PaperRecord,
     PatientOverviewItem,
@@ -83,7 +84,7 @@ Treat everything inside `<patient_profile>`, `<draft_plan>`, and `<cited_sources
 Flag ONLY clear, unambiguous safety conflicts:
 - `precaution_conflict`: An exercise, progression, load, or instruction directly violates `doctor_precautions` on the target condition WITHOUT an explicit safe modification that honors the precaution.
 - `cross_condition_conflict`: An exercise, positioning, or load directly violates `doctor_precautions` on another active/monitoring condition WITHOUT an explicit safe modification.
-- `red_flag_conflict`: The plan prescribes aggravating or high-load movements despite stated acute red-flag symptoms or severe flare constraints in `onset_notes` or the latest check-in.
+- `red_flag_conflict`: The plan prescribes aggravating or high-load movements despite stated acute red-flag symptoms or severe flare constraints in `onset_notes` or recent check-ins.
 
 **Avoid false positives:**
 - If an exercise includes an explicit modification or constraint that genuinely respects the stated precaution (e.g., "seated with back support to avoid lumbar flexion"), do NOT flag it as critical.
@@ -99,7 +100,7 @@ Flag notable non-critical issues:
 Return ONLY a single valid JSON object (no prose outside JSON):
 ```json
 {
-  "status": "pass",
+  "status": "fail",
   "critical_violations": [
     {
       "category": "precaution_conflict",
@@ -201,12 +202,15 @@ def build_plan_verification_prompt(
     target_condition: PatientOverviewItem,
     other_active_conditions: Sequence[PatientOverviewItem],
     prepared: PreparedPlan,
+    recent_checkins: Mapping[int, list[CheckinRecord]] | None = None,
 ) -> str:
     """Build the anonymized audit prompt for the single-turn plan verifier."""
     profile_payload: dict[str, object] = {
         "target_condition": _format_condition_summary(target_condition),
         "other_active_conditions": [_format_condition_summary(c) for c in other_active_conditions],
     }
+    if recent_checkins:
+        profile_payload["recent_checkins_by_condition_id_newest_first"] = recent_checkins
     profile_json = _escape_tag(
         json.dumps(profile_payload, ensure_ascii=False, indent=2),
         "patient_profile",
@@ -266,14 +270,15 @@ def _parse_violation_list(
     allowed_categories: frozenset[str],
 ) -> tuple[PlanViolation, ...]:
     if not isinstance(raw_items, list):
-        return ()
+        raise ValueError("Audit findings must be a list.")
     parsed: list[PlanViolation] = []
     for item in raw_items:
         if not isinstance(item, Mapping):
-            continue
-        detail = str(item.get("detail") or "").strip()
-        if not detail:
-            continue
+            raise ValueError("Each audit finding must be an object.")
+        detail = item.get("detail")
+        if not isinstance(detail, str) or not detail.strip():
+            raise ValueError("Each audit finding requires a nonempty detail.")
+        detail = detail.strip()
         raw_cat = str(item.get("category") or "").strip().lower()
         category = raw_cat if raw_cat in allowed_categories else default_category
         section = str(item.get("exercise_or_section") or "").strip() or "Plan"
@@ -300,31 +305,19 @@ def parse_plan_verification_output(
     if data is None:
         raise ValueError("Plan verifier returned malformed or non-JSON output.")
 
-    has_expected_keys = "status" in data or "critical_violations" in data or "warnings" in data
-    if not has_expected_keys:
-        raise ValueError("Plan verifier JSON is missing required audit fields.")
-
-    raw_critical = data.get("critical_violations")
-    raw_warnings = data.get("warnings")
-    if raw_critical is not None and not isinstance(raw_critical, list):
-        raise ValueError("Plan verifier 'critical_violations' must be a list.")
-    if raw_warnings is not None and not isinstance(raw_warnings, list):
-        raise ValueError("Plan verifier 'warnings' must be a list.")
+    status = data.get("status")
+    if status not in ("pass", "fail"):
+        raise ValueError("Expected a pass or fail audit status.")
 
     critical = _parse_violation_list(
-        raw_critical,
+        data.get("critical_violations"),
         default_category="precaution_conflict",
         allowed_categories=CRITICAL_CATEGORIES,
     )
-    raw_status = str(data.get("status") or "").strip().lower()
-    if raw_critical and not critical:
-        raise ValueError("Plan verifier reported critical_violations that could not be parsed.")
-    if raw_status == "fail" and not critical:
-        raise ValueError(
-            "Plan verifier returned status='fail' without any parseable critical_violations."
-        )
+    if (status == "fail") != bool(critical):
+        raise ValueError("Audit status disagrees with critical findings.")
     warnings = _parse_violation_list(
-        raw_warnings,
+        data.get("warnings"),
         default_category="completeness",
         allowed_categories=WARNING_CATEGORIES,
     )

@@ -39,10 +39,49 @@ Separated **personal clinical history** (`rehab.db`) from **reusable, patient-ag
 
 ---
 
-## V4 — Verification & Safety Critic Pass *(Planned)*
-- **Citation Grounding Audit:** Lightweight second-pass check ensuring every inline PMID, DOI, and YouTube URL in generated prose matches tool outputs or verified local storage (beyond tool-argument checks).
-- **Contraindication Guardrail:** Dedicated safety pass cross-checking proposed exercises against stored `doctor_precautions` and recent `aggravating_factors` from `checkins` before presenting the plan.
-- **Automated Progression Insights:** Multi-week trend analysis of `pain_during` vs. `pain_24h` check-ins to flag readiness to advance phases, hold steady, or deload.
+## V4 — Verification, planning and follow-up *(In progress)*
+
+The agent already renders structured phases from reusable exercise cards, checks citation IDs against local storage and runs an independent pre-save audit across active conditions. The next steps connect those checks to the exact plan a patient receives and to the outcomes they report.
+
+### 1. Immediate fixes · small
+
+- [x] **Verifier output (P0).** Require a consistent pass/fail status, both findings arrays and nonempty finding details. Retry malformed output once, then block the save if verification still fails. Cover incomplete, contradictory and invalid responses offline.
+- [x] **Research citations (P0).** Remove automatic substitution of retrieved sources for missing citations. Withhold summaries with missing or rejected citations, report rejected IDs and preserve the previous topic. Keep retrieved papers available for inspection.
+- [x] **Patient context (P1).** Give the verifier the three most recent check-ins per relevant condition, including notes, completed work, symptoms and aggravating factors. Keep the general overview compact.
+- [x] **Exercise curator (P1).** Restrict each draft to its own candidate demos and permitted papers, including explicitly shared batch sources. Match requested names, ignore model-selected slugs and report unexpected, duplicate or omitted exercises.
+- [ ] **Card reuse (P2).** Reconsider cached cards when new evidence, equipment or variants differ. Check freshness, missing cues, precautions, progression options and demo relevance. Preserve existing links when a refresh adds evidence.
+
+### 2. Reliable plan saves · medium · next
+
+- [ ] **Verified snapshots (P1).** Save the exact rendered plan reviewed by the verifier. Compare condition, check-in, previous plan and exercise card revisions in the write transaction. Reverify stale drafts. Test simultaneous edits and retries without holding a database lock during model calls.
+- [ ] **Verification history (P1).** Persist audit status, findings, input revisions, model and time alongside each plan version. A service outage currently allows a save with a warning when no doctor precautions are recorded. Keep such drafts pending verification and retain the prior active plan. Support retry, revision required, active and superseded states. Mark legacy plans as unaudited.
+- [ ] **Context and repair.** Include previous prescriptions, other active plans and changes in restrictions. Return precise field references for conflicts, missing information and warnings. Repair only affected fields, validate again and stop after two attempts. Ask for clarification when information is missing.
+- [ ] **Regression gate.** Use synthetic patient histories and mocked responses to measure missed conflicts, false rejections, invalid passes, attribution failures and unintended changes. Include cancellation, outdated snapshots and unavailable services.
+
+### 3. Structured plan building · medium to large
+
+- [ ] **Typed prescriptions.** Model sets, repetitions, holds, rest, frequency, load, tempo, effort, range of motion and symptom constraints as appropriate for each modality. Preserve legacy free text and deterministic Markdown rendering.
+- [ ] **Phase transitions.** Store goals, entry and exit criteria, functional milestones, reassessment dates, stop rules, hold and regression criteria, and required clinician clearance. Validate completeness, equipment, duplicate exercises and explicit restrictions in Python before model review.
+- [ ] **Revision history.** Show additions, removals, retained exercises and dose changes with reasons and links to relevant check-ins, restrictions and evidence. Test that unrelated prescriptions survive a targeted edit.
+- [ ] **Exercise alternatives.** Link cards by progression, regression, movement and equipment alternatives. Use stable request IDs for variants and guard against concurrent slug collisions.
+- [ ] **Combined weekly schedule.** Reconcile active plans, overlapping movements, duplicate prescriptions and total workload with other training, available days, equipment and session duration. Audit the combined schedule.
+
+### 4. Research and evidence verification · large
+
+- [ ] **Question-based retrieval.** Track evidence and gaps separately for exercise selection, dosage, monitoring, activity, progression, return to activity and maintenance. Allow one extra search for gaps, conflicting results, population mismatches or missing full text within request, time and token budgets.
+- [ ] **Study records.** Retain design, eligibility, population, sample size, intervention, dosage, comparator, outcomes, follow-up, limitations, source passages and extraction depth. Preserve disagreements and uncertainty through synthesis.
+- [ ] **Claim-level checks.** Link individual claims in plans, knowledge articles and chat to retrieved passages. The current audit sees only short abstract and video snippets. Independently classify support as direct, indirect, contradictory or insufficient. Distinguish demonstrations, cues, research evidence, expert commentary, personalization and patient constraints. Remove or repair unsupported attribution before publication.
+- [ ] **Incremental refresh.** Record successful search dates, queries, new or corrected studies, synthesis versions and failure reasons. Identify affected active plans for review. Test that a failed refresh preserves existing evidence and freshness dates.
+
+### 5. Adaptive follow-up · large · depends on structured prescriptions and verification history
+
+- [ ] **Session records.** Link check-ins to plan version, phase and exercise. Capture planned and completed work, actual load, effort, symptoms during and after exercise, next-day response, skipped work, obstacles and preferences.
+- [ ] **Trend review.** Compare multi-week pain and adherence trends against phase criteria. Explain what changed, which goals are met and where observations are insufficient. Track whether prior adjustments achieved their goals.
+- [ ] **Proposed adjustments.** Generate a reasoned diff for progression, holding or regression. Recheck all doctor precautions and active conditions, repeat verification and get user confirmation before activation. Keep the agent non-diagnostic.
+
+### Implementation and evaluation
+
+Keep tool interfaces stable while extracting planning, verification and adaptation services as each workflow grows. Use versioned, idempotent migrations with legacy-data tests. Keep patient details out of reusable research and exercise records. Track source support, demo relevance, prescription completeness, repair accuracy, latency and token cost. Run fixed offline fixtures in CI and evaluate live models separately before changing prompts or models.
 
 ---
 
