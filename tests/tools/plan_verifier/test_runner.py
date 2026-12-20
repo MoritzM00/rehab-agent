@@ -261,3 +261,38 @@ def test_invalid_audit_retries_once_and_blocks_even_without_precautions(tmp_path
     assert calls == 2
     assert result.status == "error_fail_closed"
     assert result.should_block
+
+
+def test_audit_includes_only_relevant_actions_and_notes(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "audit.db")
+    target = db.upsert_condition(diagnosis="Target", body_area="knee", status="resolved")
+    db.upsert_condition(diagnosis="Unrelated", body_area="foot", status="resolved")
+    other = db.upsert_condition(diagnosis="Other", body_area="arm", status="monitoring")
+    db.save_plan(
+        condition_id=other["id"],
+        title="Old",
+        understanding_md="Omit explanation",
+        action_plan_md="Previous prescription",
+    )
+    prepared = db.preview_plan_for_save(
+        condition_id=target["id"], title="New", understanding_md="Context", action_plan_md="Draft"
+    )
+    prompts: list[str] = []
+
+    def record(*, user_prompt: str, **kwargs: object) -> str:
+        prompts.append(user_prompt)
+        return '{"status":"pass","critical_violations":[],"warnings":[]}'
+
+    for note in ("First entry", "New constraint"):
+        db.add_checkin(condition_id=other["id"], notes=note)
+        result = run_plan_verification(db=db, prepared=prepared, stage_llm=record)
+        assert result.status == "passed"
+    assert "New constraint" not in prompts[0]
+    assert "New constraint" in prompts[1]
+    assert "Previous prescription" in prompts[1]
+    assert "Omit explanation" not in prompts[1]
+    assert "Unrelated" not in prompts[1]
+    profile = json.loads(prompts[1].split("<patient_profile>")[1].split("</patient_profile>")[0])
+    assert profile["target_condition"]["latest_plan"] is None
+    assert profile["other_active_conditions"][0]["latest_plan"]["version"] == 1
+    assert "New constraint" not in json.dumps(db.get_patient_overview())

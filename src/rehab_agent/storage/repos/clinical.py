@@ -326,9 +326,15 @@ def get_patient_snapshot_in_conn(
     *,
     include_resolved: bool = False,
     recent_checkins_per_condition: int = 5,
+    target_id: int | None = None,
 ) -> list[PatientSnapshotItem]:
     """Return conditions enriched with their latest plan and recent check-ins."""
     conditions = list_conditions_in_conn(conn, include_resolved=include_resolved)
+    if target_id is not None and not any(c["id"] == target_id for c in conditions):
+        target = get_condition_in_conn(conn, target_id)
+        if target is None:
+            raise ValueError(f"Condition ID {target_id} not found.")
+        conditions.append(target)
     return [
         {
             "condition": cond,
