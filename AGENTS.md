@@ -5,7 +5,8 @@
 - `main` is protected (requires all CI checks) — never push directly to `main`.
 - Create a feature branch from up-to-date `main` (`feat/...`, `fix/...`, `docs/...`, `chore/...`) in a separate git worktree, push it, and open a PR targeting `main`.
 - Run `make check` before pushing (runs lint/format checks, typecheck, tests, and web build for Python and frontend; see `Makefile` for individual targets).
-- Use fast-forward merges (do not squash merge). After merging, remove the worktree, delete the feature branch, and fast-forward local `main`.
+- When the user requests a merge, use GitHub **Rebase and merge** (`gh pr merge --rebase`) after required checks pass. The merge request authorizes this method, including GitHub rewriting commit IDs. Do not ask for a separate merge-method confirmation. Do not squash merge or create merge commits.
+- After verifying the PR is merged, remove the clean worktree, delete the feature branch and fast-forward local `main` to `origin/main` with `git merge --ff-only origin/main`.
 
 ## Conventions
 
