@@ -16,8 +16,8 @@ Start with the [verification and reliability milestone](https://github.com/Morit
 
 ### Milestone 1 issues
 
-- [#52 Refresh exercise cards when evidence or equipment changes](https://github.com/MoritzM00/rehab-agent/issues/52) — Small · follows #51
-- [#53 Build a dedicated patient context for plan verification](https://github.com/MoritzM00/rehab-agent/issues/53) — Small · follows #51
+- [#52 Refresh exercise cards when evidence or equipment changes](https://github.com/MoritzM00/rehab-agent/issues/52) — Small · ready after #51
+- [#53 Build a dedicated patient context for plan verification](https://github.com/MoritzM00/rehab-agent/issues/53) — Small · ready after #51
 - [#54 Persist verification outcomes against immutable plan drafts](https://github.com/MoritzM00/rehab-agent/issues/54) — Medium · depends on the verification context
 - [#55 Introduce pending, active and superseded plan states](https://github.com/MoritzM00/rehab-agent/issues/55) — Medium · depends on persisted audits
 - [#56 Activate only the exact verified plan snapshot](https://github.com/MoritzM00/rehab-agent/issues/56) — Medium · depends on draft lifecycle
