@@ -9,7 +9,6 @@ from strands.hooks.registry import HookProvider, HookRegistry
 from rehab_agent.storage.repos.plan import PlanInputs, PreparedPlan
 from rehab_agent.tools.plan_verifier.prompts import PlanVerificationResult
 from rehab_agent.tools.plan_verifier.sections import exercise_path, plan_sections
-from rehab_agent.tools.responses import tool_json
 
 
 @dataclass
@@ -85,7 +84,9 @@ class PlanRepairs(HookProvider):
         # A fresh revision replaces any pending retry only after passing edit checks.
         previous.pending_id = None
 
-    def reject(self, plan: PreparedPlan, inputs: PlanInputs, result: PlanVerificationResult) -> str:
+    def reject(
+        self, plan: PreparedPlan, inputs: PlanInputs, result: PlanVerificationResult
+    ) -> dict[str, object]:
         previous = self.rejected.get(plan.condition_id)
         sections = _snapshot(plan, inputs)
         targets = {v.section_id for v in result.critical_violations}
@@ -103,8 +104,7 @@ class PlanRepairs(HookProvider):
         self.rejected[plan.condition_id] = Rejection(
             sections, tuple(inputs["cited_sources"] or []), targets, conflicts, stop
         )
-        return tool_json(
-            "rejected",
+        return dict(
             draft_id=result.draft_id,
             next_action="ask_for_clarification" if stop else "repair",
             repairs_remaining=0 if stop else self.remaining,
