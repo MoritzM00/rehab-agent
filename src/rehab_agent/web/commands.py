@@ -6,9 +6,12 @@ import logging
 import shlex
 from typing import Literal, TypedDict
 
-from rehab_agent.cli.render import SLASH_COMMANDS
-from rehab_agent.cli.sessions import list_saved_sessions, validate_lookup_session_id
-from rehab_agent.cli.slash import allocate_new_session_id, parse_channels_add_args
+from rehab_agent.application.commands import (
+    SLASH_COMMANDS,
+    allocate_new_session_id,
+    parse_channels_add_args,
+)
+from rehab_agent.application.sessions import list_saved_sessions, validate_lookup_session_id
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase

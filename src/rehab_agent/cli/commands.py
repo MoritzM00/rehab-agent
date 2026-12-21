@@ -12,6 +12,7 @@ import typer
 from rich.console import Console
 from rich.markup import escape
 
+from rehab_agent.application.sessions import resolve_trace_file
 from rehab_agent.cli.render import (
     print_channels,
     print_context,
@@ -25,7 +26,6 @@ from rehab_agent.cli.render import (
     print_traces,
     print_usage,
 )
-from rehab_agent.cli.sessions import resolve_trace_file
 from rehab_agent.config import Settings, load_settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase

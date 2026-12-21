@@ -10,7 +10,8 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
-from rehab_agent.cli.sessions import list_saved_sessions
+from rehab_agent.application.commands import SLASH_COMMANDS as SLASH_COMMANDS
+from rehab_agent.application.sessions import list_saved_sessions
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
@@ -18,21 +19,6 @@ from rehab_agent.storage.kb.format import FRONTMATTER_RE
 from rehab_agent.storage.models import ExerciseCardRecord, KBTopicDetail, KnowledgeSearchHit
 from rehab_agent.storage.reset import ResetCounts, ResetScope
 from rehab_agent.tracing import read_trace_events, summarize_session_usage
-
-SLASH_COMMANDS: tuple[tuple[str, str, str], ...] = (
-    ("/context", "", "Show saved diagnoses, latest plans, and recent check-ins in SQLite"),
-    ("/kb", "[slug]", "List saved Topic Knowledge Bases, or view one by slug"),
-    ("/exercises", "[slug]", "List saved Exercise Cards, or view one by slug"),
-    ("/search", "<query>", "Search local KBs, Exercise Cards, cached videos, and papers"),
-    ("/channels", "[add|remove]", "List or manage trusted YouTube channels"),
-    ("/usage", "", "Show per-turn and cumulative token usage for the current session"),
-    ("/traces", "", "Show recent tool-call traces for the current session"),
-    ("/sessions", "", "List saved local conversation sessions"),
-    ("/resume", "<name>", "Resume an existing saved conversation session"),
-    ("/new", "[name]", "Start a fresh session (optionally with a custom name)"),
-    ("/help", "", "Show this help table"),
-    ("/quit", "", "Exit rehab-agent"),
-)
 
 
 def _esc(value: object) -> str:

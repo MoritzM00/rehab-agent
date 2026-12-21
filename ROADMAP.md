@@ -14,6 +14,14 @@ Start with the [verification and reliability milestone](https://github.com/Morit
 | 4. Follow-up | [Workout tracking and adaptive follow-up](docs/design/05-adaptive-rehab.md) | Session logs need stable prescription IDs. Activation needs verified snapshots |
 | All milestones | [Offline evaluations and release checks](docs/design/06-evaluations.md) | Scripted audit and refresh cases implemented. Extend coverage in each feature PR |
 
+### [Maintainable application boundaries](https://github.com/MoritzM00/rehab-agent/milestone/4)
+
+Track these independent refactors alongside feature work. Each linked issue records its acceptance criteria and delivery status.
+
+- Researcher work separates [pipeline stages](https://github.com/MoritzM00/rehab-agent/issues/87) and [literature providers](https://github.com/MoritzM00/rehab-agent/issues/92) before adding providers.
+- Plan and storage work isolates [plan submission](https://github.com/MoritzM00/rehab-agent/issues/88) and adds [domain accessors](https://github.com/MoritzM00/rehab-agent/issues/89) while retaining current database calls.
+- Interface work shares [commands and session helpers](https://github.com/MoritzM00/rehab-agent/issues/90) and isolates the [chat stream lifecycle](https://github.com/MoritzM00/rehab-agent/issues/91).
+
 ### Milestone 1 issues
 
 - [#52 Refresh exercise cards when evidence or equipment changes](https://github.com/MoritzM00/rehab-agent/issues/52) — Small · ready after #51

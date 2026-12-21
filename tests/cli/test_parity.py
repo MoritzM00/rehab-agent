@@ -208,7 +208,7 @@ def test_cli_web_slash_parity_completer_and_typer_flags(
     assert "`???`" in bad_resume["markdown"]
 
     # Default /new timestamp deduplication (-2, -3).
-    monkeypatch.setattr("rehab_agent.cli.slash.default_session_id", lambda: "session-ts")
+    monkeypatch.setattr("rehab_agent.application.commands.default_session_id", lambda: "session-ts")
     assert allocate_new_session_id("", ["session-ts", "session-ts-2"]) == "session-ts-3"
 
     # PrivateFileHistory.store_string enforces 0600 unconditionally.

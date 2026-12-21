@@ -21,8 +21,8 @@ from rich.live import Live
 from rich.markdown import Markdown
 from rich.spinner import Spinner
 
-from rehab_agent.cli.render import SLASH_COMMANDS
-from rehab_agent.cli.sessions import DiskFingerprint, list_saved_sessions
+from rehab_agent.application.commands import SLASH_COMMANDS
+from rehab_agent.application.sessions import DiskFingerprint, list_saved_sessions
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.tracing import SimpleTraceHook

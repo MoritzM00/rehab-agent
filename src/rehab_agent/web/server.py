@@ -11,7 +11,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
 
-from rehab_agent.cli.sessions import sanitize_session_id
+from rehab_agent.application.sessions import sanitize_session_id
 from rehab_agent.config import load_settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.web.app import create_web_app

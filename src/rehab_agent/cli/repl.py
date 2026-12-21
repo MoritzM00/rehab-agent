@@ -20,6 +20,14 @@ from rich.markup import escape
 from strands import Agent
 
 from rehab_agent.agent import create_rehab_agent
+from rehab_agent.application.commands import allocate_new_session_id, parse_channels_add_args
+from rehab_agent.application.sessions import (
+    default_session_id,
+    list_saved_sessions,
+    sanitize_session_id,
+    session_disk_fingerprint,
+    validate_lookup_session_id,
+)
 from rehab_agent.cli.render import (
     print_banner,
     print_channels,
@@ -34,14 +42,6 @@ from rehab_agent.cli.render import (
     print_traces,
     print_usage,
 )
-from rehab_agent.cli.sessions import (
-    default_session_id,
-    list_saved_sessions,
-    sanitize_session_id,
-    session_disk_fingerprint,
-    validate_lookup_session_id,
-)
-from rehab_agent.cli.slash import allocate_new_session_id, parse_channels_add_args
 from rehab_agent.cli.terminal import (
     AgentCallable,
     RichMarkdownStreamHandler,

@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from rehab_agent.agent import create_rehab_agent
-from rehab_agent.cli.sessions import sanitize_session_id
+from rehab_agent.application.sessions import sanitize_session_id
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
