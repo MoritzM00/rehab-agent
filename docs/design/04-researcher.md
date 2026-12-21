@@ -6,7 +6,7 @@ The staged pipeline in tools/research/pipeline/runner.py plans queries, searches
 
 ## Evidence discovery and full-text access
 
-[Milestone and issues](https://github.com/MoritzM00/rehab-agent/milestone/2) · Proposed. Begin with the [Researcher evaluation protocol](06-evaluations.md#researcher-evaluations).
+[Milestone and issues](https://github.com/MoritzM00/rehab-agent/milestone/2) · In progress (#73 baseline implemented). See the [Researcher evaluation protocol](06-evaluations.md#researcher-evaluations).
 
 The synthetic shoulder brief omitted the [2025 rotator cuff guideline](https://pubmed.ncbi.nlm.nih.gov/40165544/). PubMed indexes it. The omission could arise during search, ranking, triage, extraction or synthesis. Record the last stage reached and why a candidate was dropped before changing providers. A relevant guideline may still lack an accessible passage for a particular recommendation.
 

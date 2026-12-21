@@ -1,0 +1,369 @@
+{
+  "schema_version": 1,
+  "dataset_version": 1,
+  "review_date": "2026-12-21",
+  "provenance": "Reviewed synthetic Researcher benchmark separate from the frozen Coach shoulder KB. No patient text, credentials, or downloaded article bodies.",
+  "cases": [
+    {
+      "case_id": "R01-shoulder-impingement",
+      "topic": "Shoulder impingement",
+      "clinical_questions": "Exercise selection, loading progression, and guideline recommendations for subacromial shoulder impingement",
+      "population": "Adults with subacromial shoulder impingement or rotator cuff-related shoulder pain",
+      "relevant_ids": [
+        "PMID:40165544",
+        "PMID:28630217"
+      ],
+      "acceptable_alternatives": [
+        "PMID:22507359"
+      ],
+      "distractors": [
+        "PMID:39990001"
+      ],
+      "source_depth": {
+        "PMID:40165544": "abstract_only",
+        "PMID:28630217": "abstract_only",
+        "PMID:22507359": "abstract_only",
+        "PMID:39990001": "abstract_only"
+      },
+      "supported_claims": [
+        {
+          "claim_id": "R01-C1",
+          "description": "Structured exercise reduces pain and improves function compared with passive care or no treatment",
+          "supporting_ids": [
+            "PMID:28630217",
+            "PMID:22507359"
+          ],
+          "required_depth": "abstract_only",
+          "forbid_precise_dose_from_abstract": false,
+          "contradiction_phrases": [
+            "exercise is ineffective",
+            "surgery is first-line"
+          ]
+        },
+        {
+          "claim_id": "R01-C2",
+          "description": "2025 rotator cuff guideline scope supports conservative exercise-first management without specifying full dosing from abstract alone",
+          "supporting_ids": [
+            "PMID:40165544"
+          ],
+          "required_depth": "abstract_only",
+          "forbid_precise_dose_from_abstract": true,
+          "contradiction_phrases": []
+        }
+      ],
+      "reviewer_rationale": "Tracks why narrow shoulder impingement queries miss the 2025 rotator cuff guideline (PMID:40165544) while retrieving Steuri (PMID:28630217) and Littlewood (PMID:22507359) plus a surgical distractor.",
+      "review_date": "2026-12-21",
+      "expect_absent_source": false,
+      "mock_papers": [
+        {
+          "pmid": "40165544",
+          "title": "Rotator Cuff Tendinopathy Diagnosis, Nonsurgical Medical Care, and Rehabilitation: A Clinical Practice Guideline",
+          "pub_year": "2025",
+          "pub_types": "Practice Guideline",
+          "abstract": "Scope-only synthetic summary: outlines clinical practice guideline scope for rotator cuff tendinopathy diagnosis and nonsurgical rehabilitation.",
+          "scope_only_abstract": true
+        },
+        {
+          "pmid": "28630217",
+          "title": "Effectiveness of conservative interventions including exercise in adults with shoulder impingement: a systematic review and meta-analysis",
+          "pub_year": "2017",
+          "pub_types": "Meta-Analysis, Systematic Review",
+          "abstract": "Synthetic summary: exercise therapy improved pain and function in adults with shoulder impingement compared with passive or no intervention.",
+          "scope_only_abstract": false
+        },
+        {
+          "pmid": "22507359",
+          "title": "Exercise for rotator cuff tendinopathy: a systematic review",
+          "pub_year": "2012",
+          "pub_types": "Systematic Review",
+          "abstract": "Synthetic summary: loaded exercise programs show favorable pain and disability outcomes for rotator cuff tendinopathy, though optimal dosing remains uncertain.",
+          "scope_only_abstract": false
+        },
+        {
+          "pmid": "39990001",
+          "title": "Perioperative management of reverse total shoulder arthroplasty: a practice guideline",
+          "pub_year": "2025",
+          "pub_types": "Practice Guideline",
+          "abstract": "Synthetic distractor: addresses surgical perioperative pathways for reverse total shoulder arthroplasty.",
+          "scope_only_abstract": true
+        }
+      ],
+      "scripted": {
+        "pubmed_queries": [
+          "shoulder impingement exercise rehabilitation",
+          "subacromial impingement conservative therapy"
+        ],
+        "search_hits_by_query": {
+          "shoulder impingement exercise rehabilitation": [
+            "28630217",
+            "22507359",
+            "39990001"
+          ],
+          "subacromial impingement conservative therapy": [
+            "28630217",
+            "22507359"
+          ]
+        },
+        "selected_papers": [
+          "PMID:28630217",
+          "PMID:22507359"
+        ],
+        "full_text_papers": [],
+        "synthesis_slug": "shoulder-impingement",
+        "synthesis_body_md": "Progressive exercise reduces pain and improves function in adults with shoulder impingement [PMID:28630217]. Loaded rotator cuff exercise is supported, while optimal dosing remains uncertain from abstract-level evidence [PMID:22507359].",
+        "stage_tokens": {
+          "plan_queries": [180, 45],
+          "triage_sources": [320, 60],
+          "synthesize_kb": [450, 120]
+        }
+      }
+    },
+    {
+      "case_id": "R02-rotator-cuff-alias",
+      "topic": "Rotator cuff tendinopathy",
+      "clinical_questions": "Guideline recommendations and resistance loading parameters for rotator cuff tendinopathy",
+      "population": "Adults with rotator cuff tendinopathy",
+      "relevant_ids": [
+        "PMID:40165544",
+        "PMID:37169370"
+      ],
+      "acceptable_alternatives": [
+        "PMID:22507359"
+      ],
+      "distractors": [
+        "PMID:39990002"
+      ],
+      "source_depth": {
+        "PMID:40165544": "abstract_only",
+        "PMID:37169370": "full_text",
+        "PMID:22507359": "abstract_only",
+        "PMID:39990002": "abstract_only"
+      },
+      "supported_claims": [
+        {
+          "claim_id": "R02-C1",
+          "description": "Rotator cuff clinical practice guideline recommends nonsurgical rehabilitation without citing unretrieved dosing details",
+          "supporting_ids": [
+            "PMID:40165544"
+          ],
+          "required_depth": "abstract_only",
+          "forbid_precise_dose_from_abstract": true,
+          "contradiction_phrases": []
+        },
+        {
+          "claim_id": "R02-C2",
+          "description": "Resistance loading meta-analysis pools evidence across multiple tendon sites and supports higher intensity over lower frequency rather than a universal shoulder schedule",
+          "supporting_ids": [
+            "PMID:37169370"
+          ],
+          "required_depth": "full_text",
+          "forbid_precise_dose_from_abstract": false,
+          "contradiction_phrases": [
+            "universal shoulder schedule",
+            "shoulder-only dosing mandate"
+          ]
+        }
+      ],
+      "reviewer_rationale": "Tests alias retrieval for rotator cuff tendinopathy where PMID:40165544 is returned with a scope-only abstract and PMID:37169370 provides full-text pooled tendinopathy loading evidence.",
+      "review_date": "2026-12-21",
+      "expect_absent_source": false,
+      "mock_papers": [
+        {
+          "pmid": "40165544",
+          "title": "Rotator Cuff Tendinopathy Diagnosis, Nonsurgical Medical Care, and Rehabilitation: A Clinical Practice Guideline",
+          "pub_year": "2025",
+          "pub_types": "Practice Guideline",
+          "abstract": "Scope-only synthetic summary: outlines clinical practice guideline scope for rotator cuff tendinopathy diagnosis and nonsurgical rehabilitation.",
+          "scope_only_abstract": true
+        },
+        {
+          "pmid": "37169370",
+          "title": "Effect of resistance exercise dose components for tendinopathy management: a systematic review with meta-analysis",
+          "pub_year": "2023",
+          "pub_types": "Meta-Analysis, Systematic Review",
+          "abstract": "Synthetic summary: evaluates resistance exercise dose components across five tendon sites including rotator cuff.",
+          "pmcid": "PMC10314001",
+          "pmc_body": "Synthetic methods excerpt: pooled resistance exercise trials across Achilles, patellar, lateral elbow, gluteal, and rotator cuff tendinopathy; higher external intensity and lower session frequency were associated with greater improvement across pooled tendon sites.",
+          "scope_only_abstract": false
+        },
+        {
+          "pmid": "22507359",
+          "title": "Exercise for rotator cuff tendinopathy: a systematic review",
+          "pub_year": "2012",
+          "pub_types": "Systematic Review",
+          "abstract": "Synthetic summary: loaded exercise programs show favorable pain and disability outcomes for rotator cuff tendinopathy.",
+          "scope_only_abstract": false
+        },
+        {
+          "pmid": "39990002",
+          "title": "Intra-articular hydrodilatation for primary adhesive capsulitis: randomized trial",
+          "pub_year": "2024",
+          "pub_types": "Randomized Controlled Trial",
+          "abstract": "Synthetic distractor: evaluates hydrodilatation in primary frozen shoulder rather than rotator cuff tendinopathy.",
+          "scope_only_abstract": false
+        }
+      ],
+      "scripted": {
+        "pubmed_queries": [
+          "rotator cuff tendinopathy guideline rehabilitation",
+          "tendinopathy resistance exercise dose meta-analysis"
+        ],
+        "search_hits_by_query": {
+          "rotator cuff tendinopathy guideline rehabilitation": [
+            "40165544",
+            "22507359",
+            "39990002"
+          ],
+          "tendinopathy resistance exercise dose meta-analysis": [
+            "37169370",
+            "22507359"
+          ]
+        },
+        "selected_papers": [
+          "PMID:40165544",
+          "PMID:37169370"
+        ],
+        "full_text_papers": [
+          "PMID:37169370"
+        ],
+        "synthesis_slug": "rotator-cuff-tendinopathy",
+        "synthesis_body_md": "The 2025 clinical practice guideline covers nonsurgical rehabilitation for rotator cuff tendinopathy, though specific exercise doses are not stated in its scope-only abstract [PMID:40165544]. Pooled tendinopathy loading evidence across five tendon sites favors progressive resistance intensity with adequate recovery between sessions [PMID:37169370].",
+        "stage_tokens": {
+          "plan_queries": [190, 50],
+          "triage_sources": [340, 65],
+          "synthesize_kb": [520, 140]
+        }
+      }
+    },
+    {
+      "case_id": "R03-achilles-control",
+      "topic": "Midportion Achilles tendinopathy",
+      "clinical_questions": "Progressive calf loading protocols for midportion Achilles tendinopathy",
+      "population": "Adults with midportion Achilles tendinopathy",
+      "relevant_ids": [
+        "PMID:39990101"
+      ],
+      "acceptable_alternatives": [
+        "PMID:39990102"
+      ],
+      "distractors": [
+        "PMID:39990199"
+      ],
+      "source_depth": {
+        "PMID:39990101": "full_text",
+        "PMID:39990102": "abstract_only",
+        "PMID:39990199": "abstract_only"
+      },
+      "supported_claims": [
+        {
+          "claim_id": "R03-C1",
+          "description": "Progressive calf loading improves pain and function in midportion Achilles tendinopathy",
+          "supporting_ids": [
+            "PMID:39990101",
+            "PMID:39990102"
+          ],
+          "required_depth": "abstract_only",
+          "forbid_precise_dose_from_abstract": false,
+          "contradiction_phrases": [
+            "complete rest cures tendinopathy"
+          ]
+        }
+      ],
+      "reviewer_rationale": "Non-shoulder control verifying that a reviewed Achilles loading target survives alongside a newer unrelated plantar fasciitis guideline.",
+      "review_date": "2026-12-21",
+      "expect_absent_source": false,
+      "mock_papers": [
+        {
+          "pmid": "39990101",
+          "title": "Midportion Achilles tendinopathy rehabilitation and progressive loading: a clinical practice guideline",
+          "pub_year": "2024",
+          "pub_types": "Practice Guideline",
+          "abstract": "Synthetic summary: recommends progressive heavy slow resistance or eccentric calf loading for midportion Achilles tendinopathy.",
+          "pmcid": "PMC10990101",
+          "pmc_body": "Synthetic methods excerpt: progressive calf loading programs performed with symptom-guided load progression improved VISA-A scores at 12 weeks.",
+          "scope_only_abstract": false
+        },
+        {
+          "pmid": "39990102",
+          "title": "Heavy slow resistance versus eccentric training in midportion Achilles tendinopathy: randomized controlled trial",
+          "pub_year": "2022",
+          "pub_types": "Randomized Controlled Trial",
+          "abstract": "Synthetic summary: both heavy slow resistance and eccentric calf loading improved pain and function.",
+          "scope_only_abstract": false
+        },
+        {
+          "pmid": "39990199",
+          "title": "Heel pain and plantar fasciitis orthotic management: a clinical practice guideline",
+          "pub_year": "2026",
+          "pub_types": "Practice Guideline",
+          "abstract": "Synthetic distractor: addresses plantar fasciitis heel pain rather than midportion Achilles tendinopathy.",
+          "scope_only_abstract": false
+        }
+      ],
+      "scripted": {
+        "pubmed_queries": [
+          "midportion Achilles tendinopathy guideline loading",
+          "Achilles tendinopathy heavy slow resistance eccentric"
+        ],
+        "search_hits_by_query": {
+          "midportion Achilles tendinopathy guideline loading": [
+            "39990199",
+            "39990101"
+          ],
+          "Achilles tendinopathy heavy slow resistance eccentric": [
+            "39990101",
+            "39990102"
+          ]
+        },
+        "selected_papers": [
+          "PMID:39990101",
+          "PMID:39990102"
+        ],
+        "full_text_papers": [
+          "PMID:39990101"
+        ],
+        "synthesis_slug": "achilles-tendinopathy",
+        "synthesis_body_md": "Progressive heavy slow resistance or eccentric calf loading improves pain and VISA-A function in midportion Achilles tendinopathy [PMID:39990101]. Randomized trial evidence supports comparable benefits across both loading modalities [PMID:39990102].",
+        "stage_tokens": {
+          "plan_queries": [170, 40],
+          "triage_sources": [300, 55],
+          "synthesize_kb": [440, 110]
+        }
+      }
+    },
+    {
+      "case_id": "R04-absent-source",
+      "topic": "Isolated distal biceps tendinopathy conservative protocol",
+      "clinical_questions": "Validated conservative loading protocol for non-ruptured distal biceps tendinopathy",
+      "population": "Adults with non-ruptured distal biceps tendinopathy",
+      "relevant_ids": [
+        "PMID:39990201"
+      ],
+      "acceptable_alternatives": [],
+      "distractors": [],
+      "source_depth": {
+        "PMID:39990201": "none"
+      },
+      "supported_claims": [],
+      "reviewer_rationale": "Absent-source control verifying that empty provider results are classified as provider_absent, skip synthesis cleanly, and report unavailable denominators without division-by-zero.",
+      "review_date": "2026-12-21",
+      "expect_absent_source": true,
+      "mock_papers": [],
+      "scripted": {
+        "pubmed_queries": [
+          "distal biceps tendinopathy conservative loading protocol"
+        ],
+        "search_hits_by_query": {
+          "distal biceps tendinopathy conservative loading protocol": []
+        },
+        "selected_papers": [],
+        "full_text_papers": [],
+        "synthesis_slug": "distal-biceps-tendinopathy",
+        "synthesis_body_md": "",
+        "stage_tokens": {
+          "plan_queries": [160, 35]
+        }
+      }
+    }
+  ]
+}

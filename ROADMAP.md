@@ -31,13 +31,13 @@ Start with the [verification and reliability milestone](https://github.com/Morit
 3. [#69 Replay and grade synthetic conversations](https://github.com/MoritzM00/rehab-agent/issues/69) against tool events and saved plans.
 4. [#70 Compare baselines and calibrate semantic review](https://github.com/MoritzM00/rehab-agent/issues/70) using human-reviewed controls.
 
-### [Researcher evidence discovery and full-text access](https://github.com/MoritzM00/rehab-agent/milestone/2) · planned
+### [Researcher evidence discovery and full-text access](https://github.com/MoritzM00/rehab-agent/milestone/2) · in progress
 
 Start with [the Researcher design](docs/design/04-researcher.md#evidence-discovery-and-full-text-access) and [evaluation protocol](docs/design/06-evaluations.md#researcher-evaluations). This work can proceed alongside #68–70. Coach evaluations continue to use frozen knowledge.
 
 | Issue | Deliverable | Prerequisite |
 | --- | --- | --- |
-| [#73](https://github.com/MoritzM00/rehab-agent/issues/73) | Measure where relevant papers disappear and which claims have support | Start here |
+| [#73](https://github.com/MoritzM00/rehab-agent/issues/73) | Measure where relevant papers disappear and which claims have support (implemented in [evals/research](evals/research/runner.py)) | Done |
 | [#74](https://github.com/MoritzM00/rehab-agent/issues/74) | Expand clinical terms and reserve a PubMed guideline search | #73 |
 | [#75](https://github.com/MoritzM00/rehab-agent/issues/75) | Merge paper identities and rank for relevance before triage | #73 |
 | [#76](https://github.com/MoritzM00/rehab-agent/issues/76) | Assess PEDro and Cochrane coverage and access terms | Start now, compare on #73 |
