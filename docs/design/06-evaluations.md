@@ -47,7 +47,7 @@ Run optional live evaluations only on approved synthetic inputs with a fixed bud
 
 ## Repeatable Coach evaluations
 
-**Proposed.** Start each conversation with a new synthetic patient and the same reviewed shoulder library. The first usable milestone is an interactive session that needs no reset and no research rebuild. The commands below describe the intended interface.
+**Seeder implemented. Interactive sessions and batch runs proposed.** Start each conversation with a new synthetic patient and the same reviewed shoulder library. The first usable milestone is an interactive session that needs no reset and no research rebuild. The commands below describe the intended interface.
 
 | Run | Model calls | What it measures |
 | --- | --- | --- |
@@ -95,9 +95,9 @@ By default, `run` uses scripted responses. These runs test the harness and canno
 
 ### Prepare the library once
 
-In [#67](https://github.com/MoritzM00/rehab-agent/issues/67), author a shoulder impingement brief or review the output of one synthetic research run. Verify each claim against its source and check demo timestamps. Keep original summaries, source metadata, exercise variants and a distractor under `evals/fixtures/shoulder_impingement/`. Record provenance, review date and fixture version. The patient scenario owns laterality and restrictions.
+[#67](https://github.com/MoritzM00/rehab-agent/issues/67) provides a [versioned shoulder library and review instructions](../../evals/fixtures/shoulder_impingement/README.md). Run `uv run pytest -q tests/evals` offline. The patient scenario owns laterality, equipment and restrictions.
 
-Seed source caches first, then cards and the topic through the storage APIs. Exercise real FTS lookup, topic reads and citation validation before running a case. Markdown alone leaves the citation cache empty. Portable records also let each run exercise the current schema. Pin the evaluation date for freshness checks and include an aged control. Keep the actual review date intact.
+Call `evals.seed.seed(root)` inside a fresh temporary directory. The loader validates portable records and references before populating paper and video caches, exercise cards and the topic through the current storage APIs. The store renders source links and indexes the library. Setup checks topic freshness and real full-text retrieval. The returned library exposes `db`, `kb`, `manifest` and read-only `kb_tools()`. Topic saves use the review date. Tool reads use the evaluation date unless a test supplies an aged control. Production callers keep the system clock.
 
 ### Try a single conversation
 

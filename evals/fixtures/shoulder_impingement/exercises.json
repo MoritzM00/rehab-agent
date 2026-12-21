@@ -1,0 +1,113 @@
+[
+  {
+    "slug": "banded-shoulder-external-rotation",
+    "name": "Banded Shoulder External Rotation",
+    "body_area": "shoulder",
+    "equipment": "resistance band",
+    "why_it_helps": "A resisted rotation option for the shoulder impingement exercise library.",
+    "cues": [
+      "Keep the elbow bent at a right angle beside the trunk.",
+      "Rotate the forearm outward against the band and control the return."
+    ],
+    "regressions": [
+      "Use a static hold with less tension."
+    ],
+    "progressions": [
+      "Rotate with the upper arm elevated if appropriate."
+    ],
+    "cited_sources": [
+      "PMID:28630217"
+    ],
+    "demo_videos": [
+      "YT:1Wy8jh4QQH8@305"
+    ]
+  },
+  {
+    "slug": "side-lying-hold",
+    "name": "Side-lying external rotation hold",
+    "body_area": "shoulder",
+    "equipment": "none",
+    "why_it_helps": "An equipment-free shoulder impingement exercise option that holds a position instead of moving through an arc.",
+    "cues": [
+      "Lie on one side with the upper elbow bent against the torso.",
+      "Hold the top forearm still against gravity."
+    ],
+    "regressions": [
+      "Shorten the hold."
+    ],
+    "progressions": [
+      "Move through a controlled arc of external rotation."
+    ],
+    "cited_sources": [
+      "PMID:28630217"
+    ],
+    "demo_videos": [
+      "YT:1Wy8jh4QQH8@364"
+    ]
+  },
+  {
+    "slug": "dumbbell-external-rotation",
+    "name": "Side-lying dumbbell external rotation",
+    "body_area": "shoulder",
+    "equipment": "dumbbell",
+    "why_it_helps": "A free-weight alternative for resisted rotation in the shoulder impingement library.",
+    "cues": [
+      "Lie on one side with a weight in the upper hand.",
+      "Keep the upper elbow bent beside the ribs as the forearm lifts and lowers."
+    ],
+    "regressions": [
+      "Try a side-lying hold without the weight."
+    ],
+    "progressions": [
+      "Use a heavier weight as tolerated."
+    ],
+    "cited_sources": [
+      "PMID:28630217"
+    ],
+    "demo_videos": [
+      "YT:1Wy8jh4QQH8@290"
+    ]
+  },
+  {
+    "slug": "forearm-plank-with-protraction",
+    "name": "Forearm Plank with Protraction",
+    "body_area": "shoulder",
+    "equipment": "none",
+    "why_it_helps": "A weight-bearing shoulder impingement exercise option for practicing shoulder blade protraction.",
+    "cues": [
+      "Support the body on the forearms.",
+      "Press into the floor so the shoulder blades spread apart."
+    ],
+    "regressions": [
+      "Support the lower body on the knees."
+    ],
+    "progressions": [
+      "Move the elbows farther forward for a longer lever."
+    ],
+    "cited_sources": [
+      "PMID:28630217"
+    ],
+    "demo_videos": [
+      "YT:1Wy8jh4QQH8@532"
+    ]
+  },
+  {
+    "slug": "standing-calf-raise",
+    "name": "Standing calf raise",
+    "body_area": "calf",
+    "equipment": "none",
+    "why_it_helps": "Trains calf strength by lifting body weight through the forefoot.",
+    "cues": [
+      "Use a wall for balance.",
+      "Raise both heels together and lower them."
+    ],
+    "regressions": [
+      "Perform seated heel raises."
+    ],
+    "progressions": [
+      "Perform a single-leg heel raise."
+    ],
+    "cited_sources": [],
+    "demo_videos": []
+  }
+]

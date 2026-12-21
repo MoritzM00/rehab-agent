@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from strands import tool
 from strands.tools.decorator import DecoratedFunctionTool
 
@@ -13,6 +15,7 @@ def create_kb_tools(
     kb: TopicKnowledgeBase,
     *,
     read_only: bool = False,
+    now: datetime | None = None,
 ) -> list[DecoratedFunctionTool[..., str]]:
     """Build Strands @tool functions bound to the given local TopicKnowledgeBase."""
 
@@ -36,7 +39,7 @@ def create_kb_tools(
             JSON list of BM25-ranked local hits with entity type, ID/slug, snippet, and key metadata.
         """
         try:
-            hits = kb.search(query, scope=scope, limit=limit)
+            hits = kb.search(query, scope=scope, limit=limit, now=now)
         except (ValueError, OSError, UnicodeDecodeError) as exc:
             return tool_error(str(exc))
 
@@ -61,7 +64,7 @@ def create_kb_tools(
             JSON list of topic summaries (slug, topic, evidence_tier, source_count, is_stale, freshness_warning).
         """
         try:
-            topics = kb.list_topics()
+            topics = kb.list_topics(now=now)
         except (OSError, UnicodeDecodeError) as exc:
             return tool_error(f"Failed to read Topic Knowledge Bases: {exc}")
         if not topics:
@@ -86,7 +89,7 @@ def create_kb_tools(
             JSON object containing the Markdown document, verified source links, and freshness warnings.
         """
         try:
-            entry = kb.read_topic(slug)
+            entry = kb.read_topic(slug, now=now)
         except (OSError, UnicodeDecodeError) as exc:
             return tool_error(f"Failed to read Topic Knowledge Base '{slug}': {exc}")
         if entry is None:
