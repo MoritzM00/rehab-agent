@@ -6,7 +6,7 @@ The staged pipeline in tools/research/pipeline/runner.py plans queries, searches
 
 ## Evidence discovery and full-text access
 
-[Milestone and issues](https://github.com/MoritzM00/rehab-agent/milestone/2) · In progress (#73 baseline implemented). See the [Researcher evaluation protocol](06-evaluations.md#researcher-evaluations).
+[Milestone and issues](https://github.com/MoritzM00/rehab-agent/milestone/2) · In progress (#73 baseline and #74 query expansion/guideline search implemented). See the [Researcher evaluation protocol](06-evaluations.md#researcher-evaluations).
 
 The synthetic shoulder brief omitted the [2025 rotator cuff guideline](https://pubmed.ncbi.nlm.nih.gov/40165544/). PubMed indexes it. The omission could arise during search, ranking, triage, extraction or synthesis. Record the last stage reached and why a candidate was dropped before changing providers. A relevant guideline may still lack an accessible passage for a particular recommendation.
 
@@ -16,7 +16,7 @@ At `387aa7d`, `tools/research/pipeline/parse.py` accepts up to two PubMed querie
 
 ### Proposed retrieval sequence
 
-1. **Plan searches by question (#74).** Keep the original clinical concept and use related terms for discovery. For example, try subacromial pain and rotator cuff tendinopathy for shoulder impingement while preserving population distinctions. Reserve one query for guidelines using publication type and title terms. Use the other for the specific intervention or outcome. Fall back to a broader search when appropriate. Keep expected evaluation IDs out of runtime queries.
+1. **Plan searches by question (#74 — implemented).** Keep the original clinical concept and use related terms for discovery (`tools/research/pipeline/queries.py`). For example, try subacromial pain and rotator cuff tendinopathy for shoulder impingement while preserving population distinctions. Reserve one query for guidelines using publication type and title terms (`GUIDELINE_FILTER` in `clients/literature/parsers.py`, `evidence_filter="guideline"` in `clients/literature/client.py`). Use the other for the specific intervention or outcome. Fall back to a broader search when no guideline matches, deduplicate equivalent queries, and keep expected evaluation IDs out of runtime queries.
 2. **Reconcile candidates (#75).** Retain provider, query role, verified identifiers, publication type, access hints and user-reference status. Merge matching PMID, PMCID or normalized DOI aliases before triage. Flag conflicting identifiers and avoid title-only merges. Keep the richest verified text for the matching version. Rank first for population and question fit, then design, recency and available passages. Use a stable identifier tie-breaker. A user reference remains inspectable even when it ranks poorly.
 3. **Fill discovery gaps (#76, #78).** Try an opt-in provider only for an unresolved question. Merge its results through the same checks. Keep unsupported provider IDs, retracted papers and unverified publication types out of clinical attribution. A provider hit must resolve through the existing verified citation path.
 4. **Read eligible text (#77).** Prefer cached verified passages, then current PMC access. Try approved alternatives only when useful text is missing. Track the article version, locator, rights, truncation and actual text read. A link or partial metadata cannot upgrade extraction depth. If a method or dose remains unavailable, leave that question unresolved.

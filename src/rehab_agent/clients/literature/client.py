@@ -22,7 +22,10 @@ from rehab_agent.clients.http import (
     parse_xml_safely,
 )
 from rehab_agent.clients.literature.parsers import (
+    GUIDELINE_FILTER,
+    HIGH_EVIDENCE_FILTER,
     MAX_RETRY_AFTER_SECONDS,
+    EvidenceFilterMode,
     _normalize_pmcid,
     _parse_crossref_work,
     _parse_retry_after,
@@ -60,11 +63,6 @@ DEFAULT_NCBI_MIN_INTERVAL_SECONDS = 0.35
 DEFAULT_NCBI_MAX_RETRIES = 2
 DEFAULT_NCBI_BACKOFF_SECONDS = 0.5
 RETRYABLE_NCBI_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
-
-HIGH_EVIDENCE_FILTER = (
-    '("Practice Guideline"[pt] OR "Guideline"[pt] OR '
-    '"Systematic Review"[pt] OR "Meta-Analysis"[pt] OR "Review"[pt])'
-)
 
 
 class LiteratureClient:
@@ -236,6 +234,7 @@ class LiteratureClient:
         *,
         max_results: int = 5,
         prioritize_reviews: bool = True,
+        evidence_filter: EvidenceFilterMode | None = None,
     ) -> PubMedSearchResult:
         """Search PubMed prioritizing guidelines/reviews, caching results in SQLite."""
         clean_query = query.strip()
@@ -243,23 +242,37 @@ class LiteratureClient:
             raise ValueError("Query cannot be empty.")
 
         limit = max(1, min(int(max_results), 8))
+        mode: EvidenceFilterMode = (
+            evidence_filter
+            if evidence_filter is not None
+            else ("high_evidence" if prioritize_reviews else "none")
+        )
         with self._client() as client:
-            search_mode = "high_evidence_filter"
             pmids: list[str] = []
-            if prioritize_reviews:
-                filtered_term = f"({clean_query}) AND {HIGH_EVIDENCE_FILTER}"
-                pmids = self._esearch_pmids(client, filtered_term, limit)
-
-            if len(pmids) < min(2, limit):
-                broad_pmids = self._esearch_pmids(client, clean_query, limit)
+            if mode == "guideline":
+                search_mode = "guideline_filter"
+                pmids = self._esearch_pmids(
+                    client, f"({clean_query}) AND {GUIDELINE_FILTER}", limit
+                )
                 if not pmids:
-                    search_mode = "broad_fallback" if prioritize_reviews else "broad"
-                    pmids = broad_pmids
-                else:
-                    search_mode = "high_evidence_plus_broad"
-                    for pid in broad_pmids:
-                        if pid not in pmids and len(pmids) < limit:
-                            pmids.append(pid)
+                    search_mode = "guideline_broad_fallback"
+                    pmids = self._esearch_pmids(client, clean_query, limit)
+            else:
+                search_mode = "high_evidence_filter"
+                if mode == "high_evidence":
+                    pmids = self._esearch_pmids(
+                        client, f"({clean_query}) AND {HIGH_EVIDENCE_FILTER}", limit
+                    )
+                if len(pmids) < min(2, limit):
+                    broad_pmids = self._esearch_pmids(client, clean_query, limit)
+                    if not pmids:
+                        search_mode = "broad_fallback" if mode == "high_evidence" else "broad"
+                        pmids = broad_pmids
+                    else:
+                        search_mode = "high_evidence_plus_broad"
+                        for pid in broad_pmids:
+                            if pid not in pmids and len(pmids) < limit:
+                                pmids.append(pid)
 
             papers = self._efetch_pmids(client, pmids)
             formatted: list[PaperRecord] = [_strip_full_text(p) for p in papers]

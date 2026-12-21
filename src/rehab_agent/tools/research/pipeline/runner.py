@@ -161,11 +161,13 @@ def run_research_pipeline(
                 emitter.record_usage(plan_resp.usage)
                 if diagnostics is not None:
                     diagnostics.record_llm_usage(plan_resp.usage)
-                plan = parse_query_plan(plan_resp.text, topic=clean_topic)
+                plan = parse_query_plan(
+                    plan_resp.text, topic=clean_topic, clinical_questions=clean_questions
+                )
             except OperationCancelledError:
                 raise
             except Exception as exc:
-                plan = default_query_plan(clean_topic)
+                plan = default_query_plan(clean_topic, clinical_questions=clean_questions)
                 plan_warnings.append(
                     f"Query planning failed ({type(exc).__name__}); used deterministic fallback."
                 )
@@ -201,6 +203,7 @@ def run_research_pipeline(
                 cancel_signal=effective_cancel,
                 secrets=configured_secrets,
                 diagnostics=diagnostics,
+                planned_pubmed_queries=plan.planned_pubmed_queries,
             )
             st.result_preview = json.dumps(
                 {

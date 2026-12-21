@@ -58,8 +58,13 @@ class ClaimRule(_StrictModel):
 class ScriptedCaseInput(_StrictModel):
     """Scripted stage responses and mocked PubMed query hits for offline CI runs."""
 
-    pubmed_queries: list[str] = Field(min_length=1, max_length=2)
+    pubmed_queries: list[str] = Field(default_factory=list, max_length=2)
+    supplied_condition: str = ""
+    related_terms: list[str] = Field(default_factory=list)
+    guideline_query: str = ""
+    question_query: str = ""
     search_hits_by_query: dict[str, list[str]]
+    guideline_hits_by_query: dict[str, list[str]] = Field(default_factory=dict)
     selected_papers: list[CitationId] = Field(default_factory=list)
     full_text_papers: list[CitationId] = Field(default_factory=list)
     synthesis_slug: str = Field(min_length=1)

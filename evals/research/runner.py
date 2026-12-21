@@ -20,7 +20,7 @@ from evals.research.models import (
     ResearchDataset,
     ScriptedCaseInput,
 )
-from rehab_agent.clients.literature import LiteratureClient
+from rehab_agent.clients.literature import GUIDELINE_FILTER, LiteratureClient
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.kb import TopicKnowledgeBase
@@ -96,11 +96,21 @@ def _build_stage_llm(scripted: ScriptedCaseInput):
             "total_tokens": inp + out,
         }
         if stage == "plan_queries":
-            payload: dict[str, object] = {
-                "pubmed_queries": scripted.pubmed_queries,
-                "youtube_query": "",
-                "preferred_youtube_channels": [],
-            }
+            if scripted.guideline_query or scripted.question_query:
+                payload: dict[str, object] = {
+                    "supplied_condition": scripted.supplied_condition,
+                    "related_terms": scripted.related_terms,
+                    "guideline_query": scripted.guideline_query,
+                    "question_query": scripted.question_query,
+                    "youtube_query": "",
+                    "preferred_youtube_channels": [],
+                }
+            else:
+                payload = {
+                    "pubmed_queries": scripted.pubmed_queries,
+                    "youtube_query": "",
+                    "preferred_youtube_channels": [],
+                }
         elif stage == "triage_sources":
             payload = {
                 "selected_papers": scripted.selected_papers,
@@ -141,7 +151,10 @@ def evaluate_case(
         http_calls += 1
         if "esearch.fcgi" in str(req.url):
             term = req.url.params.get("term", "")
-            pmids = _match_search_hits(term, scripted.search_hits_by_query)
+            if GUIDELINE_FILTER in term and scripted.guideline_hits_by_query:
+                pmids = _match_search_hits(term, scripted.guideline_hits_by_query)
+            else:
+                pmids = _match_search_hits(term, scripted.search_hits_by_query)
             return httpx.Response(200, json={"esearchresult": {"idlist": pmids}})
         if req.url.params.get("db") == "pmc":
             pmcid = req.url.params.get("id", "")

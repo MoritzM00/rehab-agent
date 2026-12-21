@@ -260,8 +260,11 @@ def test_pipeline_json_parse_fallbacks_preserve_user_references(
         )
     )
     assert out["status"] == "ok" and out["kb_updated"] is True
+    assert any(
+        "patellar tendinopathy" in q.lower() and '"practice guideline"[pt]' in q.lower()
+        for q in seen_queries
+    )
     assert any("patellar tendinopathy exercise" in q.lower() for q in seen_queries)
-    assert any("patellar tendinopathy rehabilitation" in q.lower() for q in seen_queries)
     assert {"PMID:50100001", "PMID:50100003"}.issubset(
         {s["citation"] for s in out["verified_sources"]}
     )

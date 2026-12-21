@@ -22,11 +22,15 @@ Generate a minimal, strictly patient-agnostic search plan for PubMed and curated
 
 Rules:
 1. Return ONLY a single valid JSON object with keys:
-   - "pubmed_queries": array of 1 to 2 concise 2-4 word clinical queries (PubMed ANDs every word, so never write long sentences).
+   - "supplied_condition": concise anonymized clinical label for the supplied condition.
+   - "related_terms": array of 0 to 3 closely related clinical search terms used strictly for discovery breadth without asserting diagnostic equivalence (e.g. ["subacromial pain", "rotator cuff tendinopathy"] for shoulder impingement).
+   - "guideline_query": 1 concise PubMed query targeting clinical practice guidelines for the supplied condition and its closest related clinical concept(s) (e.g. `"shoulder impingement" OR "subacromial pain" OR "rotator cuff tendinopathy"`). PubMed automatically applies guideline publication-type and title filters, so never add `[pt]` or `[ti]` tags.
+   - "question_query": 1 concise complementary PubMed query (2-5 clinical words) focused on the specific intervention, dosing, or clinical question without repeating `guideline_query`.
    - "youtube_query": 1 concise 2-5 word query for a comprehensive rehab guide video.
    - "preferred_youtube_channels": array of 1 to 2 trusted channel names (default ["E3 Rehab"]).
-2. Keep every query strictly clinical and anonymized (no personal user details).
-3. Do not include markdown prose outside the JSON object.
+2. Keep every query strictly clinical and anonymized (no personal user details, no PMIDs/DOIs).
+3. Preserve clinical uncertainty between the supplied condition and related search terms.
+4. Do not include markdown prose outside the JSON object.
 """
 
 TRIAGE_SYSTEM_PROMPT = """You are Stage 3 (Evidence Triage) of the Rehab Agent clinical research pipeline.
@@ -35,7 +39,7 @@ Select the highest-evidence, most clinically relevant sources from the untrusted
 
 Rules:
 1. Return ONLY a single valid JSON object with keys:
-   - "selected_papers": array of up to 4 canonical citations from candidates (e.g. "PMID:12345678"). Prioritize Clinical Practice Guidelines > Systematic Reviews / Meta-Analyses > RCTs / Reviews; always include any candidate marked `user_provided: true`.
+   - "selected_papers": array of up to 4 canonical citations from candidates (e.g. "PMID:12345678"). Prioritize population and clinical question fit first, then Clinical Practice Guidelines > Systematic Reviews / Meta-Analyses > RCTs / Reviews; always include any candidate marked `user_provided: true`. Reject guidelines or studies for unrelated conditions or surgical populations even if newer.
    - "full_text_papers": subset of up to 2 citations from "selected_papers" that have `has_pmc_full_text: true` and are most likely to contain actionable rehab protocols/dosing.
    - "selected_video": single canonical citation (e.g. "YT:abc12345678") of the best comprehensive clinical guide video (preferring trusted channels and videos with chapters), or null if none are relevant. Always include a `user_provided: true` video if present.
 2. Only return citations that literally appear in `<candidates>`. Never invent IDs.
@@ -52,7 +56,7 @@ Rules:
    - ONLY cite tags from the ALLOWED CITATIONS list (`[PMID:...]`, `[DOI:...]`, `[YT:...]`). Never invent or guess citations or URLs.
    - Never attach a recommendation, dosing parameter, pain threshold (e.g. `<=3/10`), recovery rule (e.g. 24-hour rule), timeline, exercise name, or red flag to a citation unless that exact claim appears in the retrieved text of THAT specific source.
    - **Scope-only / missing abstracts:** If a source has an `abstract_note` stating it is scope-only or missing an abstract without PMC full text, NEVER embellish it with guideline recommendations, dosing, timelines, or red flags from memory — note only what the abstract literally states.
-   - **Faithful findings:** Preserve notable negative, null, or inferior arm findings alongside positive findings. Never relabel intervention arms. Explicitly distinguish `Clinical Trial Protocol` from completed efficacy trials.
+   - **Faithful findings:** Preserve notable negative, null, or inferior arm findings alongside positive findings. Never relabel intervention arms. Preserve clinical distinctions when evidence uses related terminology (e.g., rotator cuff tendinopathy or subacromial pain vs. shoulder impingement) without asserting diagnostic equivalence. Explicitly distinguish `Clinical Trial Protocol` from completed efficacy trials.
    - **YouTube accuracy:** Preserve real video and chapter titles. ONLY list exact chapter URLs from `Exact Chapters` as exercise demo links — NEVER fabricate or snap clickable demo timestamps from coarse `[MM:SS]` transcript markers when no matching chapter exists.
    - Do not invent dosing numbers or timelines absent from retrieved sources; explicitly state what was vs. was not reported.
 3. **Formatting:** Use plain Markdown and Unicode symbols (`>=`, `<=`, `->`, `x`, `–`) — NEVER use LaTeX (`$...$` or `$$...$$`). Do NOT include a `## Verified Sources` footer (added automatically).
@@ -129,6 +133,8 @@ def _format_triage_paper(cand: CandidatePaper) -> dict[str, object]:
     }
     if cand.abstract_note:
         entry["abstract_note"] = cand.abstract_note
+    if cand.query_roles:
+        entry["query_roles"] = list(cand.query_roles)
     if cand.is_user_ref:
         entry["user_provided"] = True
     return entry

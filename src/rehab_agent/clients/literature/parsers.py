@@ -7,6 +7,7 @@ import math
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
+from typing import Literal
 from urllib.parse import urlparse
 
 import httpx
@@ -299,3 +300,14 @@ def _parse_retry_after(response: httpx.Response) -> float | None:
     if not math.isfinite(seconds) or seconds < 0:
         return None
     return min(seconds, MAX_RETRY_AFTER_SECONDS)
+
+
+HIGH_EVIDENCE_FILTER = (
+    '("Practice Guideline"[pt] OR "Guideline"[pt] OR '
+    '"Systematic Review"[pt] OR "Meta-Analysis"[pt] OR "Review"[pt])'
+)
+GUIDELINE_FILTER = (
+    '("Practice Guideline"[pt] OR "Guideline"[pt] OR '
+    '"clinical practice guideline"[ti] OR "practice guideline"[ti] OR "guideline"[ti])'
+)
+EvidenceFilterMode = Literal["high_evidence", "guideline", "none"]

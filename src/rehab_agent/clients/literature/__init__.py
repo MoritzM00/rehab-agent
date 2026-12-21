@@ -7,10 +7,12 @@ from rehab_agent.clients.literature.client import (
     DEFAULT_NCBI_BACKOFF_SECONDS,
     DEFAULT_NCBI_MAX_RETRIES,
     DEFAULT_NCBI_MIN_INTERVAL_SECONDS,
+    GUIDELINE_FILTER,
     HIGH_EVIDENCE_FILTER,
     PUBMED_EFETCH_URL,
     PUBMED_ESEARCH_URL,
     RETRYABLE_NCBI_STATUS_CODES,
+    EvidenceFilterMode,
     LiteratureClient,
 )
 from rehab_agent.clients.literature.parsers import MAX_RETRY_AFTER_SECONDS, parse_pubmed_xml
@@ -35,6 +37,8 @@ __all__ = [
     "DEFAULT_NCBI_BACKOFF_SECONDS",
     "DEFAULT_NCBI_MAX_RETRIES",
     "DEFAULT_NCBI_MIN_INTERVAL_SECONDS",
+    "EvidenceFilterMode",
+    "GUIDELINE_FILTER",
     "HIGH_EVIDENCE_FILTER",
     "LiteratureClient",
     "MAX_FULL_TEXT_CHARS",

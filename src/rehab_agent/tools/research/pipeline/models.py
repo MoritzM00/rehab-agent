@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Literal
 
 import httpx
 
@@ -32,6 +33,17 @@ _UNSAFE_REF_RE = re.compile(r"[\r\n<>]")
 _YEAR_RE = re.compile(r"\b(19|20)\d{2}\b")
 
 
+PubMedQueryRole = Literal["guideline", "question"]
+
+
+@dataclass(frozen=True)
+class PlannedPubMedQuery:
+    """Single PubMed search query with its retrieval role (guideline vs. question)."""
+
+    query: str
+    role: PubMedQueryRole = "question"
+
+
 @dataclass(frozen=True)
 class QueryPlan:
     """Validated Stage 1 search plan."""
@@ -40,6 +52,9 @@ class QueryPlan:
     youtube_query: str
     preferred_youtube_channels: list[str]
     used_fallback: bool = False
+    supplied_condition: str = ""
+    related_terms: list[str] = field(default_factory=list)
+    planned_pubmed_queries: list[PlannedPubMedQuery] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -78,6 +93,7 @@ class CandidatePaper:
     evidence_rank: int = 1
     year_int: int = 0
     preloaded_full_text: str | None = None
+    query_roles: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -161,6 +177,7 @@ class SearchQueryHit:
     query: str
     citation: str
     was_duplicate: bool
+    query_role: str = ""
 
 
 @dataclass
