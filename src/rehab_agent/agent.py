@@ -23,6 +23,7 @@ from rehab_agent.tools import (
     create_research_tool,
     create_youtube_tools,
 )
+from rehab_agent.tools.plan_verifier.repair import PlanRepairs
 from rehab_agent.tracing import SimpleTraceHook
 
 
@@ -66,9 +67,11 @@ def create_rehab_agent(
 
     kb = TopicKnowledgeBase(db, settings.kb_dir)
 
+    repairs = PlanRepairs()
     tools: Sequence[DecoratedFunctionTool[..., str]] = (
         *create_memory_tools(
             db,
+            repairs=repairs,
             settings=settings,
             parent_trace_hook=trace_hook,
         ),
@@ -101,7 +104,7 @@ def create_rehab_agent(
         conversation_manager=TurnCompactingConversationManager(),
         agent_id="rehab_agent",
         name="Rehab Agent",
-        hooks=[trace_hook],
+        hooks=[trace_hook, repairs],
         # Default to None to suppress raw stdout streaming; CLI passes a Rich Live handler.
         callback_handler=callback_handler,
     )

@@ -77,7 +77,7 @@ def run_plan_verification(
                 attempt=attempt,
                 model_id=model_id,
                 verifier_version="1",
-                prompt_version="1",
+                prompt_version="2",
                 status=status,
                 critical_violations=tuple(v.to_dict() for v in result.critical_violations)
                 if result
@@ -89,6 +89,7 @@ def run_plan_verification(
     def sanitize(finding: PlanViolation) -> PlanViolation:
         return PlanViolation(
             category=finding.category,
+            section_id=redact_secrets(finding.section_id, secrets=configured_secrets),
             exercise_or_section=redact_secrets(
                 finding.exercise_or_section, secrets=configured_secrets
             ),

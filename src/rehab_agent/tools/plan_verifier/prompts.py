@@ -15,11 +15,12 @@ from rehab_agent.storage.models import (
     VideoRecord,
 )
 from rehab_agent.storage.repos.plan import PreparedPlan
+from rehab_agent.tools.plan_verifier.sections import plan_sections
 from rehab_agent.tools.research.pipeline.parse import extract_json_object
 from rehab_agent.utils.identifiers import format_canonical_citation, format_youtube_citation
 
 CRITICAL_CATEGORIES: frozenset[str] = frozenset(
-    {"precaution_conflict", "cross_condition_conflict", "red_flag_conflict"}
+    {"precaution_conflict", "cross_condition_conflict", "red_flag_conflict", "missing_information"}
 )
 WARNING_CATEGORIES: frozenset[str] = frozenset(
     {"equipment_mismatch", "citation_attribution", "completeness"}
@@ -42,6 +43,7 @@ class PlanViolation:
     exercise_or_section: str
     detail: str
     suggested_fix: str = ""
+    section_id: str = ""
 
     def to_dict(self) -> dict[str, str]:
         data: dict[str, str] = {
@@ -49,6 +51,8 @@ class PlanViolation:
             "exercise_or_section": self.exercise_or_section,
             "detail": self.detail,
         }
+        if self.section_id:
+            data["section_id"] = self.section_id
         if self.suggested_fix:
             data["suggested_fix"] = self.suggested_fix
         return data
@@ -84,7 +88,8 @@ Compare the draft to the target’s previous prescriptions and the other conditi
 ## Audit Criteria
 
 ### 1. Critical Violations (`critical_violations` — BLOCKS saving)
-Flag ONLY clear, unambiguous safety conflicts:
+Flag clear safety conflicts or essential missing information:
+- `missing_information`: Essential patient constraints are missing or contradictory. State the question to ask. Never infer clearance.
 - `precaution_conflict`: An exercise, progression, load, or instruction directly violates `doctor_precautions` on the target condition WITHOUT an explicit safe modification that honors the precaution.
 - `cross_condition_conflict`: An exercise, positioning, or load directly violates `doctor_precautions` on another active/monitoring condition WITHOUT an explicit safe modification.
 - `red_flag_conflict`: The plan prescribes aggravating or high-load movements despite stated acute red-flag symptoms or severe flare constraints in `onset_notes` or recent check-ins.
@@ -100,6 +105,7 @@ Flag notable non-critical issues:
 - `completeness`: Pillar 1 is missing clear stop rules, or misses cross-condition precaution notes when multiple active conditions with precautions exist, or exercises are missing pain/effort targets.
 
 ## Output Format
+For every finding copy the narrowest section_id from the draft field map. Use the exercise prefix (e.g. phases.0.exercises.0) only for a whole exercise replacement. Use action_plan_md for freeform actions or supplemental notes only. Identify the restriction and affected instruction in detail.
 Return ONLY a single valid JSON object (no prose outside JSON):
 ```json
 {
@@ -107,6 +113,7 @@ Return ONLY a single valid JSON object (no prose outside JSON):
   "critical_violations": [
     {
       "category": "precaution_conflict",
+      "section_id": "phases.1.exercises.0.prescription",
       "exercise_or_section": "Phase 2: Exercise Name",
       "detail": "Concise explanation of the exact conflict.",
       "suggested_fix": "Concrete modification or replacement."
@@ -115,6 +122,7 @@ Return ONLY a single valid JSON object (no prose outside JSON):
   "warnings": [
     {
       "category": "equipment_mismatch",
+      "section_id": "phases.0.exercises.0",
       "exercise_or_section": "Phase 1: Exercise Name",
       "detail": "Concise explanation of the advisory warning."
     }
@@ -226,10 +234,8 @@ def build_plan_verification_prompt(
     )
 
     plan_parts: list[str] = [
-        f"Title: {prepared.title}",
-        "",
-        "## Pillar 1 — Understanding (understanding_md)",
-        prepared.understanding_md,
+        "Field map (section_id to value):",
+        json.dumps(plan_sections(prepared), ensure_ascii=False),
         "",
         "## Pillar 2 — Action Plan (rendered action_plan_md)",
         prepared.action_plan_md,
@@ -289,6 +295,8 @@ def _parse_violation_list(
             raise ValueError("Each audit finding requires a nonempty detail.")
         detail = detail.strip()
         raw_cat = str(item.get("category") or "").strip().lower()
+        if raw_cat in CRITICAL_CATEGORIES and raw_cat not in allowed_categories:
+            raise ValueError("Critical findings cannot be advisory warnings.")
         category = raw_cat if raw_cat in allowed_categories else default_category
         section = str(item.get("exercise_or_section") or "").strip() or "Plan"
         suggested_fix = str(item.get("suggested_fix") or "").strip()
@@ -298,6 +306,7 @@ def _parse_violation_list(
                 exercise_or_section=section,
                 detail=detail,
                 suggested_fix=suggested_fix,
+                section_id=str(item.get("section_id") or "").strip(),
             )
         )
     return tuple(parsed)

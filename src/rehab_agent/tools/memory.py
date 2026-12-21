@@ -5,11 +5,12 @@ from __future__ import annotations
 from strands import tool
 from strands.tools.decorator import DecoratedFunctionTool
 
-from rehab_agent.clients.http import OperationCancelledError
+from rehab_agent.clients.http import OperationCancelledError, check_cancel_signal
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.repos.plan import PlanInputs
 from rehab_agent.tools.plan_verifier import PlanVerificationResult, run_plan_verification
+from rehab_agent.tools.plan_verifier.repair import PlanRepairs
 from rehab_agent.tools.research.pipeline.llm import StageLLMCallable
 from rehab_agent.tools.responses import tool_error, tool_json
 from rehab_agent.tracing import SimpleTraceHook
@@ -20,9 +21,12 @@ def create_memory_tools(
     *,
     settings: Settings | None = None,
     parent_trace_hook: SimpleTraceHook | None = None,
+    repairs: PlanRepairs | None = None,
     stage_llm: StageLLMCallable | None = None,
 ) -> list[DecoratedFunctionTool[..., str]]:
     """Build Strands @tool functions bound to the given local RehabDatabase."""
+
+    request = repairs or PlanRepairs()
 
     @tool
     def get_patient_overview(include_resolved: bool = False) -> str:
@@ -155,12 +159,13 @@ def create_memory_tools(
             title, markdown char counts, phase/exercise counts and slugs, verified paper and video
             links, and any evidence or `verification_warnings`), or `status: "rejected"` with
             `critical_violations` if the pre-commit clinical safety audit blocks saving.
+            Follow next_action. For repair, change only flagged section_id paths in the full
+            plan and resubmit without retry_draft_id. Otherwise stop and ask for clarification.
             An outage returns pending with draft_id. Replaying a completed retry returns
             already_activated with the original plan ID and its current state.
         """
-        if not phases and not action_plan_md.strip():
-            return tool_error("Provide either non-empty phases or action_plan_md.")
-
+        if not isinstance(condition_id, int) or isinstance(condition_id, bool):
+            return tool_error("Provide an integer condition_id.")
         inputs: PlanInputs = {
             "condition_id": condition_id,
             "title": title,
@@ -170,53 +175,61 @@ def create_memory_tools(
             "cited_sources": cited_sources,
         }
         verification: PlanVerificationResult | None = None
-        try:
-            if settings is None and stage_llm is None:
-                if retry_draft_id is not None:
-                    return tool_error("Retry requires a configured verifier.")
-                prior_plan = db.get_latest_plan(condition_id)
-                plan = db.save_plan(**inputs, require_verified_sources=True)
-            else:
-                if retry_draft_id is not None:
-                    existing = db.audit_history.activation(retry_draft_id, condition_id)
-                    if existing:
+        with request.lock:
+            try:
+                if settings is None and stage_llm is None:
+                    if retry_draft_id is not None:
+                        return tool_error("Retry requires a configured verifier.")
+                    prior_plan = db.get_latest_plan(condition_id)
+                    plan = db.save_plan(**inputs, require_verified_sources=True)
+                else:
+                    request.begin(condition_id, retry_draft_id)
+                    if retry_draft_id is not None:
+                        existing = db.audit_history.activation(retry_draft_id, condition_id)
+                        if existing:
+                            return tool_json(
+                                "already_activated",
+                                plan_id=existing[0],
+                                state=existing[1],
+                                draft_id=retry_draft_id,
+                            )
+                    prepared = db.preview_plan_for_save(**inputs, require_verified_sources=True)
+                    request.validate(prepared, inputs)
+                    verification = run_plan_verification(
+                        db=db,
+                        prepared=prepared,
+                        settings=settings,
+                        stage_llm=stage_llm,
+                        parent_trace_hook=parent_trace_hook,
+                        retry_draft_id=retry_draft_id,
+                    )
+                    if verification.unavailable:
+                        if condition_id in request.rejected:
+                            request.rejected[condition_id].pending_id = verification.draft_id
                         return tool_json(
-                            "already_activated",
-                            plan_id=existing[0],
-                            state=existing[1],
-                            draft_id=retry_draft_id,
+                            "pending",
+                            draft_id=verification.draft_id,
+                            error=verification.error_message,
                         )
-                prepared = db.preview_plan_for_save(**inputs, require_verified_sources=True)
-                verification = run_plan_verification(
-                    db=db,
-                    prepared=prepared,
-                    settings=settings,
-                    stage_llm=stage_llm,
-                    parent_trace_hook=parent_trace_hook,
-                    retry_draft_id=retry_draft_id,
-                )
-                if verification.unavailable:
-                    return tool_json(
-                        "pending", draft_id=verification.draft_id, error=verification.error_message
+                    if verification.status == "rejected":
+                        return request.reject(prepared, inputs, verification)
+                    if verification.should_block or verification.draft_id is None:
+                        return tool_error(
+                            verification.error_message or "Plan verification incomplete."
+                        )
+                    prior_plan = db.get_latest_plan(condition_id)
+                    check_cancel_signal(
+                        parent_trace_hook.active_cancel_signal if parent_trace_hook else None
                     )
-                if verification.status == "rejected":
-                    return tool_json(
-                        "rejected",
-                        draft_id=verification.draft_id,
-                        error="Plan blocked by clinical safety verification. Resolve all critical_violations and submit a new draft.",
-                        critical_violations=[v.to_dict() for v in verification.critical_violations],
-                        warnings=[w.to_dict() for w in verification.warnings],
+                    plan = db.audit_history.activate(
+                        verification.draft_id, verification.attempt, inputs
                     )
-                if verification.should_block or verification.draft_id is None:
-                    return tool_error(verification.error_message or "Plan verification incomplete.")
-                prior_plan = db.get_latest_plan(condition_id)
-                plan = db.audit_history.activate(
-                    verification.draft_id, verification.attempt, inputs
-                )
-        except OperationCancelledError:
-            return tool_error("Plan verification cancelled by user.")
-        except ValueError as exc:
-            return tool_error(str(exc))
+                    request.rejected.pop(condition_id, None)
+            except OperationCancelledError:
+                request.cancelled = True
+                return tool_error("Plan verification cancelled by user.")
+            except ValueError as exc:
+                return tool_error(str(exc))
 
         extra: dict[str, object] = {}
         has_verified_evidence = bool(
