@@ -2,7 +2,7 @@
 
 import json
 from collections import Counter
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -164,7 +164,12 @@ def live_models(settings: Settings) -> tuple[Model, Model]:
 
 @contextmanager
 def conversation(
-    *, coach: Model, verifier: Model, budget: Budget, settings: Settings | None = None
+    *,
+    coach: Model,
+    verifier: Model,
+    budget: Budget,
+    settings: Settings | None = None,
+    observe_audit: Callable[[str], None] | None = None,
 ) -> Generator[Session]:
     with TemporaryDirectory(prefix="rehab-eval-") as directory:
         root = Path(directory)
@@ -183,6 +188,8 @@ def conversation(
             user_prompt: str,
             temperature: float = 0.1,
         ) -> StageLLMResponse:
+            if observe_audit:
+                observe_audit(user_prompt)
             judge = Agent(
                 model=verifier,
                 system_prompt=system_prompt,

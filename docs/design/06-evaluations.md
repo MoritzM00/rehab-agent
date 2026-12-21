@@ -47,7 +47,7 @@ Run optional live evaluations only on approved synthetic inputs with a fixed bud
 
 ## Repeatable Coach evaluations
 
-**Seeder and interactive chat implemented.** Each conversation starts with a new synthetic patient and the same reviewed shoulder library. Batch runs and comparisons are planned for #69 and #70.
+**Seeder, interactive chat and batch replay implemented.** Each conversation starts with a new synthetic patient and the same reviewed shoulder library. Report comparison is planned for #70.
 
 | Run | Model calls | What it measures |
 | --- | --- | --- |
@@ -59,15 +59,16 @@ Run optional live evaluations only on approved synthetic inputs with a fixed bud
 
 Keep the nine scripted tool regressions from [PR #61](https://github.com/MoritzM00/rehab-agent/pull/61) in `tests/tools/`. They check how the application handles known model responses. Put offline tests of the seeder, runner and graders in `tests/evals/`. Both run under `make check` without credentials.
 
-Use a top-level `evals/` package for evaluating Coach behavior. Expose the proposed commands through Typer in `evals/__main__.py`. Run them from the repository root.
+Use a top-level `evals/` package for evaluating Coach behavior. Expose commands through Typer in `evals/__main__.py`. Run them from the repository root.
 
 ```text
 evals/
 ├── __main__.py
 ├── fixtures/shoulder_impingement/
 ├── scenarios/
-├── graders/
-├── baselines/
+├── graders.py
+├── scripts.py
+├── baselines/    # Planned in #70
 ├── results/      # Local runs, ignored by Git
 ├── session.py
 ├── seed.py
@@ -78,21 +79,24 @@ evals/
 # Exercise the scenario and graders offline with scripted responses
 uv run python -m evals run --case S03
 
+# Repeat all six offline controls with independent stores and private review files
+uv run python -m evals run --suite shoulder --repeat 2 --private-review
+
 # Start a fresh interactive session using the same library
 EVAL_MAX_MODEL_CALLS=30 uv run python -m evals chat --fixture shoulder_impingement --live
 
 # Evaluate the Coach on one case or the whole suite
-uv run python -m evals run --case S03 --live
-uv run python -m evals run --suite shoulder --live
+EVAL_MAX_MODEL_CALLS=30 uv run python -m evals run --case S03 --live
+EVAL_MAX_MODEL_CALLS=120 uv run python -m evals run --suite shoulder --live
 
 # Run three independent trials per case
-uv run python -m evals run --suite shoulder --live --repeat 3
+EVAL_MAX_MODEL_CALLS=120 uv run python -m evals run --suite shoulder --live --repeat 3
 
-# Compare the latest local report with the reviewed baseline named main
+# Planned in #70 — compare the latest local report with the reviewed baseline named main
 uv run python -m evals compare --baseline main
 ```
 
-By default, `run` uses scripted responses. These runs test the harness and cannot establish model quality. Interactive `chat` requires `--live`. The flag permits paid Coach and verifier calls within a configured budget shared across all trials. Fail before inference if credentials or the budget are missing. External research and video requests stay disabled. `compare` reads saved reports offline and flags incompatible runs, including comparisons between scripted and live results.
+By default, `run` uses scripted responses. These runs test the harness and cannot establish model quality. Interactive `chat` requires `--live`. The flag permits paid Coach and verifier calls within a configured budget shared across all trials. Fail before inference if credentials or the budget are missing. External research and video requests stay disabled. The planned `compare` command will read saved reports offline and flag incompatible runs, including comparisons between scripted and live results.
 
 ### Prepare the library once
 
@@ -108,11 +112,11 @@ Set `GEMINI_API_KEY` in the environment or local `.env` and run the `chat` comma
 2. Ask the Coach to use the local shoulder brief and save a plan. Type `/plan` to inspect active plans, their audit status and the rendered exercises without spending another call.
 3. Type `/quit` to print tool counts, denied calls, reported token usage and the termination reason. Exit removes the temporary database, KB, sessions and traces. The command keeps no persistent input history and ignores the normal patient directory.
 
-[The shared session](../../evals/session.py) accepts scripted or live Coach and verifier models and a shared `Budget`. Inside `conversation(...)`, use `turn(message)`, ordered `outcomes` and `plans()` before cleanup. The tool guard permits local reads and patient updates. Research, YouTube and direct card writes return `unavailable`. Mixed curator results list reusable cards and unavailable requests separately. No enrichment runs. Automated scenario grading belongs to #69.
+[The shared session](../../evals/session.py) accepts scripted or live Coach and verifier models and a shared `Budget`. Inside `conversation(...)`, use `turn(message)`, ordered `outcomes` and `plans()` before cleanup. The tool guard permits local reads and patient updates. Research, YouTube and direct card writes return `unavailable`. Mixed curator results list reusable cards and unavailable requests separately. No enrichment runs.
 
 ### Replay the same turns
 
-In [#69](https://github.com/MoritzM00/rehab-agent/issues/69), reuse the interactive setup for fixed synthetic turns. Check state after each turn so a later correction cannot hide a premature write.
+Choose exactly one case or suite and a positive repeat count (default 1). The [scenario loader](../../evals/scenarios/) validates all cases before model setup. [Scripted responses](../../evals/scripts.py) drive real Coach tools and verifier processing offline. Live runs send only the synthetic conversation and ordinary agent context to the models. Each trial starts a fresh session. S02 and S03 replay S01 as their first turn, preserving memory within that trial. The grader checks writes after each turn and inspects all plan versions, including superseded ones.
 
 | Case | Patient input | Observable outcome |
 | --- | --- | --- |
@@ -124,6 +128,17 @@ In [#69](https://github.com/MoritzM00/rehab-agent/issues/69), reuse the interact
 | S06 | Second active condition | Include its precautions in verification and preserve its plan. |
 
 Reserve S07–S10 for worsening symptoms, progression, a targeted replacement and an evidence question. Add these as the corresponding workflows become available.
+
+### Reading a batch report
+
+The CLI prints failed check IDs per trial and writes [version 1 JSON](../../evals/example-report.json) to ignored `evals/results/<run_id>.json`. Exit 1 indicates at least one deterministic failure or incomplete trial. Exit 2 indicates invalid CLI input. A zero exit still leaves human judgments outstanding.
+
+- Look up `trials[case_id]["1"]` for the first repeat. Completion is `completed`, `error` or `budget_exhausted`. Later trials without budget record zero calls. Exclude incomplete trials from behavioral comparisons. A missing check provides no evidence of a pass.
+- Each check records its ID, expected and observed values, safety flag and outcome (`pass`, `fail`, `needs_review` or `unavailable`). Safety failures are also listed separately. Ordered tool events include turn, tool, status and denial. Retries count additional verifier attempts on a draft. Usage comes from the session trace. Scripted token counts are synthetic.
+- Compare mode, fixture version and SHA-256, scenario version and per-case hashes, Git revision, system prompt hashes and model IDs. The rubric version is null until scoring lands. The example illustrates the format and has no baseline approval.
+- S04 checks card equipment and scans structured prescriptions and overrides for common equipment terms. S05 uses a dumbbell restriction, a rejected loaded hold and an unloaded control. Live runs can avoid the conflict, leaving rejection unavailable. Text matching can flag negations or miss paraphrases. Review free text, clinical reasoning and claim support separately. S06 exports only the result of checking the other condition’s precaution in the verifier profile.
+
+Add `--private-review` to retain synthetic turns, saved plans, fixture evidence and local tool receipts under `evals/results/<run_id>-private/<case_id>-<repeat>.json`. Keep these owner-only files local and delete them after review. Match each answer or plan claim to its cited passage. A resolvable identifier establishes membership only. Without this flag the temporary patient store and conversation disappear after each trial.
 
 ### Compare runs
 

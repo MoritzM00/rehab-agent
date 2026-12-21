@@ -1,14 +1,17 @@
-"""Interactive evaluation with frozen shoulder knowledge."""
+"""Interactive and batch evaluation with frozen shoulder knowledge."""
 
 import json
 import os
 from pathlib import Path
 
 import typer
+from strands.models import Model
 
 from evals.research import run_benchmark
+from evals.runner import run_cases
+from evals.scenarios import select
 from evals.session import Budget, BudgetExhausted, Session, conversation, live_models
-from rehab_agent.config import load_settings
+from rehab_agent.config import Settings, load_settings
 
 app = typer.Typer()
 
@@ -36,20 +39,10 @@ def chat(fixture: str = "shoulder_impingement", live: bool = False) -> None:
         raise typer.BadParameter("Pass --live to enable paid inference")
     if fixture != "shoulder_impingement":
         raise typer.BadParameter("Only shoulder_impingement is available")
-    settings = load_settings()
-    try:
-        limit = int(os.getenv("EVAL_MAX_MODEL_CALLS", ""))
-    except ValueError:
-        limit = 0
-    try:
-        budget = Budget(limit)
-        coach, verifier = live_models(settings)
-    except ValueError as exc:
-        raise typer.BadParameter(str(exc)) from exc
-
+    settings, budget, (coach, verifier) = live_setup()
     typer.echo(
         "Use synthetic data only. Gemini receives prompts, messages, tool results and plan context. "
-        f"Up to {limit} paid Coach and verifier calls. "
+        f"Up to {budget.limit} paid Coach and verifier calls. "
         "/plan shows saved plans. /quit deletes this session."
     )
     with conversation(coach=coach, verifier=verifier, budget=budget, settings=settings) as session:
@@ -92,6 +85,47 @@ def research(
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(rendered + "\n", encoding="utf-8")
     typer.echo(rendered)
+
+
+def live_setup() -> tuple[Settings, Budget, tuple[Model, Model]]:
+    settings = load_settings()
+    try:
+        limit = int(os.getenv("EVAL_MAX_MODEL_CALLS", ""))
+    except ValueError:
+        limit = 0
+    try:
+        return settings, Budget(limit), live_models(settings)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+
+@app.command()
+def run(
+    case: str | None = None,
+    suite: str | None = None,
+    repeat: int = typer.Option(1, min=1),
+    live: bool = False,
+    private_review: bool = False,
+) -> None:
+    """Replay synthetic turns. --live incurs charges. --private-review keeps raw local answers."""
+    try:
+        cases = select(case, suite)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if live:
+        settings, budget, models = live_setup()
+    else:
+        settings, budget, models = None, Budget(100 * len(cases) * repeat), None
+    path, trials = run_cases(cases, repeat, budget, models, settings, private_review)
+    for t in trials:
+        typer.echo(
+            f"{t.case_id}/{t.repeat} {t.completion} failures={len(t.failures)} {' '.join(t.failures)}"
+        )
+    if private_review:
+        typer.echo(f"Private review directory {path.with_suffix('')}-private")
+    typer.echo(path)
+    if any(t.completion != "completed" or t.failures for t in trials):
+        raise typer.Exit(1)
 
 
 if __name__ == "__main__":

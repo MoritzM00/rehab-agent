@@ -28,7 +28,7 @@ Start with the [verification and reliability milestone](https://github.com/Morit
 
 1. [#67 Seed a reviewed shoulder KB](https://github.com/MoritzM00/rehab-agent/issues/67) in isolated storage. Implemented with a [versioned offline fixture](evals/fixtures/shoulder_impingement/README.md).
 2. [#68 Run interactive Coach sessions](https://github.com/MoritzM00/rehab-agent/issues/68) with local evidence and external research disabled. Implemented in [chat](evals/__main__.py).
-3. [#69 Replay and grade synthetic conversations](https://github.com/MoritzM00/rehab-agent/issues/69) against tool events and saved plans.
+3. [#69 Replay and grade synthetic conversations](https://github.com/MoritzM00/rehab-agent/issues/69) against tool events and saved plans. Implemented for S01–S06 in the [batch runner](evals/runner.py).
 4. [#70 Compare baselines and calibrate semantic review](https://github.com/MoritzM00/rehab-agent/issues/70) using human-reviewed controls.
 
 ### [Researcher evidence discovery and full-text access](https://github.com/MoritzM00/rehab-agent/milestone/2) · in progress
