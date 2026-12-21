@@ -156,6 +156,7 @@ def run_exercise_curator(
     stage_llm: StageLLMCallable | None = None,
     parent_trace_hook: SimpleTraceHook | None = None,
     cancel_signal: threading.Event | None = None,
+    reuse_only: bool = False,
 ) -> str:
     """Execute the 3-stage Exercise Card Curator pipeline and return compact JSON tool output."""
     effective_cancel = (
@@ -216,7 +217,7 @@ def run_exercise_curator(
                         req,
                         existing,
                         citations,
-                        search_demos=include_videos and bool(active_yt.api_key),
+                        search_demos=include_videos and (reuse_only or bool(active_yt.api_key)),
                     ):
                         reused_receipts.append(_compact_card_receipt(existing, action="reused"))
                         continue
@@ -224,10 +225,22 @@ def run_exercise_curator(
                     citations = list(dict.fromkeys([*linked_citations(existing), *citations]))
                 citations_by_name[req.name.lower()] = citations
                 to_curate.append(req)
-                candidates_by_name[req.name.lower()] = collect_cached_video_candidates(db, req)
+                if not reuse_only:
+                    candidates_by_name[req.name.lower()] = collect_cached_video_candidates(db, req)
 
             st.result_preview = json.dumps(
                 {"reused": len(reused_receipts), "to_curate": len(to_curate)}
+            )
+
+        if reuse_only and (to_curate or warnings):
+            return tool_json(
+                "unavailable",
+                reason="Frozen library cannot create or refresh cards.",
+                unavailable=[req.name for req in to_curate],
+                cards=reused_receipts,
+                reused_count=len(reused_receipts),
+                curated_count=0,
+                warnings=warnings,
             )
 
         # Short-circuit if every requested exercise card is already complete in SQLite!

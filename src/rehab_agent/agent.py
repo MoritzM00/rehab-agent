@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from functools import partial
 
 from rich.console import Console
 from strands import Agent
+from strands.hooks.registry import HookProvider
+from strands.models import Model
 from strands.models.gemini import GeminiModel
 from strands.session.file_session_manager import FileSessionManager
 from strands.tools.decorator import DecoratedFunctionTool
@@ -24,11 +29,22 @@ from rehab_agent.tools import (
     create_youtube_tools,
 )
 from rehab_agent.tools.plan_verifier.repair import PlanRepairs
+from rehab_agent.tools.research.pipeline.llm import StageLLMCallable
 from rehab_agent.tracing import SimpleTraceHook
+
+
+@dataclass(frozen=True)
+class FrozenSession:
+    model: Model
+    verifier: StageLLMCallable
+    kb: TopicKnowledgeBase
+    now: datetime
+    guard: HookProvider
 
 
 def create_rehab_agent(
     *,
+    frozen: FrozenSession | None = None,
     settings: Settings,
     db: RehabDatabase,
     session_id: str,
@@ -37,19 +53,23 @@ def create_rehab_agent(
     callback_handler: Callable[..., object] | None = None,
 ) -> tuple[Agent, SimpleTraceHook]:
     """Create a configured Strands Agent backed by Gemini and local storage."""
-    if not settings.gemini_api_key:
+    if frozen is None and not settings.gemini_api_key:
         raise ValueError(
             "GEMINI_API_KEY is missing. Copy .env.example to .env and add your Google AI Studio key."
         )
 
     settings.ensure_dirs()
 
-    model = GeminiModel(
-        client_args={"api_key": settings.gemini_api_key},
-        model_id=settings.gemini_model_id,
-        params={
-            "temperature": 0.3,
-        },
+    model = (
+        frozen.model
+        if frozen
+        else GeminiModel(
+            client_args={"api_key": settings.gemini_api_key},
+            model_id=settings.gemini_model_id,
+            params={
+                "temperature": 0.3,
+            },
+        )
     )
 
     session_manager = FileSessionManager(
@@ -65,19 +85,21 @@ def create_rehab_agent(
         secrets=(settings.gemini_api_key, settings.youtube_api_key, settings.ncbi_email),
     )
 
-    kb = TopicKnowledgeBase(db, settings.kb_dir)
+    kb = frozen.kb if frozen else TopicKnowledgeBase(db, settings.kb_dir)
 
     repairs = PlanRepairs()
     tools: Sequence[DecoratedFunctionTool[..., str]] = (
         *create_memory_tools(
             db,
             repairs=repairs,
+            stage_llm=frozen.verifier if frozen else None,
             settings=settings,
             parent_trace_hook=trace_hook,
         ),
-        *create_kb_tools(kb, read_only=True),
+        *create_kb_tools(kb, read_only=True, now=frozen.now if frozen else None),
         *create_exercise_tools(db),
         *create_curator_tool(
+            reuse_only=frozen is not None,
             settings=settings,
             db=db,
             parent_trace_hook=trace_hook,
@@ -96,7 +118,8 @@ def create_rehab_agent(
         ),
     )
 
-    agent = Agent(
+    build = partial(Agent, retry_strategy=None) if frozen else Agent
+    agent = build(
         model=model,
         tools=list(tools),
         system_prompt=SYSTEM_PROMPT,
@@ -104,7 +127,7 @@ def create_rehab_agent(
         conversation_manager=TurnCompactingConversationManager(),
         agent_id="rehab_agent",
         name="Rehab Agent",
-        hooks=[trace_hook, repairs],
+        hooks=[trace_hook, repairs, *([frozen.guard] if frozen else [])],
         # Default to None to suppress raw stdout streaming; CLI passes a Rich Live handler.
         callback_handler=callback_handler,
     )
