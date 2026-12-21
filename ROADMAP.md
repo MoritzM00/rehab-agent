@@ -10,7 +10,7 @@ Start with the [verification and reliability milestone](https://github.com/Morit
 | --- | --- | --- |
 | 1. Reliability | [Verification and reliable plan saves](docs/design/01-verification.md) and [Exercise card reuse and evidence](docs/design/02-exercise-curator.md) | Card reuse and audit context can proceed independently after #51 |
 | 2. Planning | [Structured plans and revisions](docs/design/03-plan-building.md) | Start with backward-compatible prescriptions, then phase criteria and diffs |
-| 3. Evidence | [Research and claim attribution](docs/design/04-researcher.md) | Study extraction can proceed alongside planning. Claim review needs passage links |
+| 3. Evidence | [Research and claim attribution](docs/design/04-researcher.md) | [Researcher milestone](https://github.com/MoritzM00/rehab-agent/milestone/2) starts with retrieval baselines. Claim review needs passage links |
 | 4. Follow-up | [Workout tracking and adaptive follow-up](docs/design/05-adaptive-rehab.md) | Session logs need stable prescription IDs. Activation needs verified snapshots |
 | All milestones | [Offline evaluations and release checks](docs/design/06-evaluations.md) | Scripted audit and refresh cases implemented. Extend coverage in each feature PR |
 
@@ -30,6 +30,20 @@ Start with the [verification and reliability milestone](https://github.com/Morit
 2. [#68 Run interactive Coach sessions](https://github.com/MoritzM00/rehab-agent/issues/68) with local evidence and external research disabled. Implemented in [chat](evals/__main__.py).
 3. [#69 Replay and grade synthetic conversations](https://github.com/MoritzM00/rehab-agent/issues/69) against tool events and saved plans.
 4. [#70 Compare baselines and calibrate semantic review](https://github.com/MoritzM00/rehab-agent/issues/70) using human-reviewed controls.
+
+### [Researcher evidence discovery and full-text access](https://github.com/MoritzM00/rehab-agent/milestone/2) · planned
+
+Start with [the Researcher design](docs/design/04-researcher.md#evidence-discovery-and-full-text-access) and [evaluation protocol](docs/design/06-evaluations.md#researcher-evaluations). This work can proceed alongside #68–70. Coach evaluations continue to use frozen knowledge.
+
+| Issue | Deliverable | Prerequisite |
+| --- | --- | --- |
+| [#73](https://github.com/MoritzM00/rehab-agent/issues/73) | Measure where relevant papers disappear and which claims have support | Start here |
+| [#74](https://github.com/MoritzM00/rehab-agent/issues/74) | Expand clinical terms and reserve a PubMed guideline search | #73 |
+| [#75](https://github.com/MoritzM00/rehab-agent/issues/75) | Merge paper identities and rank for relevance before triage | #73 |
+| [#76](https://github.com/MoritzM00/rehab-agent/issues/76) | Assess PEDro and Cochrane coverage and access terms | Start now, compare on #73 |
+| [#77](https://github.com/MoritzM00/rehab-agent/issues/77) | Retrieve eligible Europe PMC text and assess Unpaywall overlap | #75 |
+| [#78](https://github.com/MoritzM00/rehab-agent/issues/78) | Pilot OpenAlex when PubMed leaves a gap | #74 and #75 |
+| [#79](https://github.com/MoritzM00/rehab-agent/issues/79) | Compare runs, audit attribution and decide which changes to adopt | Results or documented deferrals from #73–78 |
 
 ---
 
