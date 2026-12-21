@@ -21,6 +21,7 @@ from rehab_agent.tools.research.pipeline.models import (
     CandidatePaper,
     CandidateVideo,
     PipelineDiagnostics,
+    PlannedPubMedQuery,
     SearchQueryHit,
     SearchStageResult,
     canonical_paper_citation,
@@ -28,6 +29,10 @@ from rehab_agent.tools.research.pipeline.models import (
     format_task_error,
     paper_evidence_rank,
     parse_pub_year,
+)
+from rehab_agent.tools.research.pipeline.queries import (
+    MAX_PUBMED_QUERIES,
+    deduplicate_planned_queries,
 )
 
 
@@ -44,6 +49,7 @@ def run_candidate_search(
     cancel_signal: threading.Event | None = None,
     secrets: Sequence[str | None] = (),
     diagnostics: PipelineDiagnostics | None = None,
+    planned_pubmed_queries: Sequence[PlannedPubMedQuery] | None = None,
 ) -> SearchStageResult:
     """Stage 2: Concurrently search PubMed, trusted YouTube channels, and verify user refs."""
     check_cancel_signal(cancel_signal, "Research cancelled by user.")
@@ -63,6 +69,7 @@ def run_candidate_search(
         preloaded_full_text: str | None = None,
         provider: str = "pubmed",
         query: str = "",
+        query_role: str = "",
     ) -> str:
         cit = canonical_paper_citation(paper)
         if not cit:
@@ -76,6 +83,7 @@ def run_candidate_search(
                     query=query,
                     citation=cit,
                     was_duplicate=existing is not None,
+                    query_role=query_role,
                 )
             )
         if existing is not None:
@@ -85,6 +93,8 @@ def run_candidate_search(
                 existing.has_pmc_full_text = True
             if preloaded_full_text and not existing.preloaded_full_text:
                 existing.preloaded_full_text = preloaded_full_text
+            if query_role and query_role not in existing.query_roles:
+                existing.query_roles.append(query_role)
             if not existing.paper.get("abstract") and paper.get("abstract"):
                 existing.paper = paper
                 existing.abstract_note = _detect_abstract_note(paper)
@@ -99,6 +109,7 @@ def run_candidate_search(
             evidence_rank=paper_evidence_rank(paper),
             year_int=parse_pub_year(paper.get("pub_year")),
             preloaded_full_text=preloaded_full_text,
+            query_roles=[query_role] if query_role else [],
         )
         return cit
 
@@ -112,11 +123,23 @@ def run_candidate_search(
             return
         videos_by_cit[video.citation] = video
 
-    def _search_pubmed_task(query: str) -> tuple[str, object]:
+    active_pubmed_queries = deduplicate_planned_queries(
+        planned_pubmed_queries
+        if planned_pubmed_queries is not None
+        else [PlannedPubMedQuery(query=q, role="question") for q in pubmed_queries],
+        max_queries=MAX_PUBMED_QUERIES,
+    )
+
+    def _search_pubmed_task(planned: PlannedPubMedQuery) -> tuple[str, object]:
         check_cancel_signal(cancel_signal, "Research cancelled by user.")
+        if planned.role == "guideline":
+            return (
+                "pubmed_search",
+                lit_client.search_pubmed(planned.query, max_results=5, evidence_filter="guideline"),
+            )
         return (
             "pubmed_search",
-            lit_client.search_pubmed(query, max_results=5, prioritize_reviews=True),
+            lit_client.search_pubmed(planned.query, max_results=5, prioritize_reviews=True),
         )
 
     def _search_youtube_task() -> tuple[str, object]:
@@ -147,33 +170,37 @@ def run_candidate_search(
             yt_client.get_video(ref, include_transcript=False, verify_citations=True),
         )
 
-    futures: dict[Future[tuple[str, object]], tuple[str, str]] = {}
+    futures: dict[Future[tuple[str, object]], tuple[str, str, str]] = {}
     executor = ThreadPoolExecutor(max_workers=4)
     cancelled = False
     try:
-        for query in pubmed_queries:
-            futures[executor.submit(_search_pubmed_task, query)] = (
-                f"PubMed search '{query}'",
-                query,
+        for planned in active_pubmed_queries:
+            futures[executor.submit(_search_pubmed_task, planned)] = (
+                f"PubMed {planned.role} search '{planned.query}'",
+                planned.query,
+                planned.role,
             )
         if yt_client.api_key and youtube_query.strip():
             futures[executor.submit(_search_youtube_task)] = (
                 f"YouTube search '{youtube_query}'",
                 youtube_query,
+                "youtube",
             )
         for id_type, ref in user_paper_refs:
             futures[executor.submit(_fetch_user_paper_task, id_type, ref)] = (
                 f"paper ref '{ref}'",
                 ref,
+                "user_ref",
             )
         for ref in user_video_refs:
             futures[executor.submit(_fetch_user_video_task, ref)] = (
                 f"video ref '{ref}'",
                 ref,
+                "user_ref",
             )
 
         for fut in as_completed(futures):
-            label, task_query = futures[fut]
+            label, task_query, task_role = futures[fut]
             try:
                 kind, payload = fut.result()
             except OperationCancelledError:
@@ -196,7 +223,9 @@ def run_candidate_search(
                 if isinstance(raw_papers, list):
                     for paper in raw_papers:
                         if isinstance(paper, dict):
-                            _add_paper(paper, provider="pubmed", query=task_query)
+                            _add_paper(
+                                paper, provider="pubmed", query=task_query, query_role=task_role
+                            )
             elif kind == "youtube_search" and isinstance(payload, Mapping):
                 raw_videos = payload.get("videos")
                 if isinstance(raw_videos, list):
@@ -209,7 +238,11 @@ def run_candidate_search(
                 _, paper_rec = payload
                 if isinstance(paper_rec, dict):
                     cit = _add_paper(
-                        paper_rec, is_user_ref=True, provider="user_ref", query=task_query
+                        paper_rec,
+                        is_user_ref=True,
+                        provider="user_ref",
+                        query=task_query,
+                        query_role="user_ref",
                     )
                     if cit and cit not in user_paper_citations:
                         user_paper_citations.append(cit)
@@ -225,6 +258,7 @@ def run_candidate_search(
                         preloaded_full_text=ft_text or None,
                         provider="user_ref",
                         query=task_query,
+                        query_role="user_ref",
                     )
                     if cit and cit not in user_paper_citations:
                         user_paper_citations.append(cit)
@@ -267,7 +301,12 @@ def run_candidate_search(
             elif entity_id.startswith("doi:"):
                 cached_paper = lit_client.db.get_cached_paper(doi=entity_id[4:])
             if cached_paper is not None:
-                _add_paper(cached_paper, provider="local_cache", query=local_query)
+                _add_paper(
+                    cached_paper,
+                    provider="local_cache",
+                    query=local_query,
+                    query_role="local_cache",
+                )
 
     ranked_papers = sorted(
         papers_by_cit.values(),

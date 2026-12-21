@@ -181,3 +181,95 @@ def test_evals_cli_research_command(tmp_path: Path) -> None:
     parsed = json.loads(out_file.read_text(encoding="utf-8"))
     assert parsed["mode"] == "scripted"
     assert parsed["aggregate"]["recall_at_5"] == {"numerator": 4, "denominator": 6, "value": 0.6667}
+
+
+def test_expanded_guideline_search_improves_shoulder_recall_without_regressions() -> None:
+    dataset = load_dataset()
+    baseline = run_benchmark(dataset)
+    base_by_id = {c.case_id: c for c in baseline.cases}
+
+    # R01 (#74): dedicated guideline query surfaces PMID:40165544 alongside reviews,
+    # rejects newer unrelated arthroplasty guideline PMID:39990001, at equal HTTP calls.
+    r01 = next(c for c in dataset.cases if c.case_id == "R01-shoulder-impingement")
+    r01_expanded = r01.scripted.model_copy(
+        update={
+            "supplied_condition": "shoulder impingement",
+            "related_terms": ["subacromial pain", "rotator cuff tendinopathy"],
+            "guideline_query": '"shoulder impingement" OR "subacromial pain" OR "rotator cuff tendinopathy"',
+            "question_query": "shoulder impingement exercise loading",
+            "guideline_hits_by_query": {
+                '"shoulder impingement" OR "subacromial pain" OR "rotator cuff tendinopathy"': [
+                    "40165544",
+                    "39990001",
+                ]
+            },
+            "search_hits_by_query": {
+                "shoulder impingement exercise loading": ["28630217", "22507359"],
+            },
+            "selected_papers": ["PMID:40165544", "PMID:28630217", "PMID:22507359"],
+            "synthesis_body_md": (
+                "The 2025 rotator cuff clinical practice guideline covers nonsurgical "
+                "rehabilitation scope without specifying exercise dosing in the abstract "
+                "[PMID:40165544]. Progressive exercise reduces pain and improves function "
+                "in adults with shoulder impingement [PMID:28630217] [PMID:22507359]."
+            ),
+        }
+    )
+    assert "40165544" not in r01_expanded.guideline_query
+    assert "40165544" not in r01_expanded.question_query
+    r01_report = evaluate_case(r01, scripted_override=r01_expanded)
+    assert r01_report.recall_at_5.numerator == 2 and r01_report.recall_at_5.denominator == 2
+    assert (
+        r01_report.recall_at_5.numerator
+        > base_by_id["R01-shoulder-impingement"].recall_at_5.numerator
+    )
+    assert "PMID:39990001" in r01_report.returned_ids
+    assert "PMID:39990001" not in r01_report.shortlisted_ids
+    assert r01_report.http_calls == base_by_id["R01-shoulder-impingement"].http_calls
+    assert r01_report.claim_support.numerator == 2 and r01_report.claim_support.denominator == 2
+
+    # R03 (non-shoulder control): no regression and unrelated plantar fasciitis guideline rejected.
+    r03 = next(c for c in dataset.cases if c.case_id == "R03-achilles-control")
+    r03_expanded = r03.scripted.model_copy(
+        update={
+            "supplied_condition": "midportion Achilles tendinopathy",
+            "related_terms": [],
+            "guideline_query": "midportion Achilles tendinopathy",
+            "question_query": "Achilles tendinopathy calf loading",
+            "guideline_hits_by_query": {
+                "midportion Achilles tendinopathy": ["39990199", "39990101"],
+            },
+            "search_hits_by_query": {
+                "Achilles tendinopathy calf loading": ["39990101", "39990102"],
+            },
+        }
+    )
+    r03_report = evaluate_case(r03, scripted_override=r03_expanded)
+    assert r03_report.recall_at_5 == base_by_id["R03-achilles-control"].recall_at_5
+    assert r03_report.http_calls == base_by_id["R03-achilles-control"].http_calls
+    assert "PMID:39990199" not in r03_report.shortlisted_ids
+
+    # No-guideline fallback: when guideline filter returns 0 hits, broad fallback preserves reviews.
+    r01_no_guideline = r01.scripted.model_copy(
+        update={
+            "supplied_condition": "shoulder impingement",
+            "related_terms": ["subacromial pain"],
+            "guideline_query": '"shoulder impingement" OR "subacromial pain"',
+            "question_query": "shoulder impingement exercise",
+            "guideline_hits_by_query": {
+                '"shoulder impingement" OR "subacromial pain"': [],
+            },
+            "search_hits_by_query": {
+                '"shoulder impingement" OR "subacromial pain"': ["28630217", "22507359"],
+                "shoulder impingement exercise": ["28630217", "22507359"],
+            },
+            "selected_papers": ["PMID:28630217", "PMID:22507359"],
+        }
+    )
+    no_gl_report = evaluate_case(r01, scripted_override=r01_no_guideline)
+    assert "PMID:28630217" in no_gl_report.returned_ids
+    assert "PMID:22507359" in no_gl_report.returned_ids
+    traces = {t.citation: t.first_loss for t in no_gl_report.target_traces}
+    assert traces["PMID:40165544"] == "provider_absent"
+    assert traces["PMID:28630217"] == "cited"
+    assert no_gl_report.http_calls == 5

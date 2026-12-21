@@ -13,6 +13,19 @@ from rehab_agent.tools.research.pipeline.models import (
     SynthesisOutput,
     TriageSelection,
 )
+from rehab_agent.tools.research.pipeline.queries import (
+    DEFAULT_YOUTUBE_CHANNELS,
+    MAX_PREFERRED_CHANNELS,
+    MAX_PUBMED_QUERIES,
+    deduplicate_planned_queries,
+    default_query_plan,
+    expand_related_clinical_terms,
+    query_equivalence_key,
+    sanitize_pubmed_query,
+)
+from rehab_agent.tools.research.pipeline.queries import (
+    parse_query_plan as _parse_query_plan_impl,
+)
 from rehab_agent.utils.identifiers import (
     extract_citations_from_text,
     format_canonical_citation,
@@ -20,11 +33,27 @@ from rehab_agent.utils.identifiers import (
     parse_source_identifier,
 )
 
-MAX_PUBMED_QUERIES = 2
 MAX_SELECTED_PAPERS = 4
 MAX_FULL_TEXT_PAPERS = 2
-MAX_PREFERRED_CHANNELS = 4
-DEFAULT_YOUTUBE_CHANNELS: tuple[str, ...] = ("E3 Rehab",)
+
+__all__ = [
+    "DEFAULT_YOUTUBE_CHANNELS",
+    "MAX_FULL_TEXT_PAPERS",
+    "MAX_PREFERRED_CHANNELS",
+    "MAX_PUBMED_QUERIES",
+    "MAX_SELECTED_PAPERS",
+    "deduplicate_planned_queries",
+    "default_query_plan",
+    "default_triage_selection",
+    "expand_related_clinical_terms",
+    "extract_json_object",
+    "parse_query_plan",
+    "parse_synthesis_output",
+    "parse_triage_selection",
+    "query_equivalence_key",
+    "sanitize_pubmed_query",
+    "sanitize_synthesis_citations",
+]
 
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*\n?(.*?)\n?\s*```", re.DOTALL | re.IGNORECASE)
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(((?:https?://)?[^)\s]+)\)")
@@ -73,69 +102,18 @@ def extract_json_object(raw: str) -> dict[str, object] | None:
     return None
 
 
-def default_query_plan(topic: str) -> QueryPlan:
-    """Deterministic fallback query plan when Stage 1 JSON parsing fails."""
-    clean = " ".join(topic.strip().split())
-    return QueryPlan(
-        pubmed_queries=[f"{clean} exercise", f"{clean} rehabilitation"],
-        youtube_query=f"{clean} rehab",
-        preferred_youtube_channels=list(DEFAULT_YOUTUBE_CHANNELS),
-        used_fallback=True,
-    )
-
-
-def parse_query_plan(raw_text: str, *, topic: str) -> QueryPlan:
+def parse_query_plan(
+    raw_text: str,
+    *,
+    topic: str,
+    clinical_questions: str = "",
+) -> QueryPlan:
     """Parse and clamp Stage 1 LLM output, falling back deterministically on failure."""
-    fallback = default_query_plan(topic)
-    data = extract_json_object(raw_text)
-    if data is None:
-        return fallback
-
-    raw_queries = data.get("pubmed_queries")
-    pubmed_queries: list[str] = []
-    seen_q: set[str] = set()
-    if isinstance(raw_queries, list):
-        for item in raw_queries:
-            if not isinstance(item, str):
-                continue
-            q = " ".join(item.strip().split())[:80]
-            if q and q.lower() not in seen_q:
-                seen_q.add(q.lower())
-                pubmed_queries.append(q)
-            if len(pubmed_queries) >= MAX_PUBMED_QUERIES:
-                break
-
-    if not pubmed_queries:
-        return fallback
-
-    raw_yt = data.get("youtube_query")
-    youtube_query = (
-        " ".join(raw_yt.strip().split())[:80]
-        if isinstance(raw_yt, str) and raw_yt.strip()
-        else fallback.youtube_query
-    )
-
-    raw_channels = data.get("preferred_youtube_channels")
-    channels: list[str] = []
-    seen_ch: set[str] = set()
-    if isinstance(raw_channels, list):
-        for ch in raw_channels:
-            if not isinstance(ch, str):
-                continue
-            clean_ch = ch.strip()
-            if clean_ch and clean_ch.lower() not in seen_ch:
-                seen_ch.add(clean_ch.lower())
-                channels.append(clean_ch)
-            if len(channels) >= MAX_PREFERRED_CHANNELS:
-                break
-    if not channels:
-        channels = list(DEFAULT_YOUTUBE_CHANNELS)
-
-    return QueryPlan(
-        pubmed_queries=pubmed_queries,
-        youtube_query=youtube_query,
-        preferred_youtube_channels=channels,
-        used_fallback=False,
+    return _parse_query_plan_impl(
+        raw_text,
+        topic=topic,
+        clinical_questions=clinical_questions,
+        extract_json=extract_json_object,
     )
 
 
