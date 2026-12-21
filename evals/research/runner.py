@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -145,13 +146,15 @@ def evaluate_case(
     articles = {p.pmid: _make_pubmed_article_xml(p) for p in papers}
     pmc_bodies = {p.pmcid: p.pmc_body for p in papers if p.pmcid and p.pmc_body}
     http_calls = 0
+    http_lock = threading.Lock()
 
     def handler(req: httpx.Request) -> httpx.Response:
         nonlocal http_calls
-        http_calls += 1
+        with http_lock:
+            http_calls += 1
         if "esearch.fcgi" in str(req.url):
             term = req.url.params.get("term", "")
-            if GUIDELINE_FILTER in term and scripted.guideline_hits_by_query:
+            if GUIDELINE_FILTER in term:
                 pmids = _match_search_hits(term, scripted.guideline_hits_by_query)
             else:
                 pmids = _match_search_hits(term, scripted.search_hits_by_query)

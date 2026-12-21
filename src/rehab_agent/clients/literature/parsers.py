@@ -308,6 +308,7 @@ HIGH_EVIDENCE_FILTER = (
 )
 GUIDELINE_FILTER = (
     '("Practice Guideline"[pt] OR "Guideline"[pt] OR '
-    '"clinical practice guideline"[ti] OR "practice guideline"[ti] OR "guideline"[ti])'
+    '"clinical practice guideline"[ti] OR "practice guideline"[ti] OR '
+    '"guideline"[ti] OR "guidelines"[ti])'
 )
 EvidenceFilterMode = Literal["high_evidence", "guideline", "none"]

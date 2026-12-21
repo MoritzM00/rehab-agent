@@ -46,7 +46,7 @@ _EMBEDDED_ID_RE = re.compile(
     r"(?:\b(?:pmid|pmcid|doi)\s*[:#]?\s*[^\s)\]]+"
     r"|\b10\.\d{4,9}/[^\s)\]]+"
     r"|\bpmc\d{4,}\b"
-    r"|\b\d{7,9}\s*\[(?:pmid|uid|aid)\])",
+    r"|\b\d{7,9}\s*(?:\[(?:pmid|uid|aid)\])?)",
     re.IGNORECASE,
 )
 _PUBMED_FIELD_TAG_RE = re.compile(r"\[(?:pt|publication type|ti|tiab|mesh|mh)\]", re.IGNORECASE)
@@ -78,11 +78,18 @@ def sanitize_pubmed_query(raw: str) -> str:
     cleaned = _EMBEDDED_ID_RE.sub(" ", raw)
     cleaned = _PUBMED_FIELD_TAG_RE.sub(" ", cleaned)
     cleaned = _clean_phrase(cleaned, max_chars=MAX_QUERY_CHARS)
-    # Remove dangling boolean operators left behind after stripping tokens.
-    cleaned = re.sub(r"^(?:AND|OR|NOT)\b\s*", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\s*\b(?:AND|OR|NOT)$", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\(\s*\)", "", cleaned)
-    return _clean_phrase(cleaned, max_chars=MAX_QUERY_CHARS)
+    # Collapse doubled/dangling boolean operators left behind after stripping tokens.
+    while True:
+        updated = re.sub(
+            r"\b(AND|OR|NOT)(?:\s+(?:AND|OR|NOT))+\b", r"\1", cleaned, flags=re.IGNORECASE
+        )
+        updated = re.sub(r"^(?:AND|OR|NOT)\b\s*", "", updated, flags=re.IGNORECASE)
+        updated = re.sub(r"\s*\b(?:AND|OR|NOT)$", "", updated, flags=re.IGNORECASE)
+        updated = re.sub(r"\(\s*\)", "", updated)
+        updated = _clean_phrase(updated, max_chars=MAX_QUERY_CHARS)
+        if updated == cleaned:
+            return updated
+        cleaned = updated
 
 
 def query_equivalence_key(query: str) -> str:
@@ -94,9 +101,11 @@ def query_equivalence_key(query: str) -> str:
         return ""
     if " or " in lowered and " and " not in lowered and " not " not in lowered:
         clauses = sorted(
-            " ".join(sorted(re.findall(r"[a-z0-9]+", part)))
-            for part in re.split(r"\bor\b", lowered)
-            if part.strip()
+            {
+                " ".join(sorted(re.findall(r"[a-z0-9]+", part)))
+                for part in re.split(r"\s+or\s+", lowered)
+                if part.strip()
+            }
         )
         return " | ".join(clauses)
     if " and " not in lowered and " or " not in lowered and " not " not in lowered:
@@ -112,7 +121,7 @@ def expand_related_clinical_terms(condition: str) -> list[str]:
     related: list[str] = []
     seen: set[str] = {norm}
     for group in _RELATED_CONCEPT_GROUPS:
-        if any(term in norm or norm in term for term in group):
+        if any(term in norm for term in group):
             for term in group:
                 key = term.lower()
                 if key not in seen and key not in norm:
@@ -149,18 +158,21 @@ def _build_guideline_query(condition: str, related_terms: Sequence[str]) -> str:
     unique_terms: list[str] = []
     seen: set[str] = set()
     for term in terms:
-        clean = sanitize_pubmed_query(term)
+        clean = sanitize_pubmed_query(term).replace('"', "").strip()
         if clean and clean.lower() not in seen:
             seen.add(clean.lower())
             unique_terms.append(clean)
     if not unique_terms:
         return ""
     if len(unique_terms) == 1:
-        return unique_terms[0]
-    joined = " OR ".join(f'"{t}"' for t in unique_terms)
-    if len(joined) <= MAX_QUERY_CHARS:
-        return joined
-    return " OR ".join(f'"{t}"' for t in unique_terms[:2])[:MAX_QUERY_CHARS]
+        return unique_terms[0][:MAX_QUERY_CHARS]
+    selected: list[str] = []
+    for term in unique_terms:
+        quoted = f'"{term}"'
+        candidate = " OR ".join([*selected, quoted])
+        if len(candidate) <= MAX_QUERY_CHARS:
+            selected.append(quoted)
+    return " OR ".join(selected) if selected else unique_terms[0][:MAX_QUERY_CHARS]
 
 
 def _build_question_query(condition: str, clinical_questions: str) -> str:
@@ -223,10 +235,8 @@ def parse_query_plan(
 
     raw_cond = data.get("supplied_condition")
     supplied_condition = (
-        sanitize_pubmed_query(raw_cond)
-        if isinstance(raw_cond, str) and raw_cond.strip()
-        else fallback.supplied_condition
-    )
+        sanitize_pubmed_query(raw_cond) if isinstance(raw_cond, str) else ""
+    ) or fallback.supplied_condition
 
     raw_related = data.get("related_terms")
     related_terms: list[str] = []

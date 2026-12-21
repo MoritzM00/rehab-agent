@@ -125,7 +125,7 @@ def run_candidate_search(
 
     active_pubmed_queries = deduplicate_planned_queries(
         planned_pubmed_queries
-        if planned_pubmed_queries is not None
+        if planned_pubmed_queries
         else [PlannedPubMedQuery(query=q, role="question") for q in pubmed_queries],
         max_queries=MAX_PUBMED_QUERIES,
     )
