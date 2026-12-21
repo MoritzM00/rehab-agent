@@ -10,7 +10,7 @@ from rehab_agent.tools.research.pipeline.queries import expand_related_clinical_
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _NEGATED_CLAUSE_RE = re.compile(
-    r"\b(?:rather than|instead of|not for|excluding|as opposed to|versus|vs\.?)\b[^.;:\n]*",
+    r"\b(?:rather than|instead of|not for|excluding|as opposed to)\b[^.;:\n]*",
     re.IGNORECASE,
 )
 
@@ -112,6 +112,10 @@ def compute_passage_score(cand: CandidatePaper) -> int:
     return 0
 
 
+def _contains_phrase(text_norm: str, phrase: str) -> bool:
+    return bool(phrase) and f" {phrase} " in f" {text_norm} "
+
+
 def _score_relevance(
     cand: CandidatePaper,
     *,
@@ -128,15 +132,16 @@ def _score_relevance(
     title_raw = str(cand.paper.get("title") or "")
     abstract_raw = str(cand.paper.get("abstract") or "")
     title_norm = _normalize_phrase(title_raw)
-    abstract_pos_norm = _normalize_phrase(_strip_negated_clauses(abstract_raw))
+    abstract_pos_text = _strip_negated_clauses(abstract_raw)
+    abstract_pos_norm = _normalize_phrase(abstract_pos_text)
     title_tokens = _tokenize(title_raw)
-    abstract_pos_tokens = _tokenize(_strip_negated_clauses(abstract_raw))
+    abstract_pos_tokens = _tokenize(abstract_pos_text)
     combined_tokens = title_tokens | abstract_pos_tokens
 
     condition_fit = 0
-    if any(phrase and phrase in title_norm for phrase in primary_phrases):
+    if any(_contains_phrase(title_norm, phrase) for phrase in primary_phrases):
         condition_fit = 4
-    elif any(phrase and phrase in title_norm for phrase in related_phrases):
+    elif any(_contains_phrase(title_norm, phrase) for phrase in related_phrases):
         condition_fit = 3
     elif primary_tokens:
         title_hits = len(primary_tokens & title_tokens)
@@ -148,7 +153,8 @@ def _score_relevance(
             condition_fit = 2
 
     if condition_fit < 2 and any(
-        phrase and phrase in abstract_pos_norm for phrase in (*primary_phrases, *related_phrases)
+        _contains_phrase(abstract_pos_norm, phrase)
+        for phrase in (*primary_phrases, *related_phrases)
     ):
         condition_fit = max(condition_fit, 2)
 
@@ -156,14 +162,20 @@ def _score_relevance(
     question_fit = 2 if question_hits >= 2 else (1 if question_hits == 1 else 0)
 
     # Penalize surgical/arthroplasty populations when the clinical query does not ask for them.
-    paper_all_tokens = set(_TOKEN_RE.findall(f"{title_raw} {abstract_raw}".lower()))
-    has_unrequested_surgical = bool(
-        (paper_all_tokens & _SURGICAL_MISMATCH_TERMS) - query_surgical_terms
-    )
+    title_all_tokens = set(_TOKEN_RE.findall(title_raw.lower()))
+    abstract_pos_all_tokens = set(_TOKEN_RE.findall(abstract_pos_text.lower()))
     title_is_nonsurgical = any(
-        cue in title_norm for cue in ("nonsurgical", "non surgical", "conservative")
+        _contains_phrase(title_norm, cue) for cue in ("nonsurgical", "non surgical", "conservative")
     )
-    if has_unrequested_surgical and not title_is_nonsurgical:
+    title_has_unrequested_surgical = bool(
+        (title_all_tokens & _SURGICAL_MISMATCH_TERMS) - query_surgical_terms
+    )
+    abstract_has_unrequested_surgical = bool(
+        (abstract_pos_all_tokens & _SURGICAL_MISMATCH_TERMS) - query_surgical_terms
+    )
+    if not title_is_nonsurgical and (
+        title_has_unrequested_surgical or (abstract_has_unrequested_surgical and condition_fit < 3)
+    ):
         condition_fit = max(0, condition_fit - 2)
         if condition_fit == 0:
             question_fit = 0

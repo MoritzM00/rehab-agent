@@ -57,7 +57,6 @@ def run_candidate_search(
 
     raw_paper_observations: list[RawPaperObservation] = []
     videos_by_cit: dict[str, CandidateVideo] = {}
-    user_video_citations: list[str] = []
     auto_verified: dict[str, dict[str, str]] = {}
     warnings: list[str] = []
     youtube_skipped = not bool(yt_client.api_key)
@@ -233,8 +232,6 @@ def run_candidate_search(
                     cand_v = coerce_candidate_video(vid_obj, is_user_ref=True)
                     if cand_v is not None:
                         _add_video(cand_v)
-                        if cand_v.citation not in user_video_citations:
-                            user_video_citations.append(cand_v.citation)
                     raw_ver = vid_obj.get("verified_citations")
                     if isinstance(raw_ver, list):
                         for entry in raw_ver:
@@ -282,6 +279,7 @@ def run_candidate_search(
         diagnostics=diagnostics,
     )
     warnings.extend(reconcile_warnings)
+    warnings = sorted(dict.fromkeys(warnings))
     user_paper_citations = [c.citation for c in ranked_papers if c.is_user_ref]
     ranked_videos = sorted(
         videos_by_cit.values(),
@@ -293,6 +291,7 @@ def run_candidate_search(
             v.citation.lower(),
         ),
     )
+    user_video_citations = [v.citation for v in ranked_videos if v.is_user_ref]
 
     return SearchStageResult(
         papers=ranked_papers,

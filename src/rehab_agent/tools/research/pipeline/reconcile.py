@@ -171,7 +171,7 @@ def _pick_richer_str(first: object, second: object) -> str:
     return min(a, b)
 
 
-def _merge_paper_records(
+def merge_paper_records(
     existing: PaperRecord,
     incoming: PaperRecord,
     *,
@@ -263,7 +263,7 @@ def _merge_group_into(primary: _PaperGroup, other: _PaperGroup) -> None:
     m_doi = primary.doi or other.doi
     m_pmcid = primary.pmcid or other.pmcid
     m_pmc = primary.has_pmc_full_text or other.has_pmc_full_text
-    primary.paper, primary.abstract_note = _merge_paper_records(
+    primary.paper, primary.abstract_note = merge_paper_records(
         primary.paper,
         other.paper,
         pmid=m_pmid,
@@ -289,19 +289,34 @@ def _merge_group_into(primary: _PaperGroup, other: _PaperGroup) -> None:
     primary.observations.extend(other.observations)
 
 
-def _build_alias_citations(group: _PaperGroup) -> list[str]:
+def _build_alias_citations(group: _PaperGroup, *, ambiguous_ids: set[str]) -> list[str]:
     aliases: list[str] = []
     if group.pmid:
         pmid_cit = format_canonical_citation(pmid=group.pmid)
-        if pmid_cit and pmid_cit != group.citation:
+        if pmid_cit and pmid_cit != group.citation and pmid_cit.lower() not in ambiguous_ids:
             aliases.append(pmid_cit)
     if group.doi:
         doi_cit = format_canonical_citation(doi=group.doi)
-        if doi_cit and doi_cit != group.citation:
+        if doi_cit and doi_cit != group.citation and doi_cit.lower() not in ambiguous_ids:
             aliases.append(doi_cit)
-    if group.pmcid and group.pmcid != group.citation:
+    if group.pmcid and group.pmcid != group.citation and group.pmcid.lower() not in ambiguous_ids:
         aliases.append(group.pmcid)
     return sorted(set(aliases))
+
+
+def _collect_ambiguous_ids(groups: Sequence[_PaperGroup]) -> set[str]:
+    counts: dict[str, int] = {}
+    for group in groups:
+        seen_in_group: set[str] = set()
+        if group.pmid:
+            seen_in_group.add(format_canonical_citation(pmid=group.pmid).lower())
+        if group.doi:
+            seen_in_group.add(format_canonical_citation(doi=group.doi).lower())
+        if group.pmcid:
+            seen_in_group.add(group.pmcid.lower())
+        for key in seen_in_group:
+            counts[key] = counts.get(key, 0) + 1
+    return {key for key, count in counts.items() if count > 1}
 
 
 def reconcile_paper_candidates(
@@ -373,14 +388,15 @@ def reconcile_paper_candidates(
             _warn(conflict_desc)
             target.identifier_conflicts.add(conflict_desc)
             alt_citation = ids.primary_citation
-            if alt_citation == target.citation and ids.doi and ids.doi != target.doi:
-                alt_citation = format_canonical_citation(doi=ids.doi)
+            sep_ids = ids
+            if alt_citation == target.citation:
+                if ids.doi and ids.doi != target.doi:
+                    alt_citation = format_canonical_citation(doi=ids.doi)
+                    sep_ids = _VerifiedIds(pmid=None, doi=ids.doi, pmcid=ids.pmcid)
+                elif ids.pmcid and ids.pmcid != target.pmcid:
+                    alt_citation = ids.pmcid
+                    sep_ids = _VerifiedIds(pmid=None, doi=None, pmcid=ids.pmcid)
             if alt_citation and all(g.citation != alt_citation for g in groups):
-                sep_ids = (
-                    _VerifiedIds(pmid=None, doi=ids.doi, pmcid=ids.pmcid)
-                    if alt_citation.startswith("DOI:")
-                    else ids
-                )
                 groups.append(
                     _new_group(obs, sep_ids, citation=alt_citation, conflict=conflict_desc)
                 )
@@ -405,6 +421,7 @@ def reconcile_paper_candidates(
                     )
                 )
 
+    ambiguous_ids = _collect_ambiguous_ids(groups)
     candidates = [
         CandidatePaper(
             citation=group.citation,
@@ -417,7 +434,7 @@ def reconcile_paper_candidates(
             preloaded_full_text=group.preloaded_full_text,
             query_roles=sorted(group.query_roles),
             providers=sorted(group.providers),
-            alias_citations=_build_alias_citations(group),
+            alias_citations=_build_alias_citations(group, ambiguous_ids=ambiguous_ids),
             identifier_conflicts=sorted(group.identifier_conflicts),
         )
         for group in groups
