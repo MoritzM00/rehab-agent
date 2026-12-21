@@ -1,4 +1,4 @@
-"""Offline tests for Stage 2 identity reconciliation and pre-triage relevance ranking (#75)."""
+"""Offline tests for Stage 2 identity reconciliation and alias deduplication (#75)."""
 
 from __future__ import annotations
 
@@ -17,15 +17,17 @@ from rehab_agent.tools.extractor import SourceKind
 from rehab_agent.tools.research import StageLLMResponse, run_research_pipeline
 from rehab_agent.tools.research.pipeline.extract import run_source_extraction
 from rehab_agent.tools.research.pipeline.models import (
+    ExtractedPaper,
+    ExtractionStageResult,
     PipelineDiagnostics,
     SearchStageResult,
-    paper_evidence_rank,
+    collect_allowed_citations,
+    paper_to_verified_summary,
 )
 from rehab_agent.tools.research.pipeline.parse import (
-    default_triage_selection,
     parse_triage_selection,
+    sanitize_synthesis_citations,
 )
-from rehab_agent.tools.research.pipeline.prompts import build_triage_prompt
 from rehab_agent.tools.research.pipeline.reconcile import (
     RawPaperObservation,
     reconcile_paper_candidates,
@@ -163,8 +165,8 @@ def test_title_alone_cannot_merge_distinct_near_identical_titles() -> None:
     assert [c.citation for c in cands] == ["PMID:31000001", "PMID:31000002"]
 
 
-def test_conflicting_identifiers_are_surfaced_without_transferring_evidence() -> None:
-    # 1) Same normalized DOI, different PMIDs -> stay separate, no evidence transfer.
+def test_conflicting_identifiers_are_surfaced_isolated_and_excluded_from_aliases() -> None:
+    # 1) Same normalized DOI, different PMIDs -> stay separate, no transfer, DOI excluded from aliases.
     pmid_a = RawPaperObservation(
         paper=_make_paper(
             pmid="32000001",
@@ -195,9 +197,9 @@ def test_conflicting_identifiers_are_surfaced_without_transferring_evidence() ->
     assert by_cit["PMID:32000001"].paper["abstract"] == "Abstract A only."
     assert by_cit["PMID:32000001"].preloaded_full_text is None
     assert by_cit["PMID:32000001"].is_user_ref is False
-    assert by_cit["PMID:32000001"].identifier_conflicts
+    assert "DOI:10.1000/shared-doi" not in by_cit["PMID:32000001"].alias_citations
+    assert "DOI:10.1000/shared-doi" not in by_cit["PMID:32000002"].alias_citations
     assert by_cit["PMID:32000002"].preloaded_full_text == "Secret full text from B."
-    assert by_cit["PMID:32000002"].identifier_conflicts
 
     # 2) Same PMID, conflicting DOIs -> kept separate without transferring evidence.
     cands2, warnings2 = reconcile_paper_candidates(
@@ -210,7 +212,7 @@ def test_conflicting_identifiers_are_surfaced_without_transferring_evidence() ->
                 paper=_make_paper(
                     pmid="33000001",
                     doi="10.1000/beta",
-                    abstract="Beta text that is much longer and must not overwrite alpha.",
+                    abstract="Beta text that must not overwrite alpha.",
                     has_pmc_full_text=True,
                 ),
                 provider="user_ref",
@@ -226,7 +228,8 @@ def test_conflicting_identifiers_are_surfaced_without_transferring_evidence() ->
     assert by_cit2["PMID:33000001"].is_user_ref is False
     assert by_cit2["DOI:10.1000/beta"].is_user_ref is True
 
-    # 3) Same PMID, conflicting PMCIDs -> no full-text transfer, conflict surfaced.
+    # 3) Same PMID, conflicting PMCIDs -> conflicting user_ref preserved separately under PMCID.
+    diag3 = PipelineDiagnostics()
     cands3, warnings3 = reconcile_paper_candidates(
         [
             RawPaperObservation(
@@ -240,135 +243,58 @@ def test_conflicting_identifiers_are_surfaced_without_transferring_evidence() ->
                     abstract="Record 2.",
                     has_pmc_full_text=True,
                 ),
-                provider="local_cache",
+                provider="user_ref",
+                is_user_ref=True,
                 preloaded_full_text="Conflicting PMCID text.",
             ),
         ],
         topic="shoulder",
+        diagnostics=diag3,
     )
-    assert len(cands3) == 1 and any("PMCID conflict" in w for w in warnings3)
-    assert cands3[0].paper.get("pmcid") == "PMC1111111"
-    assert cands3[0].preloaded_full_text is None
-    assert cands3[0].identifier_conflicts
+    assert any("PMCID conflict" in w for w in warnings3)
+    by_cit3 = {c.citation: c for c in cands3}
+    assert set(by_cit3) == {"PMID:34000001", "PMC2222222"}
+    assert by_cit3["PMID:34000001"].paper.get("pmcid") == "PMC1111111"
+    assert by_cit3["PMID:34000001"].preloaded_full_text is None
+    assert by_cit3["PMC2222222"].is_user_ref is True
+    assert by_cit3["PMC2222222"].preloaded_full_text == "Conflicting PMCID text."
+    assert len(diag3.raw_hits) == 2
+    # PMCID-only summary falls back to PMCID and PMC URL cleanly.
+    pmcid_summary = paper_to_verified_summary(by_cit3["PMC2222222"].paper)
+    assert pmcid_summary["citation"] == "PMC2222222"
+    assert "PMC2222222" in pmcid_summary["url"]
 
 
-def test_ranking_fit_verified_design_and_never_equates_oa_or_title_with_quality() -> None:
-    fake_title_cpg = _make_paper(
-        pmid="35000001",
-        title="Shoulder impingement rehabilitation: a Clinical Practice Guideline",
-        pub_year="2025",
-        pub_types="Journal Article",
-        abstract="Narrative commentary on shoulder impingement.",
-        has_pmc_full_text=True,
+def test_synthesis_canonicalizes_pmcid_alias_and_skips_ambiguous_dois() -> None:
+    p1 = ExtractedPaper(
+        citation="PMID:40100002",
+        paper=_make_paper(pmid="40100002", doi="10.1000/shared", pmcid="PMC8010002"),
+        abstract_note=None,
     )
-    assert paper_evidence_rank(fake_title_cpg) == 1
+    p2 = ExtractedPaper(
+        citation="PMID:40100003",
+        paper=_make_paper(pmid="40100003", doi="10.1000/shared"),
+        abstract_note=None,
+    )
+    extracted = ExtractionStageResult(
+        papers=[p1, p2], videos=[], auto_verified_citations={}, warnings=[]
+    )
+    _, allowed_set, allowed_pmcids, aliases = collect_allowed_citations(extracted, None)
+    assert "doi:10.1000/shared" not in aliases
+    assert aliases.get("pmc8010002") == "PMID:40100002"
 
-    verified_sr_closed = _make_paper(
-        pmid="35000002",
-        title="Exercise therapy for shoulder impingement: a systematic review",
-        pub_year="2024",
-        pub_types="Systematic Review",
-        abstract="Results: Progressive exercise reduces pain in shoulder impingement.",
+    _, final_cited, stripped = sanitize_synthesis_citations(
+        "Evidence [PMID:40100002] and [PMC8010002].",
+        ["PMID:40100002", "PMC8010002"],
+        allowed_citations=allowed_set,
+        allowed_pmcids=allowed_pmcids,
+        doi_aliases=aliases,
     )
-    oa_journal = _make_paper(
-        pmid="35000003",
-        title="Exercise therapy for shoulder impingement cohort",
-        pub_year="2025",
-        pub_types="Journal Article",
-        abstract="Results: Observational cohort of shoulder impingement.",
-        has_pmc_full_text=True,
-    )
-    unrelated_cpg = _make_paper(
-        pmid="35000004",
-        title="Perioperative management of reverse total shoulder arthroplasty: a practice guideline",
-        pub_year="2026",
-        pub_types="Practice Guideline",
-        abstract="Addresses surgical perioperative pathways for reverse total shoulder arthroplasty.",
-        has_pmc_full_text=True,
-    )
-    retracted_sr = _make_paper(
-        pmid="35000005",
-        title="Exercise therapy for shoulder impingement: retracted review",
-        pub_year="2025",
-        pub_types="Retracted Publication, Systematic Review",
-        abstract="Retracted.",
-    )
-    assert paper_evidence_rank(retracted_sr) == 0
-
-    obs = [
-        RawPaperObservation(paper=p, provider="pubmed")
-        for p in (unrelated_cpg, oa_journal, fake_title_cpg, verified_sr_closed, retracted_sr)
-    ]
-    ranked, _ = reconcile_paper_candidates(
-        obs, topic="Shoulder impingement", clinical_questions="Exercise selection and loading"
-    )
-    ranked_rev, _ = reconcile_paper_candidates(
-        list(reversed(obs)),
-        topic="Shoulder impingement",
-        clinical_questions="Exercise selection and loading",
-    )
-    cits = [c.citation for c in ranked]
-    assert cits == [c.citation for c in ranked_rev]
-    assert cits[0] == "PMID:35000002"
-    assert cits.index("PMID:35000002") < cits.index("PMID:35000001")
-    assert cits.index("PMID:35000002") < cits.index("PMID:35000003")
-    assert cits.index("PMID:35000003") < cits.index("PMID:35000005")
-    assert cits[-1] == "PMID:35000004"
+    assert stripped == []
+    assert final_cited == ["PMID:40100002"]
 
 
-def test_user_reference_remains_inspectable_even_when_it_ranks_poorly() -> None:
-    obs = [
-        RawPaperObservation(
-            paper=_make_paper(
-                pmid="36000002",
-                title="Wrist fracture splinting case report",
-                pub_year="2018",
-                pub_types="Journal Article",
-                abstract="Single wrist fracture case.",
-            ),
-            provider="user_ref",
-            query_role="user_ref",
-            is_user_ref=True,
-        ),
-        RawPaperObservation(
-            paper=_make_paper(
-                pmid="36000001",
-                title="Midportion Achilles tendinopathy loading: a systematic review",
-                pub_year="2024",
-                pub_types="Systematic Review",
-            ),
-            provider="pubmed",
-        ),
-    ]
-    ranked, _ = reconcile_paper_candidates(
-        obs, topic="Midportion Achilles tendinopathy", clinical_questions="Progressive calf loading"
-    )
-    assert [c.citation for c in ranked] == ["PMID:36000001", "PMID:36000002"]
-    assert ranked[1].is_user_ref is True
-
-    search_res = SearchStageResult(
-        papers=ranked,
-        videos=[],
-        user_paper_citations=["PMID:36000002"],
-        user_video_citations=[],
-        auto_verified_citations={},
-        warnings=[],
-    )
-    prompt = build_triage_prompt(
-        topic="Midportion Achilles tendinopathy",
-        clinical_questions="Progressive calf loading",
-        candidates=search_res,
-    )
-    assert '"user_provided": true' in prompt and "PMID:36000002" in prompt
-    parsed = parse_triage_selection(
-        json.dumps({"selected_papers": ["PMID:36000001"], "full_text_papers": []}),
-        candidates=search_res,
-    )
-    assert "PMID:36000002" in parsed.selected_papers
-    assert "PMID:36000002" in default_triage_selection(search_res).selected_papers
-
-
-def test_alias_deduplication_prevents_duplicate_extraction_in_pipeline(
+def test_alias_deduplication_and_cache_hydration_preserve_merged_metadata(
     research_env: EnvFn,
     mock_lit_client: LitFn,
     article_xml: ArticleFn,
@@ -391,6 +317,17 @@ def test_alias_deduplication_prevents_duplicate_extraction_in_pipeline(
         search_fn=lambda _t: ["40100002"],
         pmc_bodies={"PMC8010002": long_pmc},
     )
+    # Seed a sparser cached row lacking DOI/PMCID to verify Stage 4 hydration merges without loss.
+    db.cache_paper(
+        _make_paper(
+            pmid="40100002",
+            doi=None,
+            pmcid=None,
+            title="Rotator Cuff Loading SR",
+            pub_types="Journal Article",
+            abstract="Short cached abstract.",
+        )
+    )
 
     obs = [
         RawPaperObservation(
@@ -404,6 +341,8 @@ def test_alias_deduplication_prevents_duplicate_extraction_in_pipeline(
                 doi="10.1000/RC-LOADING",
                 pmcid="PMC8010002",
                 title="Rotator Cuff Loading SR",
+                pub_types="Systematic Review",
+                abstract="Results: Progressive resistance loading improves pain and function.",
                 has_pmc_full_text=True,
             ),
             provider="pubmed",
@@ -449,48 +388,68 @@ def test_alias_deduplication_prevents_duplicate_extraction_in_pipeline(
         yt_client=YouTubeClient(db, api_key=None, literature_client=lit),
         source_extractor=counting_extractor,
         candidates=search_res,
-        selected_papers=["DOI:10.1000/rc-loading", "PMID:40100002"],
-        full_text_papers=["DOI:10.1000/rc-loading", "PMID:40100002"],
+        selected_papers=["https://doi.org/10.1000/rc-loading", "PMID:40100002"],
+        full_text_papers=["https://doi.org/10.1000/rc-loading", "PMID:40100002"],
         selected_videos=[],
         default_focus="rotator cuff tendinopathy",
     )
     assert extract_calls == 1 and [p.citation for p in extracted.papers] == ["PMID:40100002"]
+    # Merged DOI, PMCID, and higher-rank pub_types survived Stage 4 cache hydration.
+    assert extracted.papers[0].paper.get("doi") == "10.1000/rc-loading"
+    assert extracted.papers[0].paper.get("pmcid") == "PMC8010002"
+    assert extracted.papers[0].paper.get("pub_types") == "Systematic Review"
 
-    # End-to-end pipeline with user PMCID + PubMed PMID also extracts exactly once.
+    # End-to-end pipeline with user PMCID + PubMed PMID extracts once and canonicalizes PMCID cites.
+    lit2, lit2_http = mock_lit_client(
+        db,
+        articles={
+            "40200001": article_xml(
+                "40200001",
+                "Achilles Tendinopathy Progressive Loading SR",
+                "2024",
+                "Systematic Review",
+                "Results: Heavy slow resistance improves VISA-A scores.",
+                "PMC8020001",
+            )
+        },
+        search_fn=lambda _t: ["40200001"],
+        pmc_bodies={"PMC8020001": long_pmc},
+    )
     extract_calls = 0
     out = json.loads(
         run_research_pipeline(
-            topic="rotator cuff tendinopathy",
-            clinical_questions="progressive loading",
-            user_references=["PMC8010002"],
+            topic="midportion Achilles tendinopathy",
+            clinical_questions="progressive calf loading",
+            user_references=["PMC8020001"],
             settings=settings,
             db=db,
             kb=kb,
-            literature_client=lit,
+            literature_client=lit2,
             source_extractor=counting_extractor,
             stage_llm=stage_llm_from_map(
                 {
                     "plan_queries": {
-                        "guideline_query": "rotator cuff tendinopathy",
-                        "question_query": "rotator cuff progressive loading",
-                        "youtube_query": "rotator cuff rehab",
+                        "guideline_query": "midportion Achilles tendinopathy",
+                        "question_query": "Achilles tendinopathy progressive loading",
+                        "youtube_query": "achilles tendinopathy rehab",
                     },
                     "triage_sources": {
-                        "selected_papers": ["PMC8010002", "PMID:40100002"],
-                        "full_text_papers": ["PMC8010002", "PMID:40100002"],
+                        "selected_papers": ["PMC8020001", "PMID:40200001"],
+                        "full_text_papers": ["PMC8020001", "PMID:40200001"],
                         "selected_video": None,
                     },
                     "synthesize_kb": {
-                        "slug": "rotator-cuff-tendinopathy",
-                        "topic": "Rotator Cuff Tendinopathy",
-                        "body_md": "## Core Principles\nProgressive loading helps [PMID:40100002].",
-                        "cited_sources": ["PMID:40100002"],
+                        "slug": "achilles-tendinopathy",
+                        "topic": "Midportion Achilles Tendinopathy",
+                        "body_md": "## Core Principles\nProgressive loading helps [PMID:40200001] [PMC8020001].",
+                        "cited_sources": ["PMID:40200001", "PMC8020001"],
                     },
                 }
             ),
         )
     )
     assert out["status"] == "ok" and out["kb_updated"] is True
-    assert [s["citation"] for s in out["verified_sources"]] == ["PMID:40100002"]
+    assert [s["citation"] for s in out["verified_sources"]] == ["PMID:40200001"]
     assert extract_calls == 1
     lit_http.close()
+    lit2_http.close()

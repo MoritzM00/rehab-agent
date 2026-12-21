@@ -17,7 +17,6 @@ from rehab_agent.clients.literature import LiteratureClient
 from rehab_agent.clients.youtube import YouTubeClient
 from rehab_agent.clients.youtube.parsers import format_duration, truncate_text
 from rehab_agent.storage.db import RehabDatabase
-from rehab_agent.storage.models import PaperRecord
 from rehab_agent.tools.extractor import (
     FALLBACK_RAW_CHARS,
     MAX_EXTRACT_PAPER_CHARS,
@@ -41,11 +40,13 @@ from rehab_agent.tools.research.pipeline.models import (
     coerce_chapters,
     format_task_error,
 )
+from rehab_agent.tools.research.pipeline.reconcile import merge_paper_records
 from rehab_agent.tools.youtube import (
     COMPACT_DESCRIPTION_MAX_CHARS,
     _build_transcript_extraction_input,
     _format_video_source_label,
 )
+from rehab_agent.utils.identifiers import format_canonical_citation, parse_source_identifier
 
 
 @dataclass(frozen=True)
@@ -79,7 +80,8 @@ def _extract_single_paper(
     raw_full_text = cand.preloaded_full_text or ""
     if not raw_full_text:
         try:
-            ft_res = lit_client.fetch_full_text(cand.citation, max_chars=MAX_EXTRACT_PAPER_CHARS)
+            ft_target = str(cand.paper.get("pmcid") or "").strip() or cand.citation
+            ft_res = lit_client.fetch_full_text(ft_target, max_chars=MAX_EXTRACT_PAPER_CHARS)
         except OperationCancelledError:
             raise
         except (httpx.HTTPError, ValueError, json.JSONDecodeError, ET.ParseError, OSError) as exc:
@@ -263,7 +265,20 @@ def run_source_extraction(
         ordered: list[str] = []
         seen: set[str] = set()
         for raw_cit in cits:
-            canon = alias_to_canon.get(raw_cit.strip().lower(), raw_cit)
+            cleaned = raw_cit.strip()
+            canon = alias_to_canon.get(cleaned.lower())
+            if canon is None:
+                parsed = parse_source_identifier(cleaned)
+                if parsed is not None:
+                    id_type, val = parsed
+                    if id_type == "pmid":
+                        canon = alias_to_canon.get(format_canonical_citation(pmid=val).lower())
+                    elif id_type == "doi":
+                        canon = alias_to_canon.get(format_canonical_citation(doi=val).lower())
+                    elif id_type == "pmcid":
+                        canon = alias_to_canon.get(val.lower())
+            if canon is None:
+                canon = cleaned
             if canon in paper_map and canon not in seen:
                 seen.add(canon)
                 ordered.append(canon)
@@ -350,19 +365,27 @@ def run_source_extraction(
         cached = db.get_cached_paper(
             pmid=(cand.paper.get("pmid") or None),
             doi=(cand.paper.get("doi") or None),
+            pmcid=(cand.paper.get("pmcid") or None),
         )
-        hydrated_paper: PaperRecord = cached if cached is not None else cand.paper
-        if cached is not None and len(str(cand.paper.get("abstract") or "")) > len(
-            str(cached.get("abstract") or "")
-        ):
-            hydrated_paper = cached.copy()
-            hydrated_paper["abstract"] = cand.paper.get("abstract") or ""
+        if cached is not None:
+            hydrated_paper, hydrated_note = merge_paper_records(
+                cand.paper,
+                cached,
+                pmid=(cand.paper.get("pmid") or cached.get("pmid") or None),
+                doi=(cand.paper.get("doi") or cached.get("doi") or None),
+                pmcid=(cand.paper.get("pmcid") or cached.get("pmcid") or None),
+                has_pmc_full_text=cand.has_pmc_full_text
+                or bool(cached.get("has_pmc_full_text", False)),
+            )
+        else:
+            hydrated_paper = cand.paper
+            hydrated_note = _detect_abstract_note(hydrated_paper)
         ft_summary, ft_mode = full_text_summaries.get(cit, (None, "none"))
         extracted_papers.append(
             ExtractedPaper(
                 citation=cit,
                 paper=hydrated_paper,
-                abstract_note=_detect_abstract_note(hydrated_paper),
+                abstract_note=hydrated_note,
                 full_text_summary=ft_summary,
                 full_text_mode=ft_mode,
             )

@@ -379,18 +379,23 @@ def paper_to_verified_summary(
     """Convert a cached paper record into a compact VerifiedSourceSummary."""
     pmid = str(paper.get("pmid") or "").strip() or None
     doi = str(paper.get("doi") or "").strip() or None
+    pmcid = str(paper.get("pmcid") or "").strip().upper() or None
     has_full_text = (
         full_text_extracted
         or paper.get("evidence_depth") == "full_text"
         or bool(str(paper.get("full_text") or "").strip())
     )
     evidence_depth: EvidenceDepth = "full_text" if has_full_text else "abstract_only"
+    citation = format_canonical_citation(pmid=pmid, doi=doi) or (pmcid or "")
+    fallback_url = canonical_paper_url(pmid=pmid, doi=doi) or (
+        f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/" if pmcid else ""
+    )
     return {
-        "citation": format_canonical_citation(pmid=pmid, doi=doi),
+        "citation": citation,
         "title": str(paper.get("title") or ""),
         "pub_year": str(paper.get("pub_year") or ""),
         "pub_types": str(paper.get("pub_types") or ""),
-        "url": str(paper.get("url") or "") or canonical_paper_url(pmid=pmid, doi=doi),
+        "url": str(paper.get("url") or "") or fallback_url,
         "evidence_depth": evidence_depth,
     }
 
@@ -434,14 +439,26 @@ def collect_allowed_citations(
             seen_lower.add(low)
             ordered.append(clean)
 
+    doi_counts: dict[str, int] = {}
+    pmcid_counts: dict[str, int] = {}
+    for paper_item in extracted.papers:
+        doi = str(paper_item.paper.get("doi") or "").strip().lower()
+        if doi:
+            doi_counts[doi] = doi_counts.get(doi, 0) + 1
+        pmcid = str(paper_item.paper.get("pmcid") or "").strip().upper()
+        if pmcid:
+            pmcid_counts[pmcid] = pmcid_counts.get(pmcid, 0) + 1
+
     for paper_item in extracted.papers:
         _add(paper_item.citation)
         pmcid = str(paper_item.paper.get("pmcid") or "").strip().upper()
         if pmcid:
             allowed_pmcids.add(pmcid)
-        doi = str(paper_item.paper.get("doi") or "").strip()
-        if doi:
-            doi_aliases[f"doi:{doi.lower()}"] = paper_item.citation
+            if pmcid_counts.get(pmcid, 0) == 1 and pmcid != paper_item.citation.upper():
+                doi_aliases[pmcid.lower()] = paper_item.citation
+        doi = str(paper_item.paper.get("doi") or "").strip().lower()
+        if doi and doi_counts.get(doi, 0) == 1:
+            doi_aliases[f"doi:{doi}"] = paper_item.citation
     for video_item in extracted.videos:
         _add(video_item.citation)
     for auto_cit in extracted.auto_verified_citations:
