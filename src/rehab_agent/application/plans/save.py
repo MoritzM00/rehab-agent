@@ -38,7 +38,7 @@ def submit_plan(
     parent_trace_hook: SimpleTraceHook | None = None,
     retry_draft_id: int | None = None,
 ) -> SavedPlan | SubmissionNotice:
-    """Reuse one repair budget per request. Passing neither verifier enables legacy direct saves."""
+    """Reuse one repair budget per request. Legacy saves are available only before verification starts."""
     condition_id = inputs["condition_id"]
     if not isinstance(condition_id, int) or isinstance(condition_id, bool):
         return _error("Provide an integer condition_id.")
@@ -48,6 +48,8 @@ def submit_plan(
             if settings is None and stage_llm is None:
                 if retry_draft_id is not None:
                     return _error("Retry requires a configured verifier.")
+                if request.verification_required:
+                    return _error("Verification cannot be disabled during a request.")
                 prior_plan = db.get_latest_plan(condition_id)
                 plan = db.save_plan(**inputs, require_verified_sources=True)
             else:
