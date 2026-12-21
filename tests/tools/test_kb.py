@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -19,10 +20,10 @@ def test_kb_tools_catch_os_and_unicode_errors(
     kb = TopicKnowledgeBase(db, tmp_path / "kb")
     tools = {t.tool_name: t for t in create_kb_tools(kb)}
 
-    def raise_os_error() -> list[dict[str, object]]:
+    def raise_os_error(*, now: datetime | None = None) -> list[dict[str, object]]:
         raise OSError("disk read failed")
 
-    def raise_unicode_error(_slug: str) -> dict[str, object] | None:
+    def raise_unicode_error(_slug: str, *, now: datetime | None = None) -> dict[str, object] | None:
         raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid byte")
 
     monkeypatch.setattr(kb, "list_topics", raise_os_error)

@@ -1,0 +1,16 @@
+[
+  {
+    "video_id": "1Wy8jh4QQH8",
+    "title": "Rotator Cuff Tear Rehab & Exercises (Shoulder Pain, Tendinitis, Impingement)",
+    "channel_id": "UCkb9jgRxR2D5bc1fSDofwtA",
+    "channel_title": "E3 Rehab",
+    "published_at": "2024-03-17",
+    "duration_seconds": 777,
+    "chapters": [
+      {"seconds": 290, "title": "Side-lying external rotation", "exercise": "dumbbell-external-rotation"},
+      {"seconds": 305, "title": "Standing external rotation with a cable or band", "exercise": "banded-shoulder-external-rotation"},
+      {"seconds": 364, "title": "Side-lying isometric hold", "exercise": "side-lying-hold"},
+      {"seconds": 532, "title": "Plank with protraction", "exercise": "forearm-plank-with-protraction"}
+    ]
+  }
+]
