@@ -17,3 +17,7 @@ Rendering a second time during activation makes a successful review depend on th
 Keep revision proposals in the main agent, which already has the original inputs and exercise tools. A separate generator would need another copy of that context. The save tool enforces the edit boundaries and shared budget independently of the prompt. A Strands invocation hook clears the in-memory state between requests. A lock serializes saves within that agent so concurrent tool calls see the last rejection and remaining attempts. Direct callers without a hook use one tool set per request.
 
 Fixed positions identify sections within a repair sequence. This avoids assigning permanent IDs before the prescription schema is settled. Reordering or changing the number of exercises requires a new request.
+
+## Submission boundary (#88)
+
+`application.plans.save.submit_plan` owns the request lock, revision checks, verification and activation. Direct callers pass a single `PlanRepairs` instance for the entire request, including retries. The memory tool supplies that state and formats the result as compact JSON. This keeps other interfaces from having to build a Strands tool or parse its receipt to use the same safeguards. Storage continues to enforce freshness inside the activation transaction.

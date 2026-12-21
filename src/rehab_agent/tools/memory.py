@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from strands import tool
 from strands.tools.decorator import DecoratedFunctionTool
 
-from rehab_agent.clients.http import OperationCancelledError, check_cancel_signal
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.repos.plan import PlanInputs
-from rehab_agent.tools.plan_verifier import PlanVerificationResult, run_plan_verification
 from rehab_agent.tools.plan_verifier.repair import PlanRepairs
 from rehab_agent.tools.research.pipeline.llm import StageLLMCallable
 from rehab_agent.tools.responses import tool_error, tool_json
 from rehab_agent.tracing import SimpleTraceHook
+
+if TYPE_CHECKING:
+    from rehab_agent.application.plans.save import SavedPlan
 
 
 def create_memory_tools(
@@ -25,6 +28,9 @@ def create_memory_tools(
     stage_llm: StageLLMCallable | None = None,
 ) -> list[DecoratedFunctionTool[..., str]]:
     """Build Strands @tool functions bound to the given local RehabDatabase."""
+
+    # The tools package re-exports this factory while the workflow imports the verifier.
+    from rehab_agent.application.plans.save import SubmissionNotice, submit_plan
 
     request = repairs or PlanRepairs()
 
@@ -164,8 +170,6 @@ def create_memory_tools(
             An outage returns pending with draft_id. Replaying a completed retry returns
             already_activated with the original plan ID and its current state.
         """
-        if not isinstance(condition_id, int) or isinstance(condition_id, bool):
-            return tool_error("Provide an integer condition_id.")
         inputs: PlanInputs = {
             "condition_id": condition_id,
             "title": title,
@@ -174,128 +178,18 @@ def create_memory_tools(
             "phases": phases,
             "cited_sources": cited_sources,
         }
-        verification: PlanVerificationResult | None = None
-        with request.lock:
-            try:
-                if settings is None and stage_llm is None:
-                    if retry_draft_id is not None:
-                        return tool_error("Retry requires a configured verifier.")
-                    prior_plan = db.get_latest_plan(condition_id)
-                    plan = db.save_plan(**inputs, require_verified_sources=True)
-                else:
-                    request.begin(condition_id, retry_draft_id)
-                    if retry_draft_id is not None:
-                        existing = db.audit_history.activation(retry_draft_id, condition_id)
-                        if existing:
-                            return tool_json(
-                                "already_activated",
-                                plan_id=existing[0],
-                                state=existing[1],
-                                draft_id=retry_draft_id,
-                            )
-                    prepared = db.preview_plan_for_save(**inputs, require_verified_sources=True)
-                    if retry_draft_id is None:
-                        request.validate_revision(prepared, inputs)
-                    verification = run_plan_verification(
-                        db=db,
-                        prepared=prepared,
-                        settings=settings,
-                        stage_llm=stage_llm,
-                        parent_trace_hook=parent_trace_hook,
-                        retry_draft_id=retry_draft_id,
-                    )
-                    if verification.unavailable:
-                        if condition_id in request.rejected:
-                            request.rejected[condition_id].pending_id = verification.draft_id
-                        return tool_json(
-                            "pending",
-                            draft_id=verification.draft_id,
-                            error=verification.error_message,
-                        )
-                    if verification.status == "rejected":
-                        return request.reject(prepared, inputs, verification)
-                    if verification.should_block or verification.draft_id is None:
-                        return tool_error(
-                            verification.error_message or "Plan verification incomplete."
-                        )
-                    prior_plan = db.get_latest_plan(condition_id)
-                    check_cancel_signal(
-                        parent_trace_hook.active_cancel_signal if parent_trace_hook else None
-                    )
-                    plan = db.audit_history.activate(
-                        verification.draft_id, verification.attempt, inputs
-                    )
-                    request.rejected.pop(condition_id, None)
-            except OperationCancelledError:
-                request.cancelled = True
-                return tool_error("Plan verification cancelled by user.")
-            except ValueError as exc:
-                return tool_error(str(exc))
-
-        extra: dict[str, object] = {}
-        has_verified_evidence = bool(
-            plan.get("verified_sources")
-            or any(v.get("is_trusted_channel") for v in plan.get("verified_videos", []))
+        result = submit_plan(
+            db,
+            inputs,
+            request=request,
+            settings=settings,
+            stage_llm=stage_llm,
+            parent_trace_hook=parent_trace_hook,
+            retry_draft_id=retry_draft_id,
         )
-        prior_has_evidence = bool(
-            prior_plan
-            and (
-                prior_plan.get("verified_sources")
-                or any(v.get("is_trusted_channel") for v in prior_plan.get("verified_videos", []))
-            )
-        )
-        if not has_verified_evidence:
-            if plan.get("verified_videos"):
-                extra["evidence_warning"] = (
-                    "Plan has only non-trusted-channel YouTube videos and no verified PubMed "
-                    "papers or trusted-channel guides. Search PubMed (and optionally trusted "
-                    "YouTube channels) and attach verified clinical evidence."
-                )
-            elif prior_has_evidence:
-                extra["evidence_warning"] = (
-                    "Plan saved without cited_sources on this revision. "
-                    "Previous plan version had verified sources; pass them explicitly if still applicable."
-                )
-            else:
-                extra["evidence_warning"] = (
-                    "Plan saved with no verified cited_sources. For a new clinical rehab plan, "
-                    "search PubMed (and optionally trusted YouTube channels) and attach verified IDs."
-                )
-
-        saved_phases = plan["phases"]
-        exercise_slugs: list[str] = []
-        exercise_count = 0
-        seen_slugs: set[str] = set()
-        for phase in saved_phases:
-            for ex in phase["exercises"]:
-                exercise_count += 1
-                slug = ex["exercise_slug"]
-                if slug not in seen_slugs:
-                    seen_slugs.add(slug)
-                    exercise_slugs.append(slug)
-
-        compact_plan = {
-            "id": plan["id"],
-            "condition_id": plan["condition_id"],
-            "version": plan["version"],
-            "title": plan["title"],
-            "understanding_chars": len(plan["understanding_md"]),
-            "action_plan_chars": len(plan["action_plan_md"]),
-            "phase_count": len(saved_phases),
-            "exercise_count": exercise_count,
-            "exercise_slugs": exercise_slugs,
-            "cited_sources": plan["cited_sources"],
-            "verified_sources": plan["verified_sources"],
-            "verified_videos": plan["verified_videos"],
-            "created_at": plan["created_at"],
-        }
-        if verification is not None and verification.status != "skipped":
-            extra["verification_status"] = verification.status
-            if verification.warnings:
-                extra["verification_warnings"] = [w.to_dict() for w in verification.warnings]
-            extra["draft_id"] = verification.draft_id
-
-        return tool_json("saved", plan=compact_plan, **extra)
+        if isinstance(result, SubmissionNotice):
+            return tool_json(result.status, **result.details)
+        return _saved_receipt(result)
 
     @tool
     def log_checkin(
@@ -339,3 +233,71 @@ def create_memory_tools(
         save_rehab_plan,
         log_checkin,
     ]
+
+
+def _saved_receipt(result: SavedPlan) -> str:
+    plan, prior_plan, verification = result.plan, result.prior_plan, result.verification
+    extra: dict[str, object] = {}
+    has_verified_evidence = bool(
+        plan.get("verified_sources")
+        or any(v.get("is_trusted_channel") for v in plan.get("verified_videos", []))
+    )
+    prior_has_evidence = bool(
+        prior_plan
+        and (
+            prior_plan.get("verified_sources")
+            or any(v.get("is_trusted_channel") for v in prior_plan.get("verified_videos", []))
+        )
+    )
+    if not has_verified_evidence:
+        if plan.get("verified_videos"):
+            extra["evidence_warning"] = (
+                "Plan has only non-trusted-channel YouTube videos and no verified PubMed "
+                "papers or trusted-channel guides. Search PubMed (and optionally trusted "
+                "YouTube channels) and attach verified clinical evidence."
+            )
+        elif prior_has_evidence:
+            extra["evidence_warning"] = (
+                "Plan saved without cited_sources on this revision. "
+                "Previous plan version had verified sources; pass them explicitly if still applicable."
+            )
+        else:
+            extra["evidence_warning"] = (
+                "Plan saved with no verified cited_sources. For a new clinical rehab plan, "
+                "search PubMed (and optionally trusted YouTube channels) and attach verified IDs."
+            )
+
+    saved_phases = plan["phases"]
+    exercise_slugs: list[str] = []
+    exercise_count = 0
+    seen_slugs: set[str] = set()
+    for phase in saved_phases:
+        for ex in phase["exercises"]:
+            exercise_count += 1
+            slug = ex["exercise_slug"]
+            if slug not in seen_slugs:
+                seen_slugs.add(slug)
+                exercise_slugs.append(slug)
+
+    compact_plan = {
+        "id": plan["id"],
+        "condition_id": plan["condition_id"],
+        "version": plan["version"],
+        "title": plan["title"],
+        "understanding_chars": len(plan["understanding_md"]),
+        "action_plan_chars": len(plan["action_plan_md"]),
+        "phase_count": len(saved_phases),
+        "exercise_count": exercise_count,
+        "exercise_slugs": exercise_slugs,
+        "cited_sources": plan["cited_sources"],
+        "verified_sources": plan["verified_sources"],
+        "verified_videos": plan["verified_videos"],
+        "created_at": plan["created_at"],
+    }
+    if verification is not None and verification.status != "skipped":
+        extra["verification_status"] = verification.status
+        if verification.warnings:
+            extra["verification_warnings"] = [w.to_dict() for w in verification.warnings]
+        extra["draft_id"] = verification.draft_id
+
+    return tool_json("saved", plan=compact_plan, **extra)
