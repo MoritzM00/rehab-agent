@@ -187,6 +187,7 @@ class RehabDatabase:
     ) -> PreparedPlan:
         """Validate, render, and resolve citations for a draft plan without writing to SQLite."""
         with self._connect() as conn:
+            conn.execute("BEGIN")
             return plan_repo.prepare_plan_for_save_in_conn(
                 conn,
                 condition_id=condition_id,

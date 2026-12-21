@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS conditions (
@@ -294,4 +294,41 @@ SCHEMA_V10_STATEMENTS = (
             ("plan_audits", "plan_drafts", "draft_id"),
         )
     ),
+)
+
+SCHEMA_V11_STATEMENTS = (
+    """
+    CREATE TABLE IF NOT EXISTS plan_activations (
+        plan_id INTEGER PRIMARY KEY REFERENCES plans(id) ON DELETE CASCADE,
+        draft_id INTEGER NOT NULL UNIQUE,
+        attempt INTEGER NOT NULL,
+        FOREIGN KEY (draft_id, attempt) REFERENCES plan_audits(draft_id, attempt)
+            ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE VIEW IF NOT EXISTS plan_versions AS
+    SELECT p.*, COALESCE(a.status, 'unknown') AS audit_status,
+           CASE WHEN EXISTS (
+               SELECT 1 FROM plans newer WHERE newer.condition_id = p.condition_id
+               AND newer.version > p.version
+           ) THEN 'superseded' ELSE 'active' END AS state
+    FROM plans p
+    LEFT JOIN plan_activations x ON x.plan_id = p.id
+    LEFT JOIN plan_audits a ON a.draft_id = x.draft_id AND a.attempt = x.attempt
+    """,
+    """
+    CREATE VIEW IF NOT EXISTS draft_states AS
+    SELECT d.id, d.condition_id, d.input_fingerprint, a.attempt, a.status, x.plan_id,
+           CASE WHEN x.plan_id IS NOT NULL THEN v.state
+                WHEN a.status = 'rejected' THEN 'rejected'
+                WHEN a.status = 'cancelled' THEN 'cancelled'
+                ELSE 'pending' END AS state
+    FROM plan_drafts d
+    LEFT JOIN plan_audits a ON a.draft_id = d.id AND a.attempt = (
+        SELECT MAX(attempt) FROM plan_audits WHERE draft_id = d.id
+    )
+    LEFT JOIN plan_activations x ON x.draft_id = d.id
+    LEFT JOIN plan_versions v ON v.id = x.plan_id
+    """,
 )

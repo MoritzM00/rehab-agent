@@ -2,11 +2,11 @@
 
 [Backend roadmap](../../ROADMAP.md#backend-implementation-plan) · Proposed design
 
-A plan must be traceable to the exact content and patient context reviewed. Today tools/memory.py previews the plan, calls tools/plan_verifier/runner.py and saves by rendering again in storage/repos/plan.py. A card edit during the model call can change the result. Service failures without recorded precautions currently allow saving. [PR #51](https://github.com/MoritzM00/rehab-agent/pull/51) addresses malformed replies and recent notes. The lifecycle below is proposed.
+The save tool records each verification attempt and only activates a reviewed draft after a passing audit and a fresh input comparison. The lifecycle ships in #55. Direct persistence of the frozen snapshot and concurrent activation replay follow in #56.
 
 ## Context and contract
 
-Implemented in get_patient_snapshot and the verifier prompt builder. A deferred read transaction loads the relevant PatientSnapshotItem records before inference. The prompt includes each latest plan ID, version and rendered actions (including legacy text), plus check-in IDs and timestamps. General overview reads remain lean. Draft history is implemented. Atomic activation remains follow-up work.
+Implemented in get_patient_snapshot and the verifier prompt builder. A deferred read transaction loads the relevant PatientSnapshotItem records before inference. The prompt includes each latest plan ID, version and rendered actions (including legacy text), plus check-in IDs and timestamps. General overview reads remain lean.
 
 Build VerificationContext in one read transaction using storage/repos/clinical.py. Include the target even if resolved, all other active or monitored conditions, equipment, restrictions, onset notes, three newest check-ins per condition, current prescriptions and prior plan IDs. Include completion summaries and free text as untrusted data. Sort ties by ID. Exclude unrelated history and keep the overview API lean.
 
@@ -40,9 +40,11 @@ Schema v10 stores one immutable `plan_drafts` row per verification request with 
 
 Each `plan_audits` row records a numbered attempt, model, verifier and prompt versions, time, outcome and separate redacted critical findings and warnings. An invalid first reply and its retry have distinct rows. Cancellation and service failures never confer a pass. Identical writes are idempotent and conflicting replays fail. Clinical reset cascades through both tables. Traces omit raw replies, prompts and provider errors.
 
-Until #55 and #56, the save tool still renders again and preserves the existing outage policy. Drafts stay outside plan reads and counts. All unlinked plan versions report `audit_status: unknown`, including legacy versions. A draft pass alone cannot establish what was saved.
+Schema v11 adds [activation history](../decisions/001-plan-lifecycle.md). The `plan_versions` view labels each condition’s newest version active and its older versions superseded. Each activation links one version to the passing attempt. Legacy and unlinked versions retain `audit_status: unknown`. Drafts stay outside plan reads and counts.
 
-**Proposed activation.** Keep activation separate using a unique draft-to-plan link. Release the read transaction before inference. Under BEGIN IMMEDIATE, return an already committed activation first, then compare inputs and audit ownership. On mismatch request re-verification. Otherwise insert the frozen plan and links and supersede its predecessor atomically. Roll back on any failure.
+The `draft_states` view derives state from the latest attempt and any activation. A provider outage returns `pending` and a `draft_id` regardless of precautions. Retry with identical inputs and `retry_draft_id` to append attempts. A completed retry returns `already_activated` with the original plan ID and current state. Changed inputs and rejected drafts require a new submission. Cancellation and repeated malformed responses still return errors.
+
+The tool releases read locks before inference. Under `BEGIN IMMEDIATE`, activation checks the passing attempt, prepares the plan again and compares the full input fingerprint before writing the version and link. A mismatch requires fresh verification. In #56, insert the frozen content directly and handle concurrent replays inside this transaction.
 
 ## Delivery and failure handling
 

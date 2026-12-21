@@ -8,6 +8,7 @@ from strands.tools.decorator import DecoratedFunctionTool
 from rehab_agent.clients.http import OperationCancelledError
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.storage.repos.plan import PlanInputs
 from rehab_agent.tools.plan_verifier import PlanVerificationResult, run_plan_verification
 from rehab_agent.tools.research.pipeline.llm import StageLLMCallable
 from rehab_agent.tools.responses import tool_error, tool_json
@@ -121,6 +122,7 @@ def create_memory_tools(
         action_plan_md: str = "",
         phases: list[dict[str, object]] | None = None,
         cited_sources: list[str] | None = None,
+        retry_draft_id: int | None = None,
     ) -> str:
         """Save a versioned, personalized 2-pillar rehab plan for a stored condition.
 
@@ -145,6 +147,7 @@ def create_memory_tools(
             phases: Optional list of structured phase objects for Pillar 2. Schema:
                 `[{"name": "Phase 1: ...", "goal": "Optional phase goal", "exercises": [{"exercise_slug": "canonical-card-slug", "prescription": "3x12, 3-0-3 tempo, 3x/week", "effort_pain_target": "RPE 7, pain <= 3/10", "why_this_exercise": "Optional override", "notes": "Optional personalized note", "regression_override": "Optional override", "progression_override": "Optional override"}]}]`.
                 Required keys: phase `name`, non-empty `exercises`, and per-exercise `exercise_slug` and `prescription`. Every `exercise_slug` must match an existing Exercise Card saved via `save_exercise_card`.
+            retry_draft_id: Use the draft_id from a pending receipt only when retrying unchanged inputs.
             cited_sources: Optional list of verified PMIDs, DOIs, and/or YouTube IDs/URLs already fetched via tools (e.g., ["PMID:32456789", "YT:abc12345678"]). Papers and videos linked on referenced Exercise Cards are merged automatically.
 
         Returns:
@@ -152,63 +155,66 @@ def create_memory_tools(
             title, markdown char counts, phase/exercise counts and slugs, verified paper and video
             links, and any evidence or `verification_warnings`), or `status: "rejected"` with
             `critical_violations` if the pre-commit clinical safety audit blocks saving.
+            An outage returns pending with draft_id. Replaying a completed retry returns
+            already_activated with the original plan ID and its current state.
         """
         if not phases and not action_plan_md.strip():
             return tool_error("Provide either non-empty phases or action_plan_md.")
 
-        try:
-            prepared = db.preview_plan_for_save(
-                condition_id=condition_id,
-                title=title,
-                understanding_md=understanding_md,
-                action_plan_md=action_plan_md,
-                phases=phases,
-                cited_sources=cited_sources or [],
-                require_verified_sources=True,
-            )
-        except ValueError as exc:
-            return tool_error(str(exc))
-
+        inputs: PlanInputs = {
+            "condition_id": condition_id,
+            "title": title,
+            "understanding_md": understanding_md,
+            "action_plan_md": action_plan_md,
+            "phases": phases,
+            "cited_sources": cited_sources,
+        }
         verification: PlanVerificationResult | None = None
-        if settings is not None or stage_llm is not None:
-            try:
+        try:
+            if settings is None and stage_llm is None:
+                if retry_draft_id is not None:
+                    return tool_error("Retry requires a configured verifier.")
+                prior_plan = db.get_latest_plan(condition_id)
+                plan = db.save_plan(**inputs, require_verified_sources=True)
+            else:
+                if retry_draft_id is not None:
+                    existing = db.audit_history.activation(retry_draft_id, condition_id)
+                    if existing:
+                        return tool_json(
+                            "already_activated",
+                            plan_id=existing[0],
+                            state=existing[1],
+                            draft_id=retry_draft_id,
+                        )
+                prepared = db.preview_plan_for_save(**inputs, require_verified_sources=True)
                 verification = run_plan_verification(
                     db=db,
                     prepared=prepared,
                     settings=settings,
                     stage_llm=stage_llm,
                     parent_trace_hook=parent_trace_hook,
+                    retry_draft_id=retry_draft_id,
                 )
-            except OperationCancelledError:
-                return tool_error("Plan verification cancelled by user.")
-
-            if verification.should_block:
-                if verification.status == "error_fail_closed":
-                    return tool_error(
-                        verification.error_message
-                        or "Plan safety verification failed while active doctor precautions exist."
+                if verification.unavailable:
+                    return tool_json(
+                        "pending", draft_id=verification.draft_id, error=verification.error_message
                     )
-                return tool_json(
-                    "rejected",
-                    error=(
-                        "Plan blocked by clinical safety verification. Resolve all "
-                        "critical_violations and call save_rehab_plan again."
-                    ),
-                    critical_violations=[v.to_dict() for v in verification.critical_violations],
-                    warnings=[w.to_dict() for w in verification.warnings],
+                if verification.status == "rejected":
+                    return tool_json(
+                        "rejected",
+                        draft_id=verification.draft_id,
+                        error="Plan blocked by clinical safety verification. Resolve all critical_violations and submit a new draft.",
+                        critical_violations=[v.to_dict() for v in verification.critical_violations],
+                        warnings=[w.to_dict() for w in verification.warnings],
+                    )
+                if verification.should_block or verification.draft_id is None:
+                    return tool_error(verification.error_message or "Plan verification incomplete.")
+                prior_plan = db.get_latest_plan(condition_id)
+                plan = db.audit_history.activate(
+                    verification.draft_id, verification.attempt, inputs
                 )
-
-        prior_plan = db.get_latest_plan(condition_id)
-        try:
-            plan = db.save_plan(
-                condition_id=condition_id,
-                title=title,
-                understanding_md=understanding_md,
-                action_plan_md=action_plan_md,
-                phases=phases,
-                cited_sources=cited_sources or [],
-                require_verified_sources=True,
-            )
+        except OperationCancelledError:
+            return tool_error("Plan verification cancelled by user.")
         except ValueError as exc:
             return tool_error(str(exc))
 
@@ -273,8 +279,7 @@ def create_memory_tools(
             extra["verification_status"] = verification.status
             if verification.warnings:
                 extra["verification_warnings"] = [w.to_dict() for w in verification.warnings]
-            if verification.error_message:
-                extra["verification_warning"] = verification.error_message
+            extra["draft_id"] = verification.draft_id
 
         return tool_json("saved", plan=compact_plan, **extra)
 

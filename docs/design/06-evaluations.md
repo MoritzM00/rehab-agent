@@ -33,7 +33,7 @@ def run_case(case: EvaluationCase, db: RehabDatabase) -> ObservedOutcome: ...
 | Planning | Missing units, valid legacy text, targeted revision | Validation and preservation of unaffected fields |
 | Adaptation | Missing follow-up, stale confirmation | Unknown values preserved, no automatic activation |
 
-Record the current outage policy until the lifecycle change lands. Use thread barriers for concurrent writes and fake clocks for deadlines. Check secrets and free text stay out of exported results.
+Check that outages preserve the active version with and without precautions, and that replaying a successful retry creates no duplicate. Use thread barriers for concurrent writes and fake clocks for deadlines. Check secrets and free text stay out of exported results.
 
 ## Reporting and release criteria
 

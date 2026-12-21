@@ -478,8 +478,9 @@ def test_v8_migration_adds_phases_and_unknown_audit_history_idempotently(tmp_pat
     latest = reopened.get_latest_plan(1)
     assert latest is not None and latest["version"] == 2
     assert latest["phases"][0]["exercises"][0]["exercise_slug"] == "side-lying-external-rotation"
-    assert {"plan_drafts", "plan_audits"} <= _table_names(db_path)
-    assert reopened.get_plan_by_version(1, 1) == legacy_plan
+    assert latest["state"] == "active"
+    assert {"plan_drafts", "plan_audits", "plan_activations"} <= _table_names(db_path)
+    assert reopened.get_plan_by_version(1, 1) == {**legacy_plan, "state": "superseded"}
     assert legacy_plan["audit_status"] == "unknown"
     details = reopened.get_condition_details(1)
     assert details and [item["audit_status"] for item in details["plan_history"]] == [

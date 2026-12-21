@@ -166,7 +166,7 @@ def test_runner_blocks_on_critical_violation(tmp_path: Path) -> None:
     assert len(result.critical_violations) == 1
 
 
-def test_runner_error_fails_open_without_precautions_and_closed_with_precautions(
+def test_runner_outage_blocks_with_and_without_precautions(
     tmp_path: Path,
 ) -> None:
     def broken_llm(
@@ -178,7 +178,6 @@ def test_runner_error_fails_open_without_precautions_and_closed_with_precautions
     ) -> str:
         raise RuntimeError("transient gateway timeout")
 
-    # No doctor_precautions -> fail-open with warning
     db_no_prec, cid_no_prec = _seed_plan_context(tmp_path / "no_prec")
     prep_no_prec = db_no_prec.preview_plan_for_save(
         condition_id=cid_no_prec,
@@ -186,10 +185,12 @@ def test_runner_error_fails_open_without_precautions_and_closed_with_precautions
         understanding_md="Load management.",
         action_plan_md="Isometrics.",
     )
-    open_res = run_plan_verification(db=db_no_prec, prepared=prep_no_prec, stage_llm=broken_llm)
-    assert open_res.status == "error_fail_open"
-    assert not open_res.should_block
-    assert open_res.error_message is not None
+    no_prec_result = run_plan_verification(
+        db=db_no_prec, prepared=prep_no_prec, stage_llm=broken_llm
+    )
+    assert no_prec_result.status == "error_fail_closed"
+    assert no_prec_result.should_block
+    assert no_prec_result.error_message is not None
 
     # Active doctor_precautions on another condition -> fail-closed
     db_prec, cid_prec = _seed_plan_context(

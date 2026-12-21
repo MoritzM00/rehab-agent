@@ -7,8 +7,14 @@ import json
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
-from rehab_agent.storage.models import PatientSnapshotItem
-from rehab_agent.storage.repos.plan import PreparedPlan
+from rehab_agent.storage.models import PatientSnapshotItem, PlanRecord
+from rehab_agent.storage.repos.clinical import get_patient_snapshot_in_conn
+from rehab_agent.storage.repos.plan import (
+    PlanInputs,
+    PreparedPlan,
+    insert_prepared_plan,
+    prepare_plan_for_save_in_conn,
+)
 from rehab_agent.utils.time import utc_now
 
 if TYPE_CHECKING:
@@ -31,6 +37,11 @@ class AuditAttempt:
     warnings: tuple[dict[str, str], ...] = ()
 
 
+def _fingerprint(plan: PreparedPlan, context: list[PatientSnapshotItem]) -> str:
+    inputs = _canonical({"plan": asdict(plan), "context": context})
+    return hashlib.sha256(inputs.encode()).hexdigest()
+
+
 class AuditHistory:
     def __init__(self, db: RehabDatabase) -> None:
         self.db = db
@@ -39,8 +50,7 @@ class AuditHistory:
         self, request_id: str, plan: PreparedPlan, context: list[PatientSnapshotItem]
     ) -> int:
         """Replay the same request safely, rejecting a changed draft or patient snapshot."""
-        inputs = _canonical({"plan": asdict(plan), "context": context})
-        fingerprint = hashlib.sha256(inputs.encode()).hexdigest()
+        fingerprint = _fingerprint(plan, context)
         with self.db._connect(immediate=True) as conn:
             conn.execute(
                 """
@@ -102,3 +112,45 @@ class AuditHistory:
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (*key, *values, utc_now()),
             )
+
+    def retry_attempt(
+        self, draft_id: int, plan: PreparedPlan, context: list[PatientSnapshotItem]
+    ) -> int:
+        with self.db._connect() as conn:
+            row = conn.execute("SELECT * FROM draft_states WHERE id = ?", (draft_id,)).fetchone()
+            if not row or row["state"] != "pending" or row["status"] != "error_fail_closed":
+                raise ValueError("Only a pending verification failure can be retried.")
+            if row["input_fingerprint"] != _fingerprint(plan, context):
+                raise ValueError(
+                    "Verification inputs changed. Submit a new draft without retry_draft_id."
+                )
+            return int(row["attempt"]) + 1
+
+    def activation(self, draft_id: int, condition_id: int) -> tuple[int, str] | None:
+        with self.db._connect() as conn:
+            row = conn.execute(
+                "SELECT plan_id, state FROM draft_states WHERE id=? AND condition_id=? AND plan_id IS NOT NULL",
+                (draft_id, condition_id),
+            ).fetchone()
+            return (row["plan_id"], row["state"]) if row else None
+
+    def activate(self, draft_id: int, attempt: int, inputs: PlanInputs) -> PlanRecord:
+        """Check current inputs under the same write lock that assigns the version."""
+        with self.db._connect(immediate=True) as conn:
+            row = conn.execute("SELECT * FROM draft_states WHERE id = ?", (draft_id,)).fetchone()
+            if (
+                not row
+                or row["state"] != "pending"
+                or row["attempt"] != attempt
+                or row["status"] not in ("passed", "passed_with_warnings")
+            ):
+                raise ValueError("A current passing audit is required for activation.")
+            plan = prepare_plan_for_save_in_conn(conn, **inputs, require_verified_sources=True)
+            context = get_patient_snapshot_in_conn(
+                conn, target_id=plan.condition_id, recent_checkins_per_condition=3
+            )
+            if _fingerprint(plan, context) != row["input_fingerprint"]:
+                raise ValueError(
+                    "Verification inputs changed. Submit a new draft without retry_draft_id."
+                )
+            return insert_prepared_plan(conn, plan, activation=(draft_id, attempt))
