@@ -1,6 +1,6 @@
 # Workout tracking and adaptive follow-up
 
-[Backend roadmap](../../ROADMAP.md#backend-implementation-plan) · Proposed design
+[Backend roadmap](../../ROADMAP.md#backend-implementation-plan) · [Planned work](https://github.com/MoritzM00/rehab-agent/milestone/6)
 
 Current check-ins in storage/repos/clinical.py belong to a condition. They capture pain scores, completion text, aggravating factors and notes. Exercise-level attribution requires stable prescription IDs from [structured planning](03-plan-building.md) and verified activation from [verification](01-verification.md).
 
@@ -39,3 +39,13 @@ def propose_revision(plan: PlanV2, assessment: PhaseAssessment) -> PlanDiff: ...
 **Acceptance** — Test skipped and partial sessions, a late follow-up, missing scores, conflicting trends, clinician restrictions, double submission and a plan changed during confirmation. No proposed adjustment activates without current verification and confirmation.
 
 **Open decision** — Choose observation windows and minimum data requirements per goal. Avoid universal clinical thresholds.
+
+## Delivery issues
+
+| Issue | Prerequisites |
+| --- | --- |
+| [#106 Log workouts and delayed follow-ups against original prescriptions](https://github.com/MoritzM00/rehab-agent/issues/106) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100) |
+| [#107 Summarize adherence and symptom trends with explicit missing data](https://github.com/MoritzM00/rehab-agent/issues/107) | [#106](https://github.com/MoritzM00/rehab-agent/issues/106) |
+| [#108 Assess phase readiness using recorded observations and restrictions](https://github.com/MoritzM00/rehab-agent/issues/108) | [#101](https://github.com/MoritzM00/rehab-agent/issues/101), [#107](https://github.com/MoritzM00/rehab-agent/issues/107) |
+| [#109 Prepare verified adjustment proposals without activating them](https://github.com/MoritzM00/rehab-agent/issues/109) | [#102](https://github.com/MoritzM00/rehab-agent/issues/102), [#105](https://github.com/MoritzM00/rehab-agent/issues/105), [#108](https://github.com/MoritzM00/rehab-agent/issues/108) |
+| [#110 Require confirmation of the current verified adjustment before activation](https://github.com/MoritzM00/rehab-agent/issues/110) | [#109](https://github.com/MoritzM00/rehab-agent/issues/109) |

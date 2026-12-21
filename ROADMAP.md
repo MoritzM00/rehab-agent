@@ -4,28 +4,28 @@ This document tracks the evolution of **`rehab-agent`**—both as a practical pe
 
 ## Backend implementation plan
 
-Start with the [verification and reliability milestone](https://github.com/MoritzM00/rehab-agent/milestone/1). [PR #51](https://github.com/MoritzM00/rehab-agent/pull/51) covers audit parsing, citation handling, recent check-ins and exercise-specific evidence. The design documents describe proposed behavior and completion criteria. Track delivery in the linked issues.
+The next Researcher tasks are [Europe PMC access](https://github.com/MoritzM00/rehab-agent/issues/77) and the [OpenAlex pilot](https://github.com/MoritzM00/rehab-agent/issues/78). Both can proceed independently alongside [Coach report comparison](https://github.com/MoritzM00/rehab-agent/issues/70).
 
-| Milestone | Design | Starting point |
+| Workstream | Design | Delivery status |
 | --- | --- | --- |
-| 1. Reliability | [Verification and reliable plan saves](docs/design/01-verification.md) and [Exercise card reuse and evidence](docs/design/02-exercise-curator.md) | Card reuse and audit context can proceed independently after #51 |
-| 2. Planning | [Structured plans and revisions](docs/design/03-plan-building.md) | Start with backward-compatible prescriptions, then phase criteria and diffs |
-| 3. Evidence | [Research and claim attribution](docs/design/04-researcher.md) | [Researcher milestone](https://github.com/MoritzM00/rehab-agent/milestone/2) starts with retrieval baselines. Claim review needs passage links |
-| 4. Follow-up | [Workout tracking and adaptive follow-up](docs/design/05-adaptive-rehab.md) | Session logs need stable prescription IDs. Activation needs verified snapshots |
-| All milestones | [Offline evaluations and release checks](docs/design/06-evaluations.md) | Scripted audit and refresh cases implemented. Extend coverage in each feature PR |
+| [Reliability](https://github.com/MoritzM00/rehab-agent/milestone/1) | [Verification and reliable plan saves](docs/design/01-verification.md) and [Exercise card reuse and evidence](docs/design/02-exercise-curator.md) | Initial reliability issues #52–58 completed |
+| [Planning](https://github.com/MoritzM00/rehab-agent/milestone/5) | [Structured plans and revisions](docs/design/03-plan-building.md) | Start with legacy-compatible readers and stable prescription IDs |
+| [Evidence](https://github.com/MoritzM00/rehab-agent/milestone/2) | [Research and claim attribution](docs/design/04-researcher.md) | Baseline, query expansion and ranking complete. Provider trials are next |
+| [Follow-up](https://github.com/MoritzM00/rehab-agent/milestone/6) | [Workout tracking and adaptive follow-up](docs/design/05-adaptive-rehab.md) | Session logs need stable prescription IDs. Adjustments need verified snapshots and confirmation |
+| All workstreams | [Offline evaluations and release checks](docs/design/06-evaluations.md) | Scripted audit and refresh cases implemented. Extend coverage in each feature PR |
 
-### [Maintainable application boundaries](https://github.com/MoritzM00/rehab-agent/milestone/4)
+### [Maintainable application boundaries](https://github.com/MoritzM00/rehab-agent/milestone/4) · completed
 
-Track these independent refactors alongside feature work. Each linked issue records its acceptance criteria and delivery status.
+All six refactors merged in [PRs #93–98](https://github.com/MoritzM00/rehab-agent/compare/b73cb59...3a174dc).
 
-- Researcher work separates [pipeline stages](https://github.com/MoritzM00/rehab-agent/issues/87) and [literature providers](https://github.com/MoritzM00/rehab-agent/issues/92) before adding providers.
-- Plan and storage work isolates [plan submission](https://github.com/MoritzM00/rehab-agent/issues/88) and adds [domain accessors](https://github.com/MoritzM00/rehab-agent/issues/89) while retaining current database calls.
-- Interface work shares [commands and session helpers](https://github.com/MoritzM00/rehab-agent/issues/90) and isolates the [chat stream lifecycle](https://github.com/MoritzM00/rehab-agent/issues/91).
+- The Researcher now separates [pipeline stages](https://github.com/MoritzM00/rehab-agent/issues/87) and [literature providers](https://github.com/MoritzM00/rehab-agent/issues/92).
+- The application now isolates [plan submission](https://github.com/MoritzM00/rehab-agent/issues/88) and adds [domain accessors](https://github.com/MoritzM00/rehab-agent/issues/89) while retaining current database calls.
+- The CLI and web UI share [commands and session helpers](https://github.com/MoritzM00/rehab-agent/issues/90) and the web server isolates the [chat stream lifecycle](https://github.com/MoritzM00/rehab-agent/issues/91).
 
 ### Milestone 1 issues
 
-- [#52 Refresh exercise cards when evidence or equipment changes](https://github.com/MoritzM00/rehab-agent/issues/52) — Small · ready after #51
-- [#53 Build a dedicated patient context for plan verification](https://github.com/MoritzM00/rehab-agent/issues/53) — Small · ready after #51
+- [#52 Refresh exercise cards when evidence or equipment changes](https://github.com/MoritzM00/rehab-agent/issues/52) — Implemented in [curator reuse checks](src/rehab_agent/tools/curator/reuse.py) for evidence, timestamps and equipment
+- [#53 Build a dedicated patient context for plan verification](https://github.com/MoritzM00/rehab-agent/issues/53) — Implemented with a [patient snapshot](src/rehab_agent/storage/access/clinical.py) for the verifier
 - [#54 Persist verification outcomes against immutable plan drafts](https://github.com/MoritzM00/rehab-agent/issues/54) — Implemented for verified drafts. Activation is covered by #55 and #56.
 - [#55 Introduce pending, active and superseded plan states](https://github.com/MoritzM00/rehab-agent/issues/55) — Implemented with pending retries and activation history
 - [#56 Activate only the exact verified plan snapshot](https://github.com/MoritzM00/rehab-agent/issues/56) — Implemented with atomic freshness checks and idempotent activation
@@ -41,7 +41,7 @@ Track these independent refactors alongside feature work. Each linked issue reco
 
 ### [Researcher evidence discovery and full-text access](https://github.com/MoritzM00/rehab-agent/milestone/2) · in progress
 
-Start with [the Researcher design](docs/design/04-researcher.md#evidence-discovery-and-full-text-access) and [evaluation protocol](docs/design/06-evaluations.md#researcher-evaluations). This work can proceed alongside #68–70. Coach evaluations continue to use frozen knowledge.
+Start with [the Researcher design](docs/design/04-researcher.md#evidence-discovery-and-full-text-access) and [evaluation protocol](docs/design/06-evaluations.md#researcher-evaluations). This work can proceed alongside #70. Coach evaluations continue to use frozen knowledge.
 
 | Issue | Deliverable | Prerequisite |
 | --- | --- | --- |
@@ -49,8 +49,8 @@ Start with [the Researcher design](docs/design/04-researcher.md#evidence-discove
 | [#74](https://github.com/MoritzM00/rehab-agent/issues/74) | Expand clinical terms and reserve a PubMed guideline search (implemented in [queries.py](src/rehab_agent/tools/research/pipeline/queries.py) and [pubmed.py](src/rehab_agent/clients/literature/pubmed.py)) | Done |
 | [#75](https://github.com/MoritzM00/rehab-agent/issues/75) | Merge paper identities and rank for relevance before triage (implemented in [reconcile.py](src/rehab_agent/tools/research/pipeline/reconcile.py) and [ranking.py](src/rehab_agent/tools/research/pipeline/ranking.py)) | Done |
 | [#76](https://github.com/MoritzM00/rehab-agent/issues/76) | Assess PEDro and Cochrane coverage and access terms (deferred in [ADR 002](docs/decisions/002-pedro-cochrane-assessment.md)) | Done |
-| [#77](https://github.com/MoritzM00/rehab-agent/issues/77) | Retrieve eligible Europe PMC text and assess Unpaywall overlap | #75 |
-| [#78](https://github.com/MoritzM00/rehab-agent/issues/78) | Pilot OpenAlex when PubMed leaves a gap | #74 and #75 |
+| [#77](https://github.com/MoritzM00/rehab-agent/issues/77) | Retrieve eligible Europe PMC text and assess Unpaywall overlap | Ready (#75 complete) |
+| [#78](https://github.com/MoritzM00/rehab-agent/issues/78) | Pilot OpenAlex when PubMed leaves a gap | Ready (#74 and #75 complete) |
 | [#79](https://github.com/MoritzM00/rehab-agent/issues/79) | Compare runs, audit attribution and decide which changes to adopt | Results or documented deferrals from #73–78 |
 
 ---
@@ -113,11 +113,11 @@ The agent already renders structured phases from reusable exercise cards, checks
 
 ### 3. Structured plan building · medium to large
 
-- [ ] **Typed prescriptions.** Model sets, repetitions, holds, rest, frequency, load, tempo, effort, range of motion and symptom constraints as appropriate for each modality. Preserve legacy free text and deterministic Markdown rendering.
-- [ ] **Phase transitions.** Store goals, entry and exit criteria, functional milestones, reassessment dates, stop rules, hold and regression criteria, and required clinician clearance. Validate completeness, equipment, duplicate exercises and explicit restrictions in Python before model review.
-- [ ] **Revision history.** Show additions, removals, retained exercises and dose changes with reasons and links to relevant check-ins, restrictions and evidence. Test that unrelated prescriptions survive a targeted edit.
-- [ ] **Exercise alternatives.** Link cards by progression, regression, movement and equipment alternatives. Use stable request IDs for variants and guard against concurrent slug collisions.
-- [ ] **Combined weekly schedule.** Reconcile active plans, overlapping movements, duplicate prescriptions and total workload with other training, available days, equipment and session duration. Audit the combined schedule.
+- [ ] **Typed prescriptions.** Model sets, repetitions, holds, rest, frequency, load, tempo, effort, range of motion and symptom constraints as appropriate for each modality. Preserve legacy free text and deterministic Markdown rendering. [#99](https://github.com/MoritzM00/rehab-agent/issues/99) · [#100](https://github.com/MoritzM00/rehab-agent/issues/100)
+- [ ] **Phase transitions.** Store goals, entry and exit criteria, functional milestones, reassessment dates, stop rules, hold and regression criteria, and required clinician clearance. Validate completeness, equipment, duplicate exercises and explicit restrictions in Python before model review. [#101](https://github.com/MoritzM00/rehab-agent/issues/101)
+- [ ] **Revision history.** Show additions, removals, retained exercises and dose changes with reasons and links to relevant check-ins, restrictions and evidence. Test that unrelated prescriptions survive a targeted edit. [#102](https://github.com/MoritzM00/rehab-agent/issues/102)
+- [ ] **Exercise alternatives.** Link cards by progression, regression, movement and equipment alternatives. Use stable request IDs for variants and guard against concurrent slug collisions. [#103](https://github.com/MoritzM00/rehab-agent/issues/103) · [#104](https://github.com/MoritzM00/rehab-agent/issues/104)
+- [ ] **Combined weekly schedule.** Reconcile active plans, overlapping movements, duplicate prescriptions and total workload with other training, available days, equipment and session duration. Audit the combined schedule. [#105](https://github.com/MoritzM00/rehab-agent/issues/105)
 
 ### 4. Research and evidence verification · large
 
@@ -128,9 +128,9 @@ The agent already renders structured phases from reusable exercise cards, checks
 
 ### 5. Adaptive follow-up · large · depends on structured prescriptions and verification history
 
-- [ ] **Session records.** Link check-ins to plan version, phase and exercise. Capture planned and completed work, actual load, effort, symptoms during and after exercise, next-day response, skipped work, obstacles and preferences.
-- [ ] **Trend review.** Compare multi-week pain and adherence trends against phase criteria. Explain what changed, which goals are met and where observations are insufficient. Track whether prior adjustments achieved their goals.
-- [ ] **Proposed adjustments.** Generate a reasoned diff for progression, holding or regression. Recheck all doctor precautions and active conditions, repeat verification and get user confirmation before activation. Keep the agent non-diagnostic.
+- [ ] **Session records.** Link check-ins to plan version, phase and exercise. Capture planned and completed work, actual load, effort, symptoms during and after exercise, next-day response, skipped work, obstacles and preferences. [#106](https://github.com/MoritzM00/rehab-agent/issues/106)
+- [ ] **Trend review.** Compare multi-week pain and adherence trends against phase criteria. Explain what changed, which goals are met and where observations are insufficient. Track whether prior adjustments achieved their goals. [#107](https://github.com/MoritzM00/rehab-agent/issues/107) · [#108](https://github.com/MoritzM00/rehab-agent/issues/108)
+- [ ] **Proposed adjustments.** Generate a reasoned diff for progression, holding or regression. Recheck all doctor precautions and active conditions, repeat verification and get user confirmation before activation. Keep the agent non-diagnostic. [#109](https://github.com/MoritzM00/rehab-agent/issues/109) · [#110](https://github.com/MoritzM00/rehab-agent/issues/110)
 
 ### Implementation and evaluation
 

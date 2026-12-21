@@ -1,8 +1,8 @@
 # Exercise card reuse and evidence
 
-[Backend roadmap](../../ROADMAP.md#backend-implementation-plan) · Proposed design
+[Backend roadmap](../../ROADMAP.md#backend-implementation-plan) · Reuse implemented in [#52](https://github.com/MoritzM00/rehab-agent/issues/52)
 
-The curator in tools/curator/runner.py reuses cards mainly based on notes and demo availability. This can ignore newly supplied evidence or equipment changes. [PR #51](https://github.com/MoritzM00/rehab-agent/pull/51) scopes candidate URLs and papers per exercise. Build refresh decisions on that boundary.
+The curator checks evidence and equipment before reusing a card. [PR #51](https://github.com/MoritzM00/rehab-agent/pull/51) scopes candidate URLs and papers per exercise. Track [batch IDs and revision checks](https://github.com/MoritzM00/rehab-agent/issues/103) separately from [exercise relationships](https://github.com/MoritzM00/rehab-agent/issues/104).
 
 ## Reuse contract
 
