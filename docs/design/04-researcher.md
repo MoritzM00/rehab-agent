@@ -26,7 +26,7 @@ At `387aa7d`, `tools/research/pipeline/parse.py` accepts up to two PubMed querie
 | Candidate | Question to answer before rollout |
 | --- | --- |
 | [OpenAlex Works](https://help.openalex.org/how-to/finding-high-quality-evidence/) | Which relevant, verifiable papers does it add beyond improved PubMed at equal cost limits? |
-| [PEDro](https://pedro.org.au/english/learn/search-help/) and [Cochrane Library](https://www.cochranelibrary.com/) | Which eligible studies or reviews are unique? Document allowed access to metadata, ratings and text separately. Keep manual PMID or DOI entry where automated use is unclear. |
+| [PEDro](https://pedro.org.au/english/learn/search-help/) and [Cochrane Library](https://www.cochranelibrary.com/) | **Deferred ([#76](https://github.com/MoritzM00/rehab-agent/issues/76), [ADR 002](../decisions/002-pedro-cochrane-assessment.md)).** Both prohibit automated scraping/AI ingestion without a license. Keep manual PMID/DOI entry for PEDro and non-MEDLINE CENTRAL; use PubMed and Europe PMC (#77) for permitted CDSR access. |
 | [Europe PMC](https://europepmc.org/RestfulWebService) | Does permitted open XML recover a missing passage after the existing PMC path fails? Measure overlap by article and version. |
 | [Unpaywall](https://unpaywall.org/products/api) | Its documentation describes shared data with OpenAlex. Does a separate DOI lookup add usable locations? Avoid duplicate requests and keep contact details out of traces. |
 

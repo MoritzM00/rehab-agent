@@ -40,7 +40,7 @@ Start with [the Researcher design](docs/design/04-researcher.md#evidence-discove
 | [#73](https://github.com/MoritzM00/rehab-agent/issues/73) | Measure where relevant papers disappear and which claims have support (implemented in [evals/research](evals/research/runner.py)) | Done |
 | [#74](https://github.com/MoritzM00/rehab-agent/issues/74) | Expand clinical terms and reserve a PubMed guideline search (implemented in [queries.py](src/rehab_agent/tools/research/pipeline/queries.py) and [client.py](src/rehab_agent/clients/literature/client.py)) | Done |
 | [#75](https://github.com/MoritzM00/rehab-agent/issues/75) | Merge paper identities and rank for relevance before triage | #73 |
-| [#76](https://github.com/MoritzM00/rehab-agent/issues/76) | Assess PEDro and Cochrane coverage and access terms | Start now, compare on #73 |
+| [#76](https://github.com/MoritzM00/rehab-agent/issues/76) | Assess PEDro and Cochrane coverage and access terms (deferred in [ADR 002](docs/decisions/002-pedro-cochrane-assessment.md)) | Done |
 | [#77](https://github.com/MoritzM00/rehab-agent/issues/77) | Retrieve eligible Europe PMC text and assess Unpaywall overlap | #75 |
 | [#78](https://github.com/MoritzM00/rehab-agent/issues/78) | Pilot OpenAlex when PubMed leaves a gap | #74 and #75 |
 | [#79](https://github.com/MoritzM00/rehab-agent/issues/79) | Compare runs, audit attribution and decide which changes to adopt | Results or documented deferrals from #73–78 |
