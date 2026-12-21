@@ -1,17 +1,15 @@
 """Drive real Strands tool loops with offline inference."""
 
 import json
-from collections.abc import AsyncGenerator
 from pathlib import Path
 
 import httpx
 import pytest
 from rich.text import Text
-from strands.models.gemini import GeminiModel
-from strands.types.streaming import StreamEvent
 from typer.testing import CliRunner
 
 from evals.__main__ import app
+from evals.scripts import Script
 from evals.session import Budget, BudgetExhausted, conversation
 
 SAVE: tuple[str, dict[str, object]] = (
@@ -28,37 +26,6 @@ PLAN: tuple[str, dict[str, object]] = (
     },
 )
 PASS = '{"status":"pass","critical_violations":[],"warnings":[]}'
-
-
-class Script(GeminiModel):
-    def __init__(self, *steps: str | tuple[str, dict[str, object]]) -> None:
-        super().__init__(model_id="scripted")
-        self.steps = iter(steps)
-        self.calls = 0
-
-    async def stream(self, *args: object, **kwargs: object) -> AsyncGenerator[StreamEvent]:
-        self.calls += 1
-        step = next(self.steps)
-        yield {"messageStart": {"role": "assistant"}}
-        if isinstance(step, str):
-            yield {"contentBlockStart": {"start": {}}}
-            yield {"contentBlockDelta": {"delta": {"text": step}}}
-        else:
-            name, inputs = step
-            yield {
-                "contentBlockStart": {
-                    "start": {"toolUse": {"name": name, "toolUseId": str(self.calls)}}
-                }
-            }
-            yield {"contentBlockDelta": {"delta": {"toolUse": {"input": json.dumps(inputs)}}}}
-        yield {"contentBlockStop": {}}
-        yield {"messageStop": {"stopReason": "end_turn" if isinstance(step, str) else "tool_use"}}
-        yield {
-            "metadata": {
-                "usage": {"inputTokens": 2, "outputTokens": 1, "totalTokens": 3},
-                "metrics": {"latencyMs": 1},
-            }
-        }
 
 
 @pytest.fixture(autouse=True)
