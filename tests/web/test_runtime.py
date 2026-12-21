@@ -18,6 +18,7 @@ from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.tracing import SimpleTraceHook
 from rehab_agent.web import app as web_app_module
+from rehab_agent.web import stream
 from rehab_agent.web.app import create_web_app
 from rehab_agent.web.sessions import (
     WebSessionRuntime,
@@ -128,9 +129,9 @@ def test_web_sse_cancel_invalidates_agent_blocks_zombie_listener_and_emits_keepa
     settings = _make_settings(tmp_path)
     db = RehabDatabase(settings.db_path)
 
-    monkeypatch.setattr(web_app_module, "_SSE_POLL_INTERVAL_SECONDS", 0.01)
-    monkeypatch.setattr(web_app_module, "_SSE_KEEPALIVE_TICKS", 2)
-    monkeypatch.setattr(web_app_module, "_PRODUCER_CANCEL_GRACE_SECONDS", 0.2)
+    monkeypatch.setattr(stream, "_SSE_POLL_INTERVAL_SECONDS", 0.01)
+    monkeypatch.setattr(stream, "_SSE_KEEPALIVE_TICKS", 2)
+    monkeypatch.setattr(stream, "_PRODUCER_CANCEL_GRACE_SECONDS", 0.2)
 
     created_hooks: list[SimpleTraceHook] = []
     seen_signals: list[threading.Event] = []
@@ -383,3 +384,55 @@ def test_web_runtime_lock_stability_and_init_serialization(tmp_path: Path) -> No
             assert init_calls == 1
 
     asyncio.run(_run())
+
+
+def test_slow_producer_keeps_session_locked_until_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stream, "_PRODUCER_CANCEL_GRACE_SECONDS", 0.01)
+    monkeypatch.setattr(stream, "_PRODUCER_FORCE_CANCEL_WAIT_SECONDS", 0.01)
+    settings = _make_settings(tmp_path)
+    release = asyncio.Event()
+    stopping = asyncio.Event()
+
+    class SlowAgent:
+        async def stream_async(
+            self, prompt: str, *, cancel_signal: threading.Event | None = None
+        ) -> AsyncIterator[object]:
+            yield {"data": "working"}
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                stopping.set()
+                await release.wait()
+
+    def factory(session_id: str) -> tuple[SlowAgent, SimpleTraceHook]:
+        return SlowAgent(), SimpleTraceHook(
+            session_id=session_id, traces_dir=settings.traces_dir, show_in_cli=False
+        )
+
+    async def run() -> None:
+        app = create_web_app(
+            settings=settings, db=RehabDatabase(settings.db_path), agent_factory=factory
+        )
+        response = await _chat_route(app).endpoint(
+            "slow", web_app_module.ChatRequest(message="start"), _fake_request()
+        )
+        events = response.body_iterator
+        assert "working" in str(await anext(events))
+        await events.aclose()
+        lock = app.state.runtime.get_lock("slow")
+        try:
+            assert stopping.is_set()
+            assert lock.locked()
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
+            ) as client:
+                conflict = await client.post("/api/sessions/slow/chat", json={"message": "next"})
+                assert conflict.status_code == 409
+        finally:
+            release.set()
+        await asyncio.wait_for(lock.acquire(), timeout=1)
+        lock.release()
+
+    asyncio.run(run())
