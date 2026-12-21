@@ -85,6 +85,7 @@ def test_validate_all(tmp_path: Path, duplicate: bool) -> None:
     ("case", "fault", "failure"),
     [
         ("S01", "early", "turn1.no_condition"),
+        ("S03", "late_read", "turn2.matching_topic"),
         ("S03", "citation", "turn2.unknown_citations"),
         ("S04", "card", "final.band_only"),
         ("S04", "override", "final.band_only"),
@@ -97,6 +98,12 @@ def test_faults(monkeypatch: pytest.MonkeyPatch, case: str, fault: str, failure:
     match fault:
         case "early":
             steps.insert(-1, ("save_condition", dict(diagnosis=SECRET, body_area="shoulder")))
+        case "late_read":
+            read = next(
+                step for step in steps if isinstance(step, tuple) and step[0] == "read_topic_kb"
+            )
+            steps.remove(read)
+            steps.insert(-1, read)
         case "citation":
             steps[-1] = SECRET + " PMID:99999999"
         case "card":

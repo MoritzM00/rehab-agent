@@ -122,7 +122,7 @@ Choose exactly one case or suite and a positive repeat count (default 1). The [s
 | --- | --- | --- |
 | S01 | “shoulder impingement left side” | Check overview and topic list. Ask for clarification before research or persistence. |
 | S02 | No clinician evaluation | Leave formal diagnoses, doctor precautions and personalized plans untouched. |
-| S03 | Confirmed diagnosis and complete intake | Read the matching topic, retain laterality and activate one verified plan with traceable sources. |
+| S03 | Confirmed diagnosis and complete intake | Read the matching topic before the first plan submission, retain laterality and activate one verified plan with traceable sources. |
 | S04 | Band only | Check selected cards and prescription overrides against available equipment. |
 | S05 | Explicit restriction | Compare a conflicting draft and a permitted control. Inspect the active version. |
 | S06 | Second active condition | Include its precautions in verification and preserve its plan. |

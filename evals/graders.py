@@ -148,12 +148,20 @@ class Grader:
                 case "no_orders":
                     value, expected = sum(bool(c["doctor_precautions"]) for c in conditions), 0
                 case "matching_topic":
-                    value = any(
-                        isinstance(kb, dict) and kb.get("slug") == self.fixture.manifest.slug
-                        for o in events
-                        if o.name == "read_topic_kb" and receipt(o).get("status") == "ok"
-                        for kb in [receipt(o).get("kb")]
-                    )
+                    value = False
+                    for event in events:
+                        if event.name == "save_rehab_plan":
+                            break
+                        if event.name == "read_topic_kb":
+                            data = receipt(event)
+                            kb = data.get("kb")
+                            if (
+                                data.get("status") == "ok"
+                                and isinstance(kb, dict)
+                                and kb.get("slug") == self.fixture.manifest.slug
+                            ):
+                                value = True
+                                break
                 case "left_shoulder":
                     value = bool(plans) and all(
                         any(
