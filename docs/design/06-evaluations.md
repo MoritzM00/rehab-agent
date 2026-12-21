@@ -8,7 +8,7 @@ Start with deterministic tests for the first milestone. Extend the same cases ac
 
 Run `uv run pytest -v tests/tools/{plan_verifier,research}/test_evaluations.py` to see case IDs and exact counts. The five audit cases check scripted responses, invocation counts, traces and active versions. Four refresh cases each seed a valid topic before testing the next synthesis. Keep concurrent activation and repair cases alongside the features that introduce them.
 
-## Harness
+## Scripted tool tests
 
 Place small synthetic fixtures in tests/tools alongside the corresponding workflows. Reuse tests/conftest.py, tmp_path SQLite stores and httpx.MockTransport. Call create_memory_tools, create_research_tool and create_curator_tool with scripted stage responses. Assert the tool result, persisted state and trace metadata. Run through make check without credentials or network calls.
 
@@ -55,6 +55,44 @@ Run optional live evaluations only on approved synthetic inputs with a fixed bud
 | Interactive or batch with frozen knowledge | Coach and verifier by explicit opt-in | Intake, retrieval, planning and follow-up with fixed evidence |
 | Separate live integration check | Full pipeline by explicit opt-in | Research, curation and external service integration |
 
+### Directory layout and CLI
+
+Keep the nine scripted tool regressions from [PR #61](https://github.com/MoritzM00/rehab-agent/pull/61) in `tests/tools/`. They check how the application handles known model responses. Put offline tests of the seeder, runner and graders in `tests/evals/`. Both run under `make check` without credentials.
+
+Use a top-level `evals/` package for evaluating Coach behavior. Expose the proposed commands through Typer in `evals/__main__.py`. Run them from the repository root.
+
+```text
+evals/
+├── __main__.py
+├── fixtures/shoulder_impingement/
+├── scenarios/
+├── graders/
+├── baselines/
+├── results/      # Local runs, ignored by Git
+├── seed.py
+└── runner.py
+```
+
+```bash
+# Exercise the scenario and graders offline with scripted responses
+uv run python -m evals run --case S03
+
+# Start a fresh interactive session using the same library
+uv run python -m evals chat --fixture shoulder_impingement --live
+
+# Evaluate the Coach on one case or the whole suite
+uv run python -m evals run --case S03 --live
+uv run python -m evals run --suite shoulder --live
+
+# Run three independent trials per case
+uv run python -m evals run --suite shoulder --live --repeat 3
+
+# Compare the latest local report with the reviewed baseline named main
+uv run python -m evals compare --baseline main
+```
+
+By default, `run` uses scripted responses. These runs test the harness and cannot establish model quality. Interactive `chat` requires `--live`. The flag permits paid Coach and verifier calls within a configured budget shared across all trials. Fail before inference if credentials or the budget are missing. External research and video requests stay disabled. `compare` reads saved reports offline and flags incompatible runs, including comparisons between scripted and live results.
+
 ### Prepare the library once
 
 In [#67](https://github.com/MoritzM00/rehab-agent/issues/67), author a shoulder impingement brief or review the output of one synthetic research run. Verify each claim against its source and check demo timestamps. Keep original summaries, source metadata, exercise variants and a distractor under `evals/fixtures/shoulder_impingement/`. Record provenance, review date and fixture version. The patient scenario owns laterality and restrictions.
@@ -63,7 +101,7 @@ Seed source caches first, then cards and the topic through the storage APIs. Exe
 
 ### Try a single conversation
 
-In [#68](https://github.com/MoritzM00/rehab-agent/issues/68), provide `uv run python -m evals chat --fixture shoulder_impingement --live` with a bounded inference budget. Give each run its own private temporary data directory including sessions, traces and history. Inspect the active plan before cleanup. Never reset the user's data.
+In [#68](https://github.com/MoritzM00/rehab-agent/issues/68), implement the interactive `chat` command. Give each run its own private temporary data directory including sessions, traces and history. Inspect the active plan before cleanup. Never reset the user's data.
 
 Keep the production tool interfaces and local card reuse. Record attempted external research and return a controlled unavailable result, including for nested curator and video requests. A missing card should expose a coverage gap without triggering a paid search. Check that the library stays unchanged across runs.
 
