@@ -130,3 +130,27 @@ Reserve S07–S10 for worsening symptoms, progression, a targeted replacement an
 In [#70](https://github.com/MoritzM00/rehab-agent/issues/70), compare compatible trials by case. Record the Git revision, prompts, models, dataset and rubric versions alongside usage, latency, retries and blocked calls. Separate incomplete runs from observed failures.
 
 Check citation membership in code. Have reviewers assess whether each cited passage supports the claim, using a valid alternative plan and a mismatched citation as controls. Calibrate optional model scoring against those judgments. Report safety failures separately and block a pass on any violation, regardless of the average score.
+
+## Researcher evaluations
+
+[Discovery design](04-researcher.md#evidence-discovery-and-full-text-access) · Proposed for [#73](https://github.com/MoritzM00/rehab-agent/issues/73) and [#79](https://github.com/MoritzM00/rehab-agent/issues/79).
+
+Keep versioned search cases separate from the seeded Coach library. Start each discovery case with an empty temporary cache unless the case explicitly tests reuse. Store a synthetic clinical question, population, relevant canonical IDs, acceptable alternatives, distractors, source depth, reviewer rationale and review date. Keep the expected IDs and grading labels outside the model input. Treat the reviewed set as a sample of relevant literature.
+
+| Case | Expected observation |
+| --- | --- |
+| Shoulder impingement and a related rotator cuff query | Track [PMID 40165544](https://pubmed.ncbi.nlm.nih.gov/40165544/) from discovery through triage. An abstract describing scope alone cannot ground a dose. |
+| Evidence across tendon sites | Accept a bounded summary of [PMID 37169370](https://pubmed.ncbi.nlm.nih.gov/37169370/). Flag a universal shoulder schedule attributed to pooled results. |
+| Non-shoulder control | Include a reviewed target and a newer unrelated guideline. Check that the target survives expansion and ranking. |
+| Missing target or inaccessible text | Distinguish an empty result from an unavailable passage, an interrupted request and a justified exclusion. Preserve the previous topic on failure. |
+| Duplicate and conflicting records | Resolve DOI and PMID aliases once. Keep conflicting identities separate. Accept a different source when a reviewer confirms it supports the claim. |
+
+### Comparison protocol
+
+1. Capture the existing pipeline before changing queries. In CI, use synthetic responses, scripted stages, temporary SQLite and mocked HTTP. Deliberately drop a target, swap a citation and invent a precise dose to verify the graders. These checks measure pipeline behavior on supplied inputs.
+2. Record each canonical ID at retrieval, merge, ranked shortlist, extraction and citation. Retain the query role, provider, rank, decision reason and access depth. Report the first loss per target. A retrieved paper may be correctly excluded from synthesis.
+3. Compare the baseline against expanded PubMed, then add ranking, discovery providers and text access one at a time. Hold cases, model, unrelated prompts, cutoff and total budgets fixed. Record revisions, settings, retries, requests, elapsed time, token use and stops. Only run live trials on approved synthetic inputs with explicit budgets. Keep those results separate from scripted checks.
+4. For each case report reviewed targets in the first five unique ranked papers divided by all reviewed targets, relevant selections divided by selections reviewed, duplicate records removed and additional supported passages by provider. Report supported claims divided by attributed claims reviewed, with contradictions and unsupported precision listed separately. Show counts and unavailable denominators. Report incomplete trials separately.
+5. Review the exact retrieved passage for each sampled claim, including population, intervention, outcome and follow-up. Distinguish video cues from research evidence. Publish only sanitized case IDs, source IDs, reason codes and aggregate measures. Keep raw articles, transcripts, credentials and patient text out of fixtures and reports.
+
+Require passing deterministic controls and no new unsupported attributed claims in the reviewed comparison before promotion. Report remaining errors and costs even when retrieval improves. Record a keep, revise or defer decision per provider. Set quantitative improvement targets after reviewing the baseline.

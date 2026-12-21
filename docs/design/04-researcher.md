@@ -4,6 +4,36 @@
 
 The staged pipeline in tools/research/pipeline/runner.py plans queries, searches, triages, extracts and synthesizes. A verified identifier establishes retrieval. The plan verifier currently sees a 500-character abstract excerpt or 250-character video description, which can omit the passage needed to support a claim. [PR #51](https://github.com/MoritzM00/rehab-agent/pull/51) removes automatic citation substitution.
 
+## Evidence discovery and full-text access
+
+[Milestone and issues](https://github.com/MoritzM00/rehab-agent/milestone/2) · Proposed. Begin with the [Researcher evaluation protocol](06-evaluations.md#researcher-evaluations).
+
+The synthetic shoulder brief omitted the [2025 rotator cuff guideline](https://pubmed.ncbi.nlm.nih.gov/40165544/). PubMed indexes it. The omission could arise during search, ranking, triage, extraction or synthesis. Record the last stage reached and why a candidate was dropped before changing providers. A relevant guideline may still lack an accessible passage for a particular recommendation.
+
+### Current behavior
+
+At `387aa7d`, `tools/research/pipeline/parse.py` accepts up to two PubMed queries. The search stage requests five papers per query. In `clients/literature/client.py`, guidelines and reviews compete within a shared filter. The client also tries a broader search if fewer than two filtered IDs return at this limit. Crossref resolves known DOIs and PMC supplies available full text. The pipeline already merges matching citation keys and retains user references.
+
+### Proposed retrieval sequence
+
+1. **Plan searches by question (#74).** Keep the original clinical concept and use related terms for discovery. For example, try subacromial pain and rotator cuff tendinopathy for shoulder impingement while preserving population distinctions. Reserve one query for guidelines using publication type and title terms. Use the other for the specific intervention or outcome. Fall back to a broader search when appropriate. Keep expected evaluation IDs out of runtime queries.
+2. **Reconcile candidates (#75).** Retain provider, query role, verified identifiers, publication type, access hints and user-reference status. Merge matching PMID, PMCID or normalized DOI aliases before triage. Flag conflicting identifiers and avoid title-only merges. Keep the richest verified text for the matching version. Rank first for population and question fit, then design, recency and available passages. Use a stable identifier tie-breaker. A user reference remains inspectable even when it ranks poorly.
+3. **Fill discovery gaps (#76, #78).** Try an opt-in provider only for an unresolved question. Merge its results through the same checks. Keep unsupported provider IDs, retracted papers and unverified publication types out of clinical attribution. A provider hit must resolve through the existing verified citation path.
+4. **Read eligible text (#77).** Prefer cached verified passages, then current PMC access. Try approved alternatives only when useful text is missing. Track the article version, locator, rights, truncation and actual text read. A link or partial metadata cannot upgrade extraction depth. If a method or dose remains unavailable, leave that question unresolved.
+
+### Provider decisions
+
+| Candidate | Question to answer before rollout |
+| --- | --- |
+| [OpenAlex Works](https://help.openalex.org/how-to/finding-high-quality-evidence/) | Which relevant, verifiable papers does it add beyond improved PubMed at equal cost limits? |
+| [PEDro](https://pedro.org.au/english/learn/search-help/) and [Cochrane Library](https://www.cochranelibrary.com/) | Which eligible studies or reviews are unique? Document allowed access to metadata, ratings and text separately. Keep manual PMID or DOI entry where automated use is unclear. |
+| [Europe PMC](https://europepmc.org/RestfulWebService) | Does permitted open XML recover a missing passage after the existing PMC path fails? Measure overlap by article and version. |
+| [Unpaywall](https://unpaywall.org/products/api) | Its documentation describes shared data with OpenAlex. Does a separate DOI lookup add usable locations? Avoid duplicate requests and keep contact details out of traces. |
+
+All new providers start disabled. Preserve the existing public tools and credential-free offline tests. Share request, time and token limits across queries, retries, downloads and the single optional follow-up round. Count underlying requests, including fallback searches. Stop dispatching on cancellation or exhaustion. Keep credentials and patient details out of queries and reports. Restrict text retrieval to approved services, enforce redirect and response-size limits, and treat retrieved content as untrusted. A failed refresh must preserve the prior topic, review date and plan links.
+
+Use #79 to decide which changes merit rollout. Production claim storage, independent review and incremental refresh remain subsequent work below.
+
 ## Contracts and persistence
 
 ~~~python
