@@ -25,6 +25,7 @@ def create_curator_tool(
     youtube_client: YouTubeClient | None = None,
     stage_llm: StageLLMCallable | None = None,
     cancel_signal: threading.Event | None = None,
+    reuse_only: bool = False,
 ) -> list[DecoratedFunctionTool[..., str]]:
     """Create the `prepare_exercise_cards` sub-pipeline tool for the main Rehab Agent."""
 
@@ -74,6 +75,7 @@ def create_curator_tool(
             stage_llm=stage_llm,
             parent_trace_hook=parent_trace_hook,
             cancel_signal=cancel_signal,
+            reuse_only=reuse_only,
         )
 
     return [prepare_exercise_cards]

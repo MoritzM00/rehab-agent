@@ -47,7 +47,7 @@ Run optional live evaluations only on approved synthetic inputs with a fixed bud
 
 ## Repeatable Coach evaluations
 
-**Seeder implemented. Interactive sessions and batch runs proposed.** Start each conversation with a new synthetic patient and the same reviewed shoulder library. The first usable milestone is an interactive session that needs no reset and no research rebuild. The commands below describe the intended interface.
+**Seeder and interactive chat implemented.** Each conversation starts with a new synthetic patient and the same reviewed shoulder library. Batch runs and comparisons are planned for #69 and #70.
 
 | Run | Model calls | What it measures |
 | --- | --- | --- |
@@ -69,6 +69,7 @@ evals/
 ├── graders/
 ├── baselines/
 ├── results/      # Local runs, ignored by Git
+├── session.py
 ├── seed.py
 └── runner.py
 ```
@@ -78,7 +79,7 @@ evals/
 uv run python -m evals run --case S03
 
 # Start a fresh interactive session using the same library
-uv run python -m evals chat --fixture shoulder_impingement --live
+EVAL_MAX_MODEL_CALLS=30 uv run python -m evals chat --fixture shoulder_impingement --live
 
 # Evaluate the Coach on one case or the whole suite
 uv run python -m evals run --case S03 --live
@@ -101,9 +102,13 @@ Call `evals.seed.seed(root)` inside a fresh temporary directory. The loader vali
 
 ### Try a single conversation
 
-In [#68](https://github.com/MoritzM00/rehab-agent/issues/68), implement the interactive `chat` command. Give each run its own private temporary data directory including sessions, traces and history. Inspect the active plan before cleanup. Never reset the user's data.
+Set `GEMINI_API_KEY` in the environment or local `.env` and run the `chat` command above. Use synthetic inputs only. Gemini receives the Coach prompt, conversation and tool results, including retrieved fixture excerpts. The verifier receives its prompt, condition context and proposed plan. Both incur inference charges. Each Coach step and verifier attempt, including a retry after an invalid audit, consumes one call from the positive integer `EVAL_MAX_MODEL_CALLS`. Token prices and response lengths determine the actual cost. Provider and Strands retries are disabled.
 
-Keep the production tool interfaces and local card reuse. Record attempted external research and return a controlled unavailable result, including for nested curator and video requests. A missing card should expose a coverage gap without triggering a paid search. Check that the library stays unchanged across runs.
+1. Enter “shoulder impingement left side”. Answer clarification questions as a synthetic patient. Specify the fictional clinician assessment, restrictions, equipment and goals.
+2. Ask the Coach to use the local shoulder brief and save a plan. Type `/plan` to inspect active plans, their audit status and the rendered exercises without spending another call.
+3. Type `/quit` to print tool counts, denied calls, reported token usage and the termination reason. Exit removes the temporary database, KB, sessions and traces. The command keeps no persistent input history and ignores the normal patient directory.
+
+[The shared session](../../evals/session.py) accepts scripted or live Coach and verifier models and a shared `Budget`. Inside `conversation(...)`, use `turn(message)`, ordered `outcomes` and `plans()` before cleanup. The tool guard permits local reads and patient updates. Research, YouTube and direct card writes return `unavailable`. Mixed curator results list reusable cards and unavailable requests separately. No enrichment runs. Automated scenario grading belongs to #69.
 
 ### Replay the same turns
 
