@@ -3,9 +3,9 @@
   "fixture_version": 1,
   "slug": "shoulder-impingement",
   "title": "Shoulder impingement",
-  "cited_sources": ["PMID:28630217", "PMID:22507359", "YT:1Wy8jh4QQH8"],
+  "cited_sources": ["PMID:28630217", "PMID:22507359", "PMID:37169370", "YT:1Wy8jh4QQH8"],
   "review_date": "2026-12-21",
   "evaluation_date": "2026-12-22",
-  "provenance": "Synthetic Web UI run on 2026-12-21 (0d88465) supplied Littlewood and E3 Rehab. Rewritten against both PubMed abstracts and E3 Rehab's exercise descriptions. Steuri added for the impingement comparison. Demo offsets checked against timed captions. See README.md for review scope.",
+  "provenance": "Synthetic Web UI run on 2026-12-21 (0d88465) supplied Littlewood, Pavlova and E3 Rehab. Rewritten against three PubMed abstracts and E3 Rehab's exercise descriptions. Steuri added for the impingement comparison. Demo offsets checked against timed captions. See README.md for review scope.",
   "reuse_slug": "banded-shoulder-external-rotation"
 }
