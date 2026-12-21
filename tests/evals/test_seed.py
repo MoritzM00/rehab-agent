@@ -26,6 +26,7 @@ def snapshot(library: Library):
     assert {s["url"] for s in topic["verified_sources"]} == {
         "https://pubmed.ncbi.nlm.nih.gov/28630217/",
         "https://pubmed.ncbi.nlm.nih.gov/22507359/",
+        "https://pubmed.ncbi.nlm.nih.gov/37169370/",
     }
     (video,) = topic["verified_videos"]
     assert video["is_trusted_channel"]
