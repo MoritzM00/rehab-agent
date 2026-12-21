@@ -22,7 +22,14 @@ Start with the [verification and reliability milestone](https://github.com/Morit
 - [#55 Introduce pending, active and superseded plan states](https://github.com/MoritzM00/rehab-agent/issues/55) — Implemented with pending retries and activation history
 - [#56 Activate only the exact verified plan snapshot](https://github.com/MoritzM00/rehab-agent/issues/56) — Implemented with atomic freshness checks and idempotent activation
 - [#57 Repair rejected plan sections with a bounded retry loop](https://github.com/MoritzM00/rehab-agent/issues/57) — Implemented with field references, two revisions per request and clarification stops
-- [#58 Build an offline evaluation suite for verification and grounding](https://github.com/MoritzM00/rehab-agent/issues/58) — Medium · start alongside #51 and extend with each PR
+- [#58 Build an offline evaluation suite for verification and grounding](https://github.com/MoritzM00/rehab-agent/issues/58) — Initial scripted cases implemented. Extend with each feature PR.
+
+### [Repeatable Coach evaluations](docs/design/06-evaluations.md#repeatable-coach-evaluations) · proposed
+
+1. [#67 Seed a reviewed shoulder KB](https://github.com/MoritzM00/rehab-agent/issues/67) in isolated storage.
+2. [#68 Run interactive Coach sessions](https://github.com/MoritzM00/rehab-agent/issues/68) with local evidence and external research disabled.
+3. [#69 Replay and grade synthetic conversations](https://github.com/MoritzM00/rehab-agent/issues/69) against tool events and saved plans.
+4. [#70 Compare baselines and calibrate semantic review](https://github.com/MoritzM00/rehab-agent/issues/70) using human-reviewed controls.
 
 ---
 
