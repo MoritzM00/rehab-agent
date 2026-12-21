@@ -56,6 +56,10 @@ def test_related_clinical_terms_separate_condition_and_preserve_uncertainty() ->
     assert "rotator cuff tendinopathy" in related
     assert "shoulder impingement" not in [r.lower() for r in related]
 
+    # Short generic words must not falsely expand into shoulder impingement terms.
+    for generic in ("pain", "shoulder", "tendinopathy", "impingement"):
+        assert expand_related_clinical_terms(generic) == []
+
     fallback = default_query_plan(
         "Shoulder impingement",
         clinical_questions="Exercise selection and loading progression",
@@ -127,6 +131,16 @@ def test_parse_query_plan_structured_dedup_sanitization_and_malformed_fallback()
     assert broken.related_terms == []
     assert [q.role for q in broken.planned_pubmed_queries] == ["guideline", "question"]
     assert sanitize_pubmed_query("PMID:40165544 PMC1234567") == ""
+    assert (
+        sanitize_pubmed_query('"shoulder impingement" OR 40165544 OR "subacromial pain"')
+        == '"shoulder impingement" OR "subacromial pain"'
+    )
+
+    id_only_cond = parse_query_plan(
+        json.dumps({"supplied_condition": "PMID:40165544", "question_query": "achilles loading"}),
+        topic="Achilles tendinopathy",
+    )
+    assert id_only_cond.supplied_condition == "Achilles tendinopathy"
 
 
 def test_pubmed_guideline_filter_and_broad_fallback(
@@ -176,6 +190,7 @@ def test_pubmed_guideline_filter_and_broad_fallback(
         assert len(seen_terms) == 1
         assert '"Practice Guideline"[pt]' in seen_terms[0]
         assert '"clinical practice guideline"[ti]' in seen_terms[0]
+        assert '"guidelines"[ti]' in seen_terms[0]
 
         # 2. No guideline exists -> falls back to broad search and preserves relevant results.
         seen_terms.clear()
@@ -275,6 +290,21 @@ def test_candidate_search_roles_limits_user_refs_and_cancellation(
         assert "question" in roles_by_cit["PMID:28630217"]
         assert "user_ref" in roles_by_cit["PMID:12345678"]
         assert any(h.query_role == "guideline" for h in diag.raw_hits)
+
+        # Empty planned_pubmed_queries falls back to pubmed_queries.
+        seen_terms.clear()
+        fallback_res = run_candidate_search(
+            lit_client=lit,
+            yt_client=yt,
+            pubmed_queries=["shoulder impingement"],
+            planned_pubmed_queries=[],
+            youtube_query="",
+            preferred_youtube_channels=[],
+            user_paper_refs=[],
+            user_video_refs=[],
+        )
+        assert len(seen_terms) >= 1
+        assert fallback_res.papers
 
         # Cancellation stops before dispatching requests.
         cancel = threading.Event()
