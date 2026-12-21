@@ -194,7 +194,8 @@ def create_memory_tools(
                                 draft_id=retry_draft_id,
                             )
                     prepared = db.preview_plan_for_save(**inputs, require_verified_sources=True)
-                    request.validate(prepared, inputs)
+                    if retry_draft_id is None:
+                        request.validate_revision(prepared, inputs)
                     verification = run_plan_verification(
                         db=db,
                         prepared=prepared,
