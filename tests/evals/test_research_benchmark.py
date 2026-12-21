@@ -12,13 +12,6 @@ from evals.research import evaluate_case, load_dataset, run_benchmark
 from evals.research.runner import DEFAULT_BASELINE_PATH
 
 
-def _strip_latency(report_dict: dict[str, object]) -> dict[str, object]:
-    copy = json.loads(json.dumps(report_dict))
-    for case in copy["cases"]:
-        case.pop("latency_ms", None)
-    return copy
-
-
 def test_dataset_validates_and_covers_required_cases() -> None:
     dataset = load_dataset()
     assert dataset.schema_version == 1
@@ -33,7 +26,7 @@ def test_dataset_validates_and_covers_required_cases() -> None:
     assert len(absent_cases) == 1
 
 
-def test_scripted_benchmark_matches_recorded_baseline() -> None:
+def test_scripted_benchmark_matches_recorded_baseline_and_improves_top_ranks() -> None:
     report = run_benchmark()
     assert report.mode == "scripted"
     assert report.aggregate.recall_at_5.numerator == 4
@@ -55,7 +48,31 @@ def test_scripted_benchmark_matches_recorded_baseline() -> None:
 
     recorded = json.loads(DEFAULT_BASELINE_PATH.read_text(encoding="utf-8"))
     assert recorded["mode"] == "scripted"
-    assert _strip_latency(report.to_dict()) == _strip_latency(recorded)
+    # Aggregate metrics match the frozen #73 baseline exactly.
+    assert report.to_dict()["aggregate"] == recorded["aggregate"]
+
+    # #75 ranking improvement over the frozen #73 baseline: reviewed targets now rank #1
+    # ahead of newer unrelated surgical/plantar guidelines in both R01 and R03.
+    rec_by_id = {c["case_id"]: c for c in recorded["cases"]}
+    cur_by_id = {c.case_id: c for c in report.cases}
+    assert rec_by_id["R01-shoulder-impingement"]["merged_ids"][0] == "PMID:39990001"
+    assert cur_by_id["R01-shoulder-impingement"].merged_ids == [
+        "PMID:28630217",
+        "PMID:22507359",
+        "PMID:39990001",
+    ]
+    assert rec_by_id["R03-achilles-control"]["merged_ids"][0] == "PMID:39990199"
+    assert cur_by_id["R03-achilles-control"].merged_ids == [
+        "PMID:39990101",
+        "PMID:39990102",
+        "PMID:39990199",
+    ]
+    assert cur_by_id["R02-rotator-cuff-alias"].merged_ids == [
+        "PMID:40165544",
+        "PMID:22507359",
+        "PMID:37169370",
+        "PMID:39990002",
+    ]
 
 
 def test_negative_control_losing_target_fails_recall_and_classifies_loss() -> None:
@@ -92,10 +109,20 @@ def test_negative_control_losing_target_fails_recall_and_classifies_loss() -> No
     assert excluded_report.target_traces[0].first_loss == "triage_excluded"
 
     # 3) Low rank (cutoff_k=1 pushes rank-2 target outside cutoff when not shortlisted)
-    low_rank_report = evaluate_case(achilles, cutoff_k=1, scripted_override=excluded_triage)
-    assert low_rank_report.recall_at_5.numerator == 0
-    assert low_rank_report.target_traces[0].merged_rank == 2
-    assert low_rank_report.target_traces[0].first_loss == "low_rank"
+    rotator = next(c for c in dataset.cases if c.case_id == "R02-rotator-cuff-alias")
+    rotator_excluded = rotator.scripted.model_copy(
+        update={
+            "selected_papers": ["PMID:40165544"],
+            "full_text_papers": [],
+            "synthesis_body_md": "The 2025 clinical practice guideline covers nonsurgical rehabilitation [PMID:40165544].",
+        }
+    )
+    low_rank_report = evaluate_case(rotator, cutoff_k=1, scripted_override=rotator_excluded)
+    assert low_rank_report.recall_at_5.numerator == 1
+    assert low_rank_report.recall_at_5.denominator == 2
+    pavlova_trace = next(t for t in low_rank_report.target_traces if t.citation == "PMID:37169370")
+    assert pavlova_trace.merged_rank == 3
+    assert pavlova_trace.first_loss == "low_rank"
 
 
 def test_negative_control_citing_unrelated_real_id_fails_attribution() -> None:
@@ -225,6 +252,8 @@ def test_expanded_guideline_search_improves_shoulder_recall_without_regressions(
     )
     assert "PMID:39990001" in r01_report.returned_ids
     assert "PMID:39990001" not in r01_report.shortlisted_ids
+    assert r01_report.merged_ids[0] == "PMID:40165544"
+    assert r01_report.merged_ids[-1] == "PMID:39990001"
     assert r01_report.http_calls == base_by_id["R01-shoulder-impingement"].http_calls
     assert r01_report.claim_support.numerator == 2 and r01_report.claim_support.denominator == 2
 

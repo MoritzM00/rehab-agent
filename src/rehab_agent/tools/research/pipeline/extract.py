@@ -17,6 +17,7 @@ from rehab_agent.clients.literature import LiteratureClient
 from rehab_agent.clients.youtube import YouTubeClient
 from rehab_agent.clients.youtube.parsers import format_duration, truncate_text
 from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.storage.models import PaperRecord
 from rehab_agent.tools.extractor import (
     FALLBACK_RAW_CHARS,
     MAX_EXTRACT_PAPER_CHARS,
@@ -252,6 +253,24 @@ def run_source_extraction(
     check_cancel_signal(cancel_signal, "Research cancelled by user.")
 
     paper_map = {c.citation: c for c in candidates.papers}
+    alias_to_canon: dict[str, str] = {}
+    for cand in candidates.papers:
+        alias_to_canon[cand.citation.lower()] = cand.citation
+        for alias in cand.alias_citations:
+            alias_to_canon.setdefault(alias.lower(), cand.citation)
+
+    def _dedup_paper_cits(cits: Sequence[str]) -> list[str]:
+        ordered: list[str] = []
+        seen: set[str] = set()
+        for raw_cit in cits:
+            canon = alias_to_canon.get(raw_cit.strip().lower(), raw_cit)
+            if canon in paper_map and canon not in seen:
+                seen.add(canon)
+                ordered.append(canon)
+        return ordered
+
+    canonical_selected = _dedup_paper_cits(selected_papers)
+    canonical_full_text = _dedup_paper_cits(full_text_papers)
     video_map = {v.citation: v for v in candidates.videos}
     full_text_summaries: dict[str, tuple[str | None, str]] = {}
     extracted_videos_by_cit: dict[str, ExtractedVideo] = {}
@@ -263,7 +282,7 @@ def run_source_extraction(
     executor = ThreadPoolExecutor(max_workers=3)
     cancelled = False
     try:
-        for cit in full_text_papers:
+        for cit in canonical_full_text:
             cand = paper_map.get(cit)
             if cand is not None:
                 paper_fut: Future[_ExtractTaskResult] = executor.submit(
@@ -324,7 +343,7 @@ def run_source_extraction(
     check_cancel_signal(cancel_signal, "Research cancelled by user.")
 
     extracted_papers: list[ExtractedPaper] = []
-    for cit in selected_papers:
+    for cit in canonical_selected:
         cand = paper_map.get(cit)
         if cand is None:
             continue
@@ -332,7 +351,12 @@ def run_source_extraction(
             pmid=(cand.paper.get("pmid") or None),
             doi=(cand.paper.get("doi") or None),
         )
-        hydrated_paper = cached if cached is not None else cand.paper
+        hydrated_paper: PaperRecord = cached if cached is not None else cand.paper
+        if cached is not None and len(str(cand.paper.get("abstract") or "")) > len(
+            str(cached.get("abstract") or "")
+        ):
+            hydrated_paper = cached.copy()
+            hydrated_paper["abstract"] = cand.paper.get("abstract") or ""
         ft_summary, ft_mode = full_text_summaries.get(cit, (None, "none"))
         extracted_papers.append(
             ExtractedPaper(

@@ -16,23 +16,21 @@ from rehab_agent.clients.literature import LiteratureClient
 from rehab_agent.clients.youtube import YouTubeClient
 from rehab_agent.storage.models import PaperRecord
 from rehab_agent.tools.extractor import MAX_EXTRACT_PAPER_CHARS
-from rehab_agent.tools.literature import _detect_abstract_note
 from rehab_agent.tools.research.pipeline.models import (
-    CandidatePaper,
     CandidateVideo,
     PipelineDiagnostics,
     PlannedPubMedQuery,
-    SearchQueryHit,
     SearchStageResult,
-    canonical_paper_citation,
     coerce_candidate_video,
     format_task_error,
-    paper_evidence_rank,
-    parse_pub_year,
 )
 from rehab_agent.tools.research.pipeline.queries import (
     MAX_PUBMED_QUERIES,
     deduplicate_planned_queries,
+)
+from rehab_agent.tools.research.pipeline.reconcile import (
+    RawPaperObservation,
+    reconcile_paper_candidates,
 )
 
 
@@ -46,6 +44,9 @@ def run_candidate_search(
     user_paper_refs: Sequence[tuple[str, str]],
     user_video_refs: Sequence[str],
     topic: str = "",
+    clinical_questions: str = "",
+    supplied_condition: str = "",
+    related_terms: Sequence[str] = (),
     cancel_signal: threading.Event | None = None,
     secrets: Sequence[str | None] = (),
     diagnostics: PipelineDiagnostics | None = None,
@@ -54,9 +55,8 @@ def run_candidate_search(
     """Stage 2: Concurrently search PubMed, trusted YouTube channels, and verify user refs."""
     check_cancel_signal(cancel_signal, "Research cancelled by user.")
 
-    papers_by_cit: dict[str, CandidatePaper] = {}
+    raw_paper_observations: list[RawPaperObservation] = []
     videos_by_cit: dict[str, CandidateVideo] = {}
-    user_paper_citations: list[str] = []
     user_video_citations: list[str] = []
     auto_verified: dict[str, dict[str, str]] = {}
     warnings: list[str] = []
@@ -70,48 +70,17 @@ def run_candidate_search(
         provider: str = "pubmed",
         query: str = "",
         query_role: str = "",
-    ) -> str:
-        cit = canonical_paper_citation(paper)
-        if not cit:
-            return ""
-        has_pmc = bool(paper.get("has_pmc_full_text", False)) or bool(preloaded_full_text)
-        existing = papers_by_cit.get(cit)
-        if diagnostics is not None:
-            diagnostics.raw_hits.append(
-                SearchQueryHit(
-                    provider=provider,
-                    query=query,
-                    citation=cit,
-                    was_duplicate=existing is not None,
-                    query_role=query_role,
-                )
+    ) -> None:
+        raw_paper_observations.append(
+            RawPaperObservation(
+                paper=paper,
+                provider=provider,
+                query=query,
+                query_role=query_role,
+                is_user_ref=is_user_ref,
+                preloaded_full_text=preloaded_full_text,
             )
-        if existing is not None:
-            if is_user_ref:
-                existing.is_user_ref = True
-            if has_pmc:
-                existing.has_pmc_full_text = True
-            if preloaded_full_text and not existing.preloaded_full_text:
-                existing.preloaded_full_text = preloaded_full_text
-            if query_role and query_role not in existing.query_roles:
-                existing.query_roles.append(query_role)
-            if not existing.paper.get("abstract") and paper.get("abstract"):
-                existing.paper = paper
-                existing.abstract_note = _detect_abstract_note(paper)
-            return cit
-
-        papers_by_cit[cit] = CandidatePaper(
-            citation=cit,
-            paper=paper,
-            abstract_note=_detect_abstract_note(paper),
-            is_user_ref=is_user_ref,
-            has_pmc_full_text=has_pmc,
-            evidence_rank=paper_evidence_rank(paper),
-            year_int=parse_pub_year(paper.get("pub_year")),
-            preloaded_full_text=preloaded_full_text,
-            query_roles=[query_role] if query_role else [],
         )
-        return cit
 
     def _add_video(video: CandidateVideo) -> None:
         existing = videos_by_cit.get(video.citation)
@@ -237,22 +206,20 @@ def run_candidate_search(
             elif kind == "user_paper" and isinstance(payload, tuple) and len(payload) == 2:
                 _, paper_rec = payload
                 if isinstance(paper_rec, dict):
-                    cit = _add_paper(
+                    _add_paper(
                         paper_rec,
                         is_user_ref=True,
                         provider="user_ref",
                         query=task_query,
                         query_role="user_ref",
                     )
-                    if cit and cit not in user_paper_citations:
-                        user_paper_citations.append(cit)
             elif kind == "user_pmcid" and isinstance(payload, Mapping):
                 paper_rec = payload.get("paper")
                 ft_text = (
                     str(payload.get("full_text") or "") if payload.get("status") == "ok" else None
                 )
                 if isinstance(paper_rec, dict):
-                    cit = _add_paper(
+                    _add_paper(
                         paper_rec,
                         is_user_ref=True,
                         preloaded_full_text=ft_text or None,
@@ -260,8 +227,6 @@ def run_candidate_search(
                         query=task_query,
                         query_role="user_ref",
                     )
-                    if cit and cit not in user_paper_citations:
-                        user_paper_citations.append(cit)
             elif kind == "user_video" and isinstance(payload, Mapping):
                 vid_obj = payload.get("video")
                 if isinstance(vid_obj, Mapping):
@@ -308,27 +273,25 @@ def run_candidate_search(
                     query_role="local_cache",
                 )
 
-    ranked_papers = sorted(
-        papers_by_cit.values(),
-        key=lambda c: (
-            int(c.is_user_ref),
-            c.evidence_rank,
-            c.year_int,
-            int(c.has_pmc_full_text),
-        ),
-        reverse=True,
+    ranked_papers, reconcile_warnings = reconcile_paper_candidates(
+        raw_paper_observations,
+        topic=topic,
+        clinical_questions=clinical_questions,
+        supplied_condition=supplied_condition,
+        related_terms=related_terms,
+        diagnostics=diagnostics,
     )
-    if diagnostics is not None:
-        diagnostics.merged_papers = [c.citation for c in ranked_papers]
+    warnings.extend(reconcile_warnings)
+    user_paper_citations = [c.citation for c in ranked_papers if c.is_user_ref]
     ranked_videos = sorted(
         videos_by_cit.values(),
         key=lambda v: (
-            int(v.is_user_ref),
-            int(v.is_trusted_channel),
-            int(bool(v.chapters)),
-            len(v.chapters),
+            -int(v.is_user_ref),
+            -int(v.is_trusted_channel),
+            -int(bool(v.chapters)),
+            -len(v.chapters),
+            v.citation.lower(),
         ),
-        reverse=True,
     )
 
     return SearchStageResult(

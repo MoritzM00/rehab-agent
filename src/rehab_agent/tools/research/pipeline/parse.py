@@ -135,6 +135,8 @@ def _normalize_candidate_id(raw: object, valid_map: Mapping[str, str]) -> str | 
         canon = format_canonical_citation(pmid=val)
     elif id_type == "doi":
         canon = format_canonical_citation(doi=val)
+    elif id_type == "pmcid":
+        canon = val.upper()
     else:
         return None
     return valid_map.get(canon.lower())
@@ -186,7 +188,11 @@ def parse_triage_selection(raw_text: str, *, candidates: SearchStageResult) -> T
         return fallback
 
     paper_by_cit = {c.citation: c for c in candidates.papers}
-    paper_lookup = {c.citation.lower(): c.citation for c in candidates.papers}
+    paper_lookup: dict[str, str] = {}
+    for cand in candidates.papers:
+        paper_lookup[cand.citation.lower()] = cand.citation
+        for alias in cand.alias_citations:
+            paper_lookup.setdefault(alias.lower(), cand.citation)
     video_lookup = {v.citation.lower(): v.citation for v in candidates.videos}
 
     selected_papers: list[str] = []

@@ -94,6 +94,12 @@ class CandidatePaper:
     year_int: int = 0
     preloaded_full_text: str | None = None
     query_roles: list[str] = field(default_factory=list)
+    providers: list[str] = field(default_factory=list)
+    alias_citations: list[str] = field(default_factory=list)
+    identifier_conflicts: list[str] = field(default_factory=list)
+    relevance_tier: int = 0
+    relevance_score: int = 0
+    passage_score: int = 0
 
 
 @dataclass
@@ -282,9 +288,11 @@ def parse_pub_year(raw: object) -> int:
 
 
 def paper_evidence_rank(paper: Mapping[str, object]) -> int:
-    """Score evidence tier for deterministic candidate ranking (CPG > SR/MA > RCT/Rev > other)."""
+    """Score evidence tier from verified publication types (never guideline from title alone)."""
     pub_types = str(paper.get("pub_types") or "").lower()
     title = str(paper.get("title") or "").lower()
+    if "retracted publication" in pub_types or "retraction of publication" in pub_types:
+        return 0
     if "practice guideline" in pub_types or "guideline" in pub_types:
         return 4
     if "systematic review" in pub_types or "meta-analysis" in pub_types:
