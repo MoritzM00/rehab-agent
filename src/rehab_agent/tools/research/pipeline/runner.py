@@ -86,11 +86,7 @@ def run_research_pipeline(
     if effective_cancel is not None and effective_cancel.is_set():
         return tool_error("Research cancelled by user.")
 
-    configured_secrets = (
-        settings.gemini_api_key,
-        settings.youtube_api_key,
-        settings.ncbi_email,
-    )
+    configured_secrets = (settings.gemini_api_key, settings.youtube_api_key, settings.ncbi_email)
     clean_questions = clinical_questions.strip()
     default_focus = f"{clean_topic} — {clean_questions}" if clean_questions else clean_topic
 
@@ -200,6 +196,9 @@ def run_research_pipeline(
                 user_paper_refs=user_paper_refs,
                 user_video_refs=user_video_refs,
                 topic=clean_topic,
+                clinical_questions=clean_questions,
+                supplied_condition=plan.supplied_condition,
+                related_terms=plan.related_terms,
                 cancel_signal=effective_cancel,
                 secrets=configured_secrets,
                 diagnostics=diagnostics,
