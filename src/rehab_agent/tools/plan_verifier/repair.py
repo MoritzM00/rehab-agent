@@ -37,6 +37,7 @@ class PlanRepairs(HookProvider):
     remaining: int = 2
     rejected: dict[int, Rejection] = field(default_factory=dict)
     cancelled: bool = False
+    verification_required: bool = False
 
     def register_hooks(self, registry: HookRegistry, **kwargs: object) -> None:
         registry.add_callback(BeforeInvocationEvent, self.reset)
@@ -47,8 +48,10 @@ class PlanRepairs(HookProvider):
             self.remaining = 2
             self.rejected.clear()
             self.cancelled = False
+            self.verification_required = False
 
     def begin(self, condition_id: int, retry_id: int | None) -> None:
+        self.verification_required = True
         if self.cancelled:
             raise ValueError("Plan verification cancelled by user.")
         previous = self.rejected.get(condition_id)
