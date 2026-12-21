@@ -21,7 +21,7 @@ Start with the [verification and reliability milestone](https://github.com/Morit
 - [#54 Persist verification outcomes against immutable plan drafts](https://github.com/MoritzM00/rehab-agent/issues/54) — Implemented for verified drafts. Activation is covered by #55 and #56.
 - [#55 Introduce pending, active and superseded plan states](https://github.com/MoritzM00/rehab-agent/issues/55) — Implemented with pending retries and activation history
 - [#56 Activate only the exact verified plan snapshot](https://github.com/MoritzM00/rehab-agent/issues/56) — Implemented with atomic freshness checks and idempotent activation
-- [#57 Repair rejected plan sections with a bounded retry loop](https://github.com/MoritzM00/rehab-agent/issues/57) — Medium · depends on verified snapshot activation
+- [#57 Repair rejected plan sections with a bounded retry loop](https://github.com/MoritzM00/rehab-agent/issues/57) — Implemented with field references, two revisions per request and clarification stops
 - [#58 Build an offline evaluation suite for verification and grounding](https://github.com/MoritzM00/rehab-agent/issues/58) — Medium · start alongside #51 and extend with each PR
 
 ---
@@ -79,7 +79,7 @@ The agent already renders structured phases from reusable exercise cards, checks
 - [x] **Verified snapshots (#56).** Save the reviewed Markdown, phases and evidence links. Check current conditions, restrictions, check-ins, plans, cards and sources in the write transaction. Stale drafts require fresh verification. Concurrent activation retries return the original version.
 - [x] **Draft verification history (#54).** Store rendered drafts, input fingerprints and per-attempt findings, outcomes, model, versions and time. Unlinked plans have unknown audit status.
 - [x] **Plan lifecycle (#55).** Outages keep drafts pending and preserve the current plan. Retry unchanged inputs with the draft ID. Link activated versions to passing audits, mark earlier versions superseded and retain unknown audit status for legacy plans.
-- [ ] **Context and repair.** Include previous prescriptions, other active plans and changes in restrictions. Return precise field references for conflicts, missing information and warnings. Repair only affected fields, validate again and stop after two attempts. Ask for clarification when information is missing.
+- [x] **Context and repair.** Include previous prescriptions, other active plans and changes in restrictions. Return precise field references for conflicts, missing information and warnings. Repair only affected fields, validate again and stop after two attempts. Ask for clarification when information is missing.
 - [ ] **Regression gate.** Use synthetic patient histories and mocked responses to measure missed conflicts, false rejections, invalid passes, attribution failures and unintended changes. Include cancellation, outdated snapshots and unavailable services.
 
 ### 3. Structured plan building · medium to large

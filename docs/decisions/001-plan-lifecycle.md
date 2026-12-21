@@ -11,3 +11,9 @@ Legacy plans retain their ordering and unknown audit status. We cannot infer a l
 ## Snapshot activation (#56)
 
 Rendering a second time during activation makes a successful review depend on the renderer and repeats work under the write lock. Use the immutable draft for all persisted content. Refresh only the patient, card and evidence inputs needed to check the original digest. Check for an existing activation inside the transaction first because the winning save itself changes the patient snapshot. This lets a concurrent retry recover the original version without allocating another one.
+
+## Request-scoped repairs (#57)
+
+Keep revision proposals in the main agent, which already has the original inputs and exercise tools. A separate generator would need another copy of that context. The save tool enforces the edit boundaries and shared budget independently of the prompt. A Strands invocation hook clears the in-memory state between requests. A lock serializes saves within that agent so concurrent tool calls see the last rejection and remaining attempts. Direct callers without a hook use one tool set per request.
+
+Fixed positions identify sections within a repair sequence. This avoids assigning permanent IDs before the prescription schema is settled. Reordering or changing the number of exercises requires a new request.

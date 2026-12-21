@@ -79,6 +79,7 @@ def test_save_rehab_plan_rejects_unsafe_plan_then_saves_revised_plan(tmp_path: P
                     "critical_violations": [
                         {
                             "category": "cross_condition_conflict",
+                            "section_id": "phases.0.exercises.0",
                             "exercise_or_section": "Phase 1: Barbell Back Squat",
                             "detail": "Heavy axial loading violates active lumbar disc precaution.",
                             "suggested_fix": "Replace with Wall Sit Isometric.",
@@ -144,7 +145,7 @@ def test_save_rehab_plan_rejects_unsafe_plan_then_saves_revised_plan(tmp_path: P
         tools["save_rehab_plan"](
             condition_id=knee_id,
             title="Knee Plan",
-            understanding_md="Build quad strength while protecting lumbar spine [PMID:29945921].",
+            understanding_md="Build quad strength [PMID:29945921].",
             phases=[
                 {
                     "name": "Phase 1",
