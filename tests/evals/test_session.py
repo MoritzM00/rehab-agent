@@ -6,6 +6,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from rich.text import Text
 from strands.models.gemini import GeminiModel
 from strands.types.streaming import StreamEvent
 from typer.testing import CliRunner
@@ -168,7 +169,7 @@ def test_preflight(
     monkeypatch.setenv("EVAL_MAX_MODEL_CALLS", limit)
     result = CliRunner().invoke(app, ["chat", *args])
     assert result.exit_code == 2
-    assert expected in result.output
+    assert expected in Text.from_ansi(result.output).plain
 
 
 @pytest.mark.parametrize(("limit", "reason"), [(4, "completed"), (3, "budget_exhausted")])
