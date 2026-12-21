@@ -1,6 +1,7 @@
 """Contracts shared by the CLI and the local web UI."""
 
 import ast
+from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
@@ -28,15 +29,24 @@ def test_lookup_and_saved_names(tmp_path: Path) -> None:
     assert validate_lookup_session_id("../") is None
 
 
+def _imports_cli(source: str, package: str) -> bool:
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom):
+            parent = resolve_name("." * node.level + (node.module or ""), package)
+            modules = [f"{parent}.{alias.name}" for alias in node.names]
+        elif isinstance(node, ast.Import):
+            modules = [alias.name for alias in node.names]
+        else:
+            continue
+        if any((module + ".").startswith("rehab_agent.cli.") for module in modules):
+            return True
+    return False
+
+
 def test_web_does_not_import_cli() -> None:
-    web = Path(__file__).parents[2] / "src/rehab_agent/web"
-    for path in web.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.ImportFrom):
-                modules = [f"{node.module or ''}.{alias.name}" for alias in node.names]
-            elif isinstance(node, ast.Import):
-                modules = [alias.name for alias in node.names]
-            else:
-                continue
-            for module in modules:
-                assert not (module + ".").startswith("rehab_agent.cli."), path
+    assert _imports_cli("from ..cli import render", "rehab_agent.web")
+    assert _imports_cli("from .. import cli", "rehab_agent.web")
+    src = Path(__file__).parents[2] / "src"
+    for path in (src / "rehab_agent/web").rglob("*.py"):
+        package = ".".join(path.parent.relative_to(src).parts)
+        assert not _imports_cli(path.read_text(), package), path
