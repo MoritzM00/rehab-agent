@@ -120,6 +120,58 @@ class PreparedPlan:
     stored_sources: list[str]
 
 
+def resolve_plan_sources(
+    conn: sqlite3.Connection,
+    raw_sources: list[str],
+    clean_understanding: str,
+    clean_action_plan: str,
+    *,
+    require_verified_sources: bool,
+) -> tuple[list[PaperRecord], list[VideoRecord], list[str]]:
+    verified_papers, verified_videos, unverified = resolve_verified_sources_in_conn(
+        conn, raw_sources
+    )
+    if require_verified_sources and unverified:
+        joined = ", ".join(unverified)
+        raise ValueError(
+            f"Unverified cited_sources (not found in local paper_cache or video_cache): "
+            f"{joined}. Retrieve and verify each source with search_pubmed, "
+            "fetch_paper_details, search_youtube, or get_youtube_video first."
+        )
+
+    if require_verified_sources:
+        inline_citations = extract_citations_from_text(
+            f"{clean_understanding}\n{clean_action_plan}",
+            include_youtube=True,
+            include_pmcid=True,
+        )
+        if inline_citations:
+            inline_papers, inline_videos, unverified_inline = resolve_verified_sources_in_conn(
+                conn, inline_citations
+            )
+            if unverified_inline:
+                joined_inline = ", ".join(unverified_inline)
+                raise ValueError(
+                    "Unverified inline citations in plan markdown (not found in local "
+                    f"paper_cache or video_cache): {joined_inline}. Retrieve and verify "
+                    "each source with search_pubmed, fetch_paper_details, search_youtube, "
+                    "or get_youtube_video first."
+                )
+            seen_inline_keys = {str(p.get("cache_key", "")) for p in verified_papers}
+            for paper in inline_papers:
+                key = str(paper.get("cache_key", ""))
+                if key and key not in seen_inline_keys:
+                    seen_inline_keys.add(key)
+                    verified_papers.append(paper)
+            seen_inline_vids = {v["video_id"] for v in verified_videos}
+            for video in inline_videos:
+                if video["video_id"] not in seen_inline_vids:
+                    seen_inline_vids.add(video["video_id"])
+                    verified_videos.append(video)
+
+    return verified_papers, verified_videos, unverified
+
+
 def prepare_plan_for_save_in_conn(
     conn: sqlite3.Connection,
     *,
@@ -165,46 +217,13 @@ def prepare_plan_for_save_in_conn(
     else:
         clean_action_plan = supplemental_action_plan
 
-    verified_papers, verified_videos, unverified = resolve_verified_sources_in_conn(
-        conn, raw_sources
+    verified_papers, verified_videos, unverified = resolve_plan_sources(
+        conn,
+        raw_sources,
+        clean_understanding,
+        clean_action_plan,
+        require_verified_sources=require_verified_sources,
     )
-    if require_verified_sources and unverified:
-        joined = ", ".join(unverified)
-        raise ValueError(
-            f"Unverified cited_sources (not found in local paper_cache or video_cache): "
-            f"{joined}. Retrieve and verify each source with search_pubmed, "
-            "fetch_paper_details, search_youtube, or get_youtube_video first."
-        )
-
-    if require_verified_sources:
-        inline_citations = extract_citations_from_text(
-            f"{clean_understanding}\n{clean_action_plan}",
-            include_youtube=True,
-            include_pmcid=True,
-        )
-        if inline_citations:
-            inline_papers, inline_videos, unverified_inline = resolve_verified_sources_in_conn(
-                conn, inline_citations
-            )
-            if unverified_inline:
-                joined_inline = ", ".join(unverified_inline)
-                raise ValueError(
-                    "Unverified inline citations in plan markdown (not found in local "
-                    f"paper_cache or video_cache): {joined_inline}. Retrieve and verify "
-                    "each source with search_pubmed, fetch_paper_details, search_youtube, "
-                    "or get_youtube_video first."
-                )
-            seen_inline_keys = {str(p.get("cache_key", "")) for p in verified_papers}
-            for paper in inline_papers:
-                key = str(paper.get("cache_key", ""))
-                if key and key not in seen_inline_keys:
-                    seen_inline_keys.add(key)
-                    verified_papers.append(paper)
-            seen_inline_vids = {v["video_id"] for v in verified_videos}
-            for video in inline_videos:
-                if video["video_id"] not in seen_inline_vids:
-                    seen_inline_vids.add(video["video_id"])
-                    verified_videos.append(video)
 
     paper_entries: list[tuple[str, str]] = []
     seen_paper_keys: set[str] = set()

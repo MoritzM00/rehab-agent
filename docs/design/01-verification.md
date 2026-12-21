@@ -2,7 +2,7 @@
 
 [Backend roadmap](../../ROADMAP.md#backend-implementation-plan) · Proposed design
 
-The save tool records each verification attempt and only activates a reviewed draft after a passing audit and a fresh input comparison. The lifecycle ships in #55. Direct persistence of the frozen snapshot and concurrent activation replay follow in #56.
+The save tool records each verification attempt and only activates a reviewed draft after a passing audit and a fresh input comparison. Issues #55 and #56 implement the lifecycle, frozen snapshot activation and concurrent replay.
 
 ## Context and contract
 
@@ -44,7 +44,7 @@ Schema v11 adds [activation history](../decisions/001-plan-lifecycle.md). The `p
 
 The `draft_states` view derives state from the latest attempt and any activation. A provider outage returns `pending` and a `draft_id` regardless of precautions. Retry with identical inputs and `retry_draft_id` to append attempts. A completed retry returns `already_activated` with the original plan ID and current state. Changed inputs and rejected drafts require a new submission. Cancellation and repeated malformed responses still return errors.
 
-The tool releases read locks before inference. Under `BEGIN IMMEDIATE`, activation checks the passing attempt, prepares the plan again and compares the full input fingerprint before writing the version and link. A mismatch requires fresh verification. In #56, insert the frozen content directly and handle concurrent replays inside this transaction.
+The tool releases read locks before inference. Under `BEGIN IMMEDIATE`, a replay of the same draft and attempt returns the linked version, even if a newer plan has superseded it. Otherwise activation requires the latest attempt to have passed. It reads Markdown, normalized phases, citations and source keys from the immutable draft. It reloads cards by canonical slug, resolves explicit and inline references against the current caches and reads the current patient snapshot. A fingerprint mismatch requires a new submission and fresh verification. The version, source links and activation commit together.
 
 ## Delivery and failure handling
 

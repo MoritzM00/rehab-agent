@@ -4,21 +4,27 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
-from rehab_agent.storage.models import PatientSnapshotItem, PlanRecord
+from rehab_agent.storage.models import PatientSnapshotItem, PlanPhase, PlanRecord
 from rehab_agent.storage.repos.clinical import get_patient_snapshot_in_conn
+from rehab_agent.storage.repos.exercise import get_exercise_card_in_conn
 from rehab_agent.storage.repos.plan import (
     PlanInputs,
     PreparedPlan,
+    hydrate_plan,
     insert_prepared_plan,
-    prepare_plan_for_save_in_conn,
+    resolve_plan_sources,
 )
 from rehab_agent.utils.time import utc_now
 
 if TYPE_CHECKING:
     from rehab_agent.storage.db import RehabDatabase
+
+
+_STALE_INPUTS = "Verification inputs changed. Submit a new draft without retry_draft_id."
 
 
 def _canonical(value: object) -> str:
@@ -40,6 +46,42 @@ class AuditAttempt:
 def _fingerprint(plan: PreparedPlan, context: list[PatientSnapshotItem]) -> str:
     inputs = _canonical({"plan": asdict(plan), "context": context})
     return hashlib.sha256(inputs.encode()).hexdigest()
+
+
+def _load_snapshot(
+    conn: sqlite3.Connection, draft: sqlite3.Row, cited_sources: list[str] | None
+) -> PreparedPlan:
+    """Read frozen content and refresh only the dependencies covered by the digest."""
+    phases: list[PlanPhase] = json.loads(draft["phases_json"])
+    cards = {}
+    for phase in phases:
+        for exercise in phase["exercises"]:
+            slug = exercise["exercise_slug"]
+            if slug not in cards:
+                card = get_exercise_card_in_conn(conn, slug)
+                if card is None:
+                    raise ValueError(_STALE_INPUTS)
+                cards[slug] = card
+    papers, videos, _ = resolve_plan_sources(
+        conn,
+        cited_sources or [],
+        draft["understanding_md"],
+        draft["action_plan_md"],
+        require_verified_sources=True,
+    )
+    return PreparedPlan(
+        condition_id=draft["condition_id"],
+        title=draft["title"],
+        understanding_md=draft["understanding_md"],
+        action_plan_md=draft["action_plan_md"],
+        phases=phases,
+        resolved_cards=cards,
+        verified_papers=papers,
+        verified_videos=videos,
+        paper_entries=[(key, cite) for key, cite in json.loads(draft["paper_entries_json"])],
+        video_ids=json.loads(draft["video_ids_json"]),
+        stored_sources=json.loads(draft["cited_sources_json"]),
+    )
 
 
 class AuditHistory:
@@ -121,9 +163,7 @@ class AuditHistory:
             if not row or row["state"] != "pending" or row["status"] != "error_fail_closed":
                 raise ValueError("Only a pending verification failure can be retried.")
             if row["input_fingerprint"] != _fingerprint(plan, context):
-                raise ValueError(
-                    "Verification inputs changed. Submit a new draft without retry_draft_id."
-                )
+                raise ValueError(_STALE_INPUTS)
             return int(row["attempt"]) + 1
 
     def activation(self, draft_id: int, condition_id: int) -> tuple[int, str] | None:
@@ -137,20 +177,26 @@ class AuditHistory:
     def activate(self, draft_id: int, attempt: int, inputs: PlanInputs) -> PlanRecord:
         """Check current inputs under the same write lock that assigns the version."""
         with self.db._connect(immediate=True) as conn:
-            row = conn.execute("SELECT * FROM draft_states WHERE id = ?", (draft_id,)).fetchone()
-            if (
-                not row
-                or row["state"] != "pending"
-                or row["attempt"] != attempt
-                or row["status"] not in ("passed", "passed_with_warnings")
-            ):
+            existing = conn.execute(
+                """SELECT v.* FROM plan_activations x JOIN plan_versions v ON v.id = x.plan_id
+                   WHERE x.draft_id = ? AND x.attempt = ? AND v.condition_id = ?""",
+                (draft_id, attempt, inputs["condition_id"]),
+            ).fetchone()
+            if existing:
+                return hydrate_plan(existing, conn)
+
+            row = conn.execute(
+                """SELECT d.* FROM plan_drafts d JOIN draft_states s ON s.id = d.id
+                   WHERE d.id = ? AND d.condition_id = ? AND s.state = 'pending'
+                     AND s.attempt = ? AND s.status IN ('passed', 'passed_with_warnings')""",
+                (draft_id, inputs["condition_id"], attempt),
+            ).fetchone()
+            if not row:
                 raise ValueError("A current passing audit is required for activation.")
-            plan = prepare_plan_for_save_in_conn(conn, **inputs, require_verified_sources=True)
+            plan = _load_snapshot(conn, row, inputs["cited_sources"])
             context = get_patient_snapshot_in_conn(
                 conn, target_id=plan.condition_id, recent_checkins_per_condition=3
             )
             if _fingerprint(plan, context) != row["input_fingerprint"]:
-                raise ValueError(
-                    "Verification inputs changed. Submit a new draft without retry_draft_id."
-                )
+                raise ValueError(_STALE_INPUTS)
             return insert_prepared_plan(conn, plan, activation=(draft_id, attempt))
