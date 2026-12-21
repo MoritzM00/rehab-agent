@@ -4,31 +4,17 @@ from __future__ import annotations
 
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
-from urllib.parse import quote
+from collections.abc import Callable
 
 import httpx
 
-from rehab_agent.clients.http import (
-    MAX_JSON_RESPONSE_BYTES,
-    MAX_PMC_XML_BYTES,
-    MAX_PUBMED_XML_BYTES,
-    CancelSignal,
-    NcbiThrottle,
-    check_cancel_signal,
-    check_response_size,
-    http_get_bounded,
-    parse_xml_safely,
-)
+from rehab_agent.clients.http import CancelSignal
+from rehab_agent.clients.literature.crossref import fetch_work
+from rehab_agent.clients.literature.full_text import fetch_article, hydrate_direct_pmcid_paper
+from rehab_agent.clients.literature.ncbi import DEFAULT_NCBI_MAX_RETRIES, NcbiTransport
 from rehab_agent.clients.literature.parsers import (
-    GUIDELINE_FILTER,
-    HIGH_EVIDENCE_FILTER,
-    MAX_RETRY_AFTER_SECONDS,
     EvidenceFilterMode,
     _normalize_pmcid,
-    _parse_crossref_work,
-    _parse_retry_after,
     _strip_full_text,
     canonical_pmc_url,
     parse_pmc_full_text_root,
@@ -41,6 +27,7 @@ from rehab_agent.clients.literature.pmc import (
     build_full_text_ok_payload,
     should_refresh_missing_pmcid,
 )
+from rehab_agent.clients.literature.pubmed import PubMed
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.models import PaperRecord, PaperSource, PubMedSearchResult
 from rehab_agent.utils.identifiers import parse_identifier, parse_pmcid
@@ -53,16 +40,6 @@ __all__ = [
     "parse_pmcid",
     "parse_pubmed_xml",
 ]
-
-PUBMED_ESEARCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
-PUBMED_EFETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
-CROSSREF_WORKS_URL = "https://api.crossref.org/works/"
-
-# NCBI E-utilities enforces 3 requests/sec without an API key; space requests slightly above 1/3 s.
-DEFAULT_NCBI_MIN_INTERVAL_SECONDS = 0.35
-DEFAULT_NCBI_MAX_RETRIES = 2
-DEFAULT_NCBI_BACKOFF_SECONDS = 0.5
-RETRYABLE_NCBI_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 
 
 class LiteratureClient:
@@ -81,152 +58,25 @@ class LiteratureClient:
         cancel_signal: CancelSignal | None = None,
     ) -> None:
         self.db = db
-        self.ncbi_email = ncbi_email
-        self._http_client = http_client
-        self._min_request_interval = (
-            max(0.0, float(min_request_interval))
-            if min_request_interval is not None
-            else (0.0 if http_client is not None else DEFAULT_NCBI_MIN_INTERVAL_SECONDS)
-        )
-        self._max_retries = max(0, int(max_retries))
-        self._retry_backoff_seconds = (
-            max(0.0, float(retry_backoff_seconds))
-            if retry_backoff_seconds is not None
-            else (0.0 if http_client is not None else DEFAULT_NCBI_BACKOFF_SECONDS)
-        )
         self._cancel_signal = cancel_signal
-        self._throttle = NcbiThrottle(
-            min_request_interval=self._min_request_interval,
-            use_global=(http_client is None and min_request_interval is None),
+        self._transport = NcbiTransport(
+            ncbi_email=ncbi_email,
+            http_client=http_client,
+            min_request_interval=min_request_interval,
+            max_retries=max_retries,
+            retry_backoff_seconds=retry_backoff_seconds,
             sleep_fn=sleep_fn,
             cancel_signal=cancel_signal,
         )
-        self._headers = {
-            "User-Agent": (
-                f"rehab-agent/0.1.0 (mailto:{ncbi_email})" if ncbi_email else "rehab-agent/0.1.0"
-            )
-        }
+        self._pubmed = PubMed(db, self._transport)
 
-    def _ncbi_get(
-        self,
-        client: httpx.Client,
-        url: str,
-        *,
-        params: dict[str, str | int],
-        max_bytes: int = MAX_PMC_XML_BYTES,
-        label: str = "NCBI HTTP response",
-    ) -> httpx.Response:
-        last_resp: httpx.Response | None = None
-        for attempt in range(self._max_retries + 1):
-            check_cancel_signal(self._cancel_signal, "PubMed request cancelled.")
-            self._throttle.wait_for_slot()
-            try:
-                resp = http_get_bounded(
-                    client, url, params=params, max_bytes=max_bytes, label=label
-                )
-            except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
-                if attempt < self._max_retries:
-                    delay = min(self._retry_backoff_seconds * (2**attempt), MAX_RETRY_AFTER_SECONDS)
-                    self._throttle.backoff(delay)
-                    continue
-                raise
+    @property
+    def ncbi_email(self) -> str | None:
+        return self._transport.ncbi_email
 
-            last_resp = resp
-            if resp.status_code in RETRYABLE_NCBI_STATUS_CODES and attempt < self._max_retries:
-                retry_after = _parse_retry_after(resp)
-                delay = (
-                    retry_after
-                    if retry_after is not None
-                    else min(self._retry_backoff_seconds * (2**attempt), MAX_RETRY_AFTER_SECONDS)
-                )
-                self._throttle.backoff(delay)
-                continue
-            resp.raise_for_status()
-            return resp
-        assert last_resp is not None
-        last_resp.raise_for_status()
-        return last_resp
-
-    @contextmanager
-    def _client(self) -> Generator[httpx.Client]:
-        if self._http_client is not None:
-            yield self._http_client
-            return
-        with httpx.Client(timeout=15.0, headers=self._headers, follow_redirects=False) as client:
-            yield client
-
-    def _ncbi_params(self, extra: dict[str, str | int]) -> dict[str, str | int]:
-        params: dict[str, str | int] = {"tool": "rehab-agent", **extra}
-        if self.ncbi_email:
-            params["email"] = self.ncbi_email
-        return params
-
-    def _esearch_pmids(self, client: httpx.Client, term: str, retmax: int) -> list[str]:
-        resp = self._ncbi_get(
-            client,
-            PUBMED_ESEARCH_URL,
-            params=self._ncbi_params(
-                {
-                    "db": "pubmed",
-                    "term": term,
-                    "retmode": "json",
-                    "retmax": retmax,
-                    "sort": "relevance",
-                }
-            ),
-        )
-        check_response_size(resp, max_bytes=MAX_JSON_RESPONSE_BYTES, label="PubMed JSON response")
-        data = resp.json()
-        if not isinstance(data, dict):
-            return []
-        esearch = data.get("esearchresult")
-        if not isinstance(esearch, dict):
-            return []
-        idlist = esearch.get("idlist")
-        if not isinstance(idlist, list):
-            return []
-        return [str(pid) for pid in idlist if pid]
-
-    def _efetch_pmids(
-        self,
-        client: httpx.Client,
-        pmids: list[str],
-        *,
-        force_refresh: bool = False,
-    ) -> list[PaperRecord]:
-        if not pmids:
-            return []
-
-        results_by_pmid: dict[str, PaperRecord] = {}
-        missing: list[str] = []
-        for pmid in pmids:
-            cached = None if force_refresh else self.db.get_cached_paper(pmid=pmid)
-            if cached:
-                results_by_pmid[pmid] = cached
-            else:
-                missing.append(pmid)
-
-        if missing:
-            resp = self._ncbi_get(
-                client,
-                PUBMED_EFETCH_URL,
-                params=self._ncbi_params(
-                    {
-                        "db": "pubmed",
-                        "id": ",".join(missing),
-                        "retmode": "xml",
-                    }
-                ),
-            )
-            check_response_size(resp, max_bytes=MAX_PUBMED_XML_BYTES, label="PubMed XML response")
-            fetched = parse_pubmed_xml(resp.text)
-            for paper in fetched:
-                self.db.cache_paper(paper)
-                pmid = paper.get("pmid")
-                if pmid:
-                    results_by_pmid[pmid] = paper
-
-        return [results_by_pmid[p] for p in pmids if p in results_by_pmid]
+    @ncbi_email.setter
+    def ncbi_email(self, value: str | None) -> None:
+        self._transport.ncbi_email = value
 
     def search_pubmed(
         self,
@@ -237,51 +87,12 @@ class LiteratureClient:
         evidence_filter: EvidenceFilterMode | None = None,
     ) -> PubMedSearchResult:
         """Search PubMed prioritizing guidelines/reviews, caching results in SQLite."""
-        clean_query = query.strip()
-        if not clean_query:
-            raise ValueError("Query cannot be empty.")
-
-        limit = max(1, min(int(max_results), 8))
-        mode: EvidenceFilterMode = (
-            evidence_filter
-            if evidence_filter is not None
-            else ("high_evidence" if prioritize_reviews else "none")
+        return self._pubmed.search_pubmed(
+            query,
+            max_results=max_results,
+            prioritize_reviews=prioritize_reviews,
+            evidence_filter=evidence_filter,
         )
-        with self._client() as client:
-            pmids: list[str] = []
-            if mode == "guideline":
-                search_mode = "guideline_filter"
-                pmids = self._esearch_pmids(
-                    client, f"({clean_query}) AND {GUIDELINE_FILTER}", limit
-                )
-                if not pmids:
-                    search_mode = "guideline_broad_fallback"
-                    pmids = self._esearch_pmids(client, clean_query, limit)
-            else:
-                search_mode = "high_evidence_filter"
-                if mode == "high_evidence":
-                    pmids = self._esearch_pmids(
-                        client, f"({clean_query}) AND {HIGH_EVIDENCE_FILTER}", limit
-                    )
-                if len(pmids) < min(2, limit):
-                    broad_pmids = self._esearch_pmids(client, clean_query, limit)
-                    if not pmids:
-                        search_mode = "broad_fallback" if mode == "high_evidence" else "broad"
-                        pmids = broad_pmids
-                    else:
-                        search_mode = "high_evidence_plus_broad"
-                        for pid in broad_pmids:
-                            if pid not in pmids and len(pmids) < limit:
-                                pmids.append(pid)
-
-            papers = self._efetch_pmids(client, pmids)
-            formatted: list[PaperRecord] = [_strip_full_text(p) for p in papers]
-            return {
-                "query": clean_query,
-                "search_mode": search_mode,
-                "count": len(formatted),
-                "papers": formatted,
-            }
 
     def fetch_paper(self, identifier: str) -> tuple[PaperSource, PaperRecord] | None:
         """Fetch a paper by PMID or DOI from cache, PubMed, or Crossref.
@@ -307,64 +118,33 @@ class LiteratureClient:
                 and should_refresh_missing_pmcid(cached)
             ):
                 try:
-                    with self._client() as client:
-                        refreshed = self._efetch_pmids(client, [cached_pmid], force_refresh=True)
+                    with self._transport.client() as client:
+                        refreshed = self._pubmed.fetch_pmids(
+                            client, [cached_pmid], force_refresh=True
+                        )
                     if refreshed:
                         return "pubmed", _strip_full_text(refreshed[0])
                 except (httpx.HTTPError, ET.ParseError, ValueError):
                     pass
             return "local_cache", _strip_full_text(cached)
 
-        with self._client() as client:
+        with self._transport.client() as client:
             if id_type == "pmid":
-                papers = self._efetch_pmids(client, [clean_id])
+                papers = self._pubmed.fetch_pmids(client, [clean_id])
                 return ("pubmed", _strip_full_text(papers[0])) if papers else None
 
             # DOI lookup: try PubMed first for full abstracts, then fall back to Crossref
-            pmids = self._esearch_pmids(client, f'"{clean_id}"[AID]', retmax=1)
+            pmids = self._pubmed.search_pmids(client, f'"{clean_id}"[AID]', retmax=1)
             if pmids:
-                papers = self._efetch_pmids(client, pmids)
+                papers = self._pubmed.fetch_pmids(client, pmids)
                 if papers:
                     return "pubmed", _strip_full_text(papers[0])
 
-            check_cancel_signal(self._cancel_signal, "Crossref request cancelled.")
-            encoded_doi = quote(clean_id, safe="")
-            cr_resp = client.get(f"{CROSSREF_WORKS_URL}{encoded_doi}")
-            if cr_resp.status_code == 404:
+            paper = fetch_work(client, clean_id, self._cancel_signal)
+            if paper is None:
                 return None
-            cr_resp.raise_for_status()
-            check_response_size(
-                cr_resp, max_bytes=MAX_JSON_RESPONSE_BYTES, label="Crossref JSON response"
-            )
-            cr_payload = cr_resp.json()
-            if not isinstance(cr_payload, dict):
-                return None
-            paper = _parse_crossref_work(cr_payload, clean_id)
             self.db.cache_paper(paper)
             return "crossref", _strip_full_text(paper)
-
-    def _hydrate_direct_pmcid_paper(
-        self,
-        client: httpx.Client,
-        fallback_paper: PaperRecord,
-    ) -> PaperRecord:
-        """Reuse existing cached metadata or hydrate full PubMed metadata for a direct PMCID."""
-        pmid = str(fallback_paper.get("pmid") or "").strip() or None
-        doi = str(fallback_paper.get("doi") or "").strip() or None
-        existing = self.db.get_cached_paper(pmid=pmid, doi=doi)
-        candidate = existing or fallback_paper
-        needs_hydration = (
-            not str(candidate.get("abstract") or "").strip()
-            or not str(candidate.get("pub_types") or "").strip()
-        )
-        if pmid and needs_hydration:
-            try:
-                hydrated = self._efetch_pmids(client, [pmid], force_refresh=True)
-                if hydrated:
-                    return hydrated[0]
-            except (httpx.HTTPError, ET.ParseError, ValueError):
-                pass
-        return candidate
 
     def fetch_full_text(
         self,
@@ -423,7 +203,7 @@ class LiteratureClient:
                     start_char=start_char,
                 )
 
-        with self._client() as client:
+        with self._transport.client() as client:
             if not pmcid:
                 return {
                     "status": "unavailable",
@@ -437,19 +217,7 @@ class LiteratureClient:
                     else None,
                 }
 
-            resp = self._ncbi_get(
-                client,
-                PUBMED_EFETCH_URL,
-                params=self._ncbi_params(
-                    {
-                        "db": "pmc",
-                        "id": pmcid,
-                        "retmode": "xml",
-                    }
-                ),
-            )
-            check_response_size(resp, max_bytes=MAX_PMC_XML_BYTES, label="PMC XML response")
-            pmc_root = parse_xml_safely(resp.text, max_bytes=MAX_PMC_XML_BYTES, label="PMC XML")
+            pmc_root = fetch_article(client, self._transport, pmcid)
             full_text = parse_pmc_full_text_root(pmc_root)
 
             if paper is None:
@@ -457,7 +225,7 @@ class LiteratureClient:
                     pmc_root, pmcid, has_pmc_full_text=bool(full_text)
                 )
                 if fallback_paper is not None:
-                    paper = self._hydrate_direct_pmcid_paper(client, fallback_paper)
+                    paper = hydrate_direct_pmcid_paper(self._pubmed, client, fallback_paper)
 
             if not full_text:
                 if paper is None:
