@@ -290,21 +290,82 @@ def test_pending_retry_activates_once(tmp_path: Path, precautions: str, existing
         ] == ["error_fail_closed", "error_fail_closed", "passed"]
 
 
-def test_new_note_during_review_blocks_activation(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "change", ["card", "link", "restriction", "condition", "checkin", "plan", "renderer"]
+)
+def test_activation_uses_reviewed_snapshot(
+    tmp_path: Path, change: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     db, cid = _seed_db(tmp_path)
 
     def verify(**kwargs: object) -> str:
-        db.add_checkin(condition_id=cid, notes="New information")
+        # A second connection must be free to commit while inference runs.
+        if change == "checkin":
+            db.add_checkin(condition_id=cid, notes="New information")
+        elif change == "restriction":
+            db.upsert_condition(
+                condition_id=cid,
+                diagnosis="Patellofemoral pain",
+                body_area="knee",
+                doctor_precautions="New restriction",
+            )
+        elif change == "condition":
+            db.upsert_condition(diagnosis="Additional condition", body_area="foot")
+        elif change == "plan":
+            db.save_plan(
+                condition_id=cid, title="Winner", understanding_md="Context", action_plan_md="Other"
+            )
+        elif change == "card":
+            with db._connect(immediate=True) as conn:
+                conn.execute(
+                    "UPDATE exercise_cards SET revision=revision+1 WHERE slug='wall-sit-isometric'"
+                )
+        elif change == "link":
+            with db._connect(immediate=True) as conn:
+                conn.execute(
+                    "INSERT INTO exercise_papers SELECT 'wall-sit-isometric', cache_key FROM paper_cache"
+                )
+        else:
+            monkeypatch.setattr(
+                "rehab_agent.storage.repos.plan.render_action_plan_md",
+                lambda *_: "Different rendering",
+            )
         return '{"status":"pass","critical_violations":[],"warnings":[]}'
 
     save = next(
         t for t in create_memory_tools(db, stage_llm=verify) if t.tool_name == "save_rehab_plan"
     )
     result = json.loads(
-        save(condition_id=cid, title="Candidate", understanding_md="Context", action_plan_md="New")
+        save(
+            condition_id=cid,
+            title="Candidate",
+            understanding_md="Context",
+            phases=[
+                {
+                    "name": "Phase 1",
+                    "exercises": [
+                        {"exercise_slug": "wall-sit-isometric", "prescription": "Reviewed dose"}
+                    ],
+                }
+            ],
+            action_plan_md="Supplement",
+            cited_sources=["PMID:29945921"],
+        )
     )
-    assert result["status"] == "error"
-    assert db.get_latest_plan(cid) is None
+    if change == "renderer":
+        assert result["status"] == "saved"
+        plan = db.get_latest_plan(cid)
+        assert plan
+        with db._connect() as conn:
+            draft = conn.execute("SELECT * FROM plan_drafts").fetchone()
+        assert plan["action_plan_md"] == draft["action_plan_md"]
+        assert "Reviewed dose" in plan["action_plan_md"]
+        assert plan["phases"] == json.loads(draft["phases_json"])
+        assert plan["verified_sources"][0]["pmid"] == "29945921"
+    else:
+        assert result["status"] == "error"
+        assert "inputs changed" in result["error"]
+        assert [p["title"] for p in db.list_plans(cid)] == (["Winner"] if change == "plan" else [])
 
 
 def test_malformed_audit_prevents_save_without_precautions(tmp_path: Path) -> None:
