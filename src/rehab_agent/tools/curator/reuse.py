@@ -30,7 +30,7 @@ def _base_card(db: RehabDatabase, card: ExerciseCardRecord) -> ExerciseCardRecor
         parent_slug = card["slug"].removesuffix(suffix)
         if parent_slug == card["slug"]:
             break
-        parent = db.get_exercise_card(parent_slug)
+        parent = db.exercises.get_card(parent_slug)
         if not parent or parent["slug"] != parent_slug or not _matches_base(parent, card["name"]):
             break
         card = parent
@@ -40,7 +40,7 @@ def _base_card(db: RehabDatabase, card: ExerciseCardRecord) -> ExerciseCardRecor
 def resolve_variant(
     db: RehabDatabase, request: ExerciseRequest
 ) -> tuple[ExerciseRequest, ExerciseCardRecord | None]:
-    card = db.get_exercise_card(request.slug or request.name)
+    card = db.exercises.get_card(request.slug or request.name)
     equipment = equipment_set(request.equipment or "")
     if (
         not card
@@ -57,7 +57,7 @@ def resolve_variant(
     variant = slugify_slug(
         card["slug"] + "-" + "-".join(sorted(equipment)), label="equipment variant"
     )
-    existing = db.get_exercise_card(variant)
+    existing = db.exercises.get_card(variant)
     if existing and (
         existing["slug"] != variant
         or not _matches_base(card, existing["name"])
@@ -70,7 +70,7 @@ def resolve_variant(
 def verified_citations(db: RehabDatabase, request: ExerciseRequest) -> list[str]:
     if not request.cited_sources:
         return []
-    papers, _ = db.resolve_verified_papers(list(request.cited_sources))
+    papers, _ = db.papers.resolve_verified_papers(list(request.cited_sources))
     return [format_canonical_citation(p.get("pmid"), p.get("doi")) for p in papers]
 
 

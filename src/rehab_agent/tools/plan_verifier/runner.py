@@ -55,7 +55,7 @@ def run_plan_verification(
         else ()
     )
 
-    context = db.get_patient_snapshot(
+    context = db.clinical.get_patient_snapshot(
         target_id=prepared.condition_id, recent_checkins_per_condition=3
     )
     has_doctor_precautions = any(

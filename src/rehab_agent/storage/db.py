@@ -8,6 +8,10 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from rehab_agent.storage import fts as fts_index
+from rehab_agent.storage.access.clinical import ClinicalAccess
+from rehab_agent.storage.access.exercises import ExercisesAccess
+from rehab_agent.storage.access.papers import PapersAccess
+from rehab_agent.storage.access.plans import PlansAccess
 from rehab_agent.storage.migrations import migrate_schema
 from rehab_agent.storage.models import (
     CheckinRecord,
@@ -26,19 +30,7 @@ from rehab_agent.storage.models import (
     VideoRecord,
 )
 from rehab_agent.storage.repos import (
-    clinical as clinical_repo,
-)
-from rehab_agent.storage.repos import (
-    exercise as exercise_repo,
-)
-from rehab_agent.storage.repos import (
     kb as kb_repo,
-)
-from rehab_agent.storage.repos import (
-    paper as paper_repo,
-)
-from rehab_agent.storage.repos import (
-    plan as plan_repo,
 )
 from rehab_agent.storage.repos import (
     search as search_repo,
@@ -72,6 +64,10 @@ class RehabDatabase:
         ensure_private_dir(self.db_path.parent)
         self.init_db()
         self.audit_history = AuditHistory(self)
+        self.clinical = ClinicalAccess(self)
+        self.plans = PlansAccess(self)
+        self.papers = PapersAccess(self)
+        self.exercises = ExercisesAccess(self)
 
     def _default_kb_dir(self) -> Path:
         return self.db_path.parent / "kb"
@@ -151,28 +147,24 @@ class RehabDatabase:
         condition_id: int | None = None,
     ) -> ConditionRecord:
         """Insert a new condition or update an existing one by ID."""
-        with self._connect(immediate=True) as conn:
-            return clinical_repo.upsert_condition_in_conn(
-                conn,
-                diagnosis=diagnosis,
-                body_area=body_area,
-                side=side,
-                onset_notes=onset_notes,
-                doctor_precautions=doctor_precautions,
-                equipment=equipment,
-                status=status,
-                condition_id=condition_id,
-            )
+        return self.clinical.upsert_condition(
+            diagnosis=diagnosis,
+            body_area=body_area,
+            side=side,
+            onset_notes=onset_notes,
+            doctor_precautions=doctor_precautions,
+            equipment=equipment,
+            status=status,
+            condition_id=condition_id,
+        )
 
     def list_conditions(self, *, include_resolved: bool = False) -> list[ConditionRecord]:
         """List stored conditions, newest updates first."""
-        with self._connect() as conn:
-            return clinical_repo.list_conditions_in_conn(conn, include_resolved=include_resolved)
+        return self.clinical.list_conditions(include_resolved=include_resolved)
 
     def get_condition(self, condition_id: int) -> ConditionRecord | None:
         """Retrieve a condition by ID."""
-        with self._connect() as conn:
-            return clinical_repo.get_condition_in_conn(conn, condition_id)
+        return self.clinical.get_condition(condition_id)
 
     def preview_plan_for_save(
         self,
@@ -186,18 +178,15 @@ class RehabDatabase:
         require_verified_sources: bool = False,
     ) -> PreparedPlan:
         """Validate, render, and resolve citations for a draft plan without writing to SQLite."""
-        with self._connect() as conn:
-            conn.execute("BEGIN")
-            return plan_repo.prepare_plan_for_save_in_conn(
-                conn,
-                condition_id=condition_id,
-                title=title,
-                understanding_md=understanding_md,
-                action_plan_md=action_plan_md,
-                phases=phases,
-                cited_sources=cited_sources,
-                require_verified_sources=require_verified_sources,
-            )
+        return self.plans.preview(
+            condition_id=condition_id,
+            title=title,
+            understanding_md=understanding_md,
+            action_plan_md=action_plan_md,
+            phases=phases,
+            cited_sources=cited_sources,
+            require_verified_sources=require_verified_sources,
+        )
 
     def save_plan(
         self,
@@ -211,32 +200,27 @@ class RehabDatabase:
         require_verified_sources: bool = False,
     ) -> PlanRecord:
         """Save a new versioned 2-pillar rehab plan for a condition."""
-        with self._connect(immediate=True) as conn:
-            return plan_repo.save_plan_in_conn(
-                conn,
-                condition_id=condition_id,
-                title=title,
-                understanding_md=understanding_md,
-                action_plan_md=action_plan_md,
-                phases=phases,
-                cited_sources=cited_sources,
-                require_verified_sources=require_verified_sources,
-            )
+        return self.plans.save(
+            condition_id=condition_id,
+            title=title,
+            understanding_md=understanding_md,
+            action_plan_md=action_plan_md,
+            phases=phases,
+            cited_sources=cited_sources,
+            require_verified_sources=require_verified_sources,
+        )
 
     def get_latest_plan(self, condition_id: int) -> PlanRecord | None:
         """Return the latest versioned plan for a condition."""
-        with self._connect() as conn:
-            return plan_repo.get_latest_plan_in_conn(conn, condition_id)
+        return self.plans.get_latest(condition_id)
 
     def get_plan_by_version(self, condition_id: int, version: int) -> PlanRecord | None:
         """Return a specific versioned plan for a condition."""
-        with self._connect() as conn:
-            return plan_repo.get_plan_by_version_in_conn(conn, condition_id, version)
+        return self.plans.get_by_version(condition_id, version)
 
     def list_plans(self, condition_id: int | None = None) -> list[PlanRecord]:
         """List saved plans for one condition or all conditions."""
-        with self._connect() as conn:
-            return plan_repo.list_plans_in_conn(conn, condition_id)
+        return self.plans.list_plans(condition_id)
 
     def add_checkin(
         self,
@@ -249,51 +233,44 @@ class RehabDatabase:
         notes: str = "",
     ) -> CheckinRecord:
         """Log a workout or symptom check-in for an existing condition."""
-        with self._connect(immediate=True) as conn:
-            return clinical_repo.add_checkin_in_conn(
-                conn,
-                condition_id=condition_id,
-                pain_during=pain_during,
-                pain_24h=pain_24h,
-                completed_summary=completed_summary,
-                aggravating_factors=aggravating_factors,
-                notes=notes,
-            )
+        return self.clinical.add_checkin(
+            condition_id=condition_id,
+            pain_during=pain_during,
+            pain_24h=pain_24h,
+            completed_summary=completed_summary,
+            aggravating_factors=aggravating_factors,
+            notes=notes,
+        )
 
     def list_checkins(
         self, condition_id: int | None = None, *, limit: int = 10
     ) -> list[CheckinRecord]:
         """List recent check-ins, newest first."""
-        with self._connect() as conn:
-            return clinical_repo.list_checkins_in_conn(conn, condition_id, limit=limit)
+        return self.clinical.list_checkins(condition_id, limit=limit)
 
     # Paper Cache, Trusted Channels & Video Cache
 
     def cache_paper(self, paper: PaperRecord) -> None:
         """Store or refresh a retrieved scientific paper in local SQLite cache."""
-        with self._connect(immediate=True) as conn:
-            paper_repo.cache_paper_in_conn(conn, paper)
+        return self.papers.cache(paper)
 
     def get_cached_paper(
         self, *, pmid: str | None = None, doi: str | None = None, pmcid: str | None = None
     ) -> PaperRecord | None:
         """Look up a cached paper by PMID, DOI, or PMCID."""
-        with self._connect() as conn:
-            return paper_repo.get_cached_paper_in_conn(conn, pmid=pmid, doi=doi, pmcid=pmcid)
+        return self.papers.get_cached(pmid=pmid, doi=doi, pmcid=pmcid)
 
     def resolve_verified_papers(
         self, identifiers: list[str]
     ) -> tuple[list[PaperRecord], list[str]]:
         """Return (verified_papers, unverified_raw_identifiers) using local paper_cache."""
-        with self._connect() as conn:
-            return paper_repo.resolve_verified_papers_in_conn(conn, identifiers)
+        return self.papers.resolve_verified_papers(identifiers)
 
     def resolve_verified_sources(
         self, identifiers: list[str]
     ) -> tuple[list[PaperRecord], list[VideoRecord], list[str]]:
         """Return (verified_papers, verified_videos, unverified_raw_identifiers)."""
-        with self._connect() as conn:
-            return paper_repo.resolve_verified_sources_in_conn(conn, identifiers)
+        return self.papers.resolve_verified_sources(identifiers)
 
     def list_trusted_channels(self) -> list[TrustedChannelRecord]:
         """List configured trusted YouTube channels ordered alphabetically."""
@@ -409,44 +386,38 @@ class RehabDatabase:
         cited_sources: list[str] | None = None,
     ) -> ExerciseCardRecord:
         """Create or update a patient-agnostic Exercise Card with strict source verification."""
-        with self._connect(immediate=True) as conn:
-            return exercise_repo.upsert_exercise_card_in_conn(
-                conn,
-                name=name,
-                body_area=body_area,
-                why_it_helps=why_it_helps,
-                cues=cues,
-                slug=slug,
-                aliases=aliases,
-                target_tissues=target_tissues,
-                movement_pattern=movement_pattern,
-                equipment=equipment,
-                regressions=regressions,
-                progressions=progressions,
-                precautions=precautions,
-                demo_videos=demo_videos,
-                cited_sources=cited_sources,
-            )
+        return self.exercises.upsert_card(
+            name=name,
+            body_area=body_area,
+            why_it_helps=why_it_helps,
+            cues=cues,
+            slug=slug,
+            aliases=aliases,
+            target_tissues=target_tissues,
+            movement_pattern=movement_pattern,
+            equipment=equipment,
+            regressions=regressions,
+            progressions=progressions,
+            precautions=precautions,
+            demo_videos=demo_videos,
+            cited_sources=cited_sources,
+        )
 
     def get_exercise_card(self, slug_or_name: str) -> ExerciseCardRecord | None:
         """Retrieve a full structured Exercise Card by slug, name, or alias."""
-        with self._connect() as conn:
-            return exercise_repo.resolve_exercise_card_in_conn(conn, slug_or_name)
+        return self.exercises.get_card(slug_or_name)
 
     def get_exercise_cards(self, slugs: list[str]) -> tuple[list[ExerciseCardRecord], list[str]]:
         """Batch-fetch Exercise Cards by slug or name, returning (found, missing)."""
-        with self._connect() as conn:
-            return exercise_repo.get_exercise_cards_in_conn(conn, slugs)
+        return self.exercises.get_cards(slugs)
 
     def list_exercise_cards(self, *, body_area: str | None = None) -> list[ExerciseCardSummary]:
         """List saved Exercise Cards as compact Tier-1 summaries."""
-        with self._connect() as conn:
-            return exercise_repo.list_exercise_cards_in_conn(conn, body_area=body_area)
+        return self.exercises.list_cards(body_area=body_area)
 
     def delete_exercise_card(self, slug_or_name: str) -> bool:
         """Delete an Exercise Card and remove it from the FTS5 index."""
-        with self._connect(immediate=True) as conn:
-            return exercise_repo.delete_exercise_card_in_conn(conn, slug_or_name)
+        return self.exercises.delete_card(slug_or_name)
 
     # Unified FTS5 Search & Progressive Disclosure Queries
 
@@ -466,19 +437,13 @@ class RehabDatabase:
 
     def get_patient_overview(self, *, include_resolved: bool = False) -> list[PatientOverviewItem]:
         """Return a lean Tier-1 index of conditions without full plan markdown blobs."""
-        with self._connect() as conn:
-            return clinical_repo.get_patient_overview_in_conn(
-                conn, include_resolved=include_resolved
-            )
+        return self.clinical.get_patient_overview(include_resolved=include_resolved)
 
     def get_condition_details(
         self, condition_id: int, *, recent_checkins: int = 5
     ) -> ConditionDetails | None:
         """Return Tier-2 full details for a single condition (latest plan + recent check-ins)."""
-        with self._connect() as conn:
-            return clinical_repo.get_condition_details_in_conn(
-                conn, condition_id, recent_checkins=recent_checkins
-            )
+        return self.clinical.get_condition_details(condition_id, recent_checkins=recent_checkins)
 
     def get_patient_snapshot(
         self,
@@ -488,11 +453,8 @@ class RehabDatabase:
         target_id: int | None = None,
     ) -> list[PatientSnapshotItem]:
         """Read one consistent snapshot, including a resolved target when requested."""
-        with self._connect() as conn:
-            conn.execute("BEGIN")
-            return clinical_repo.get_patient_snapshot_in_conn(
-                conn,
-                target_id=target_id,
-                include_resolved=include_resolved,
-                recent_checkins_per_condition=recent_checkins_per_condition,
-            )
+        return self.clinical.get_patient_snapshot(
+            include_resolved=include_resolved,
+            recent_checkins_per_condition=recent_checkins_per_condition,
+            target_id=target_id,
+        )

@@ -22,7 +22,7 @@ def create_exercise_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., 
         Returns:
             JSON list of saved exercise summaries (slug, name, aliases, body_area, equipment, video/paper counts).
         """
-        cards = db.list_exercise_cards(body_area=body_area)
+        cards = db.exercises.list_cards(body_area=body_area)
         if not cards:
             return tool_json(
                 "empty",
@@ -46,7 +46,7 @@ def create_exercise_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., 
         """
         if not slugs:
             return tool_error("Provide at least one exercise slug or name.")
-        found, missing = db.get_exercise_cards(slugs)
+        found, missing = db.exercises.get_cards(slugs)
         if not found:
             return tool_json(
                 "not_found",
@@ -104,7 +104,7 @@ def create_exercise_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., 
             JSON representation of the saved Exercise Card with canonical timestamped video URLs and verified papers.
         """
         try:
-            saved = db.upsert_exercise_card(
+            saved = db.exercises.upsert_card(
                 name=name,
                 body_area=body_area,
                 why_it_helps=why_it_helps,
