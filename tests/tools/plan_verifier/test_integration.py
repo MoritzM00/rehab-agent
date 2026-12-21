@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.tools.memory import create_memory_tools
 from rehab_agent.tools.research.pipeline.llm import PipelineStageName
@@ -107,7 +109,7 @@ def test_save_rehab_plan_rejects_unsafe_plan_then_saves_revised_plan(tmp_path: P
 
     tools = {t.tool_name: t for t in create_memory_tools(db, stage_llm=verifier_llm)}
 
-    # Attempt 1: unsafe plan is rejected and NOT persisted
+    # Attempt 1: rejected draft stays outside version history
     rejected_raw = tools["save_rehab_plan"](
         condition_id=knee_id,
         title="Knee Plan",
@@ -128,6 +130,11 @@ def test_save_rehab_plan_rejects_unsafe_plan_then_saves_revised_plan(tmp_path: P
     assert extract_tool_json_error(rejected_raw) is not None
     rejected = json.loads(rejected_raw)
     assert rejected["status"] == "rejected"
+    with db._connect() as conn:
+        row = conn.execute(
+            "SELECT state FROM draft_states WHERE id=?", (rejected["draft_id"],)
+        ).fetchone()
+        assert row["state"] == "rejected"
     assert len(rejected["critical_violations"]) == 1
     assert rejected["critical_violations"][0]["category"] == "cross_condition_conflict"
     assert db.list_plans(knee_id) == []
@@ -157,6 +164,8 @@ def test_save_rehab_plan_rejects_unsafe_plan_then_saves_revised_plan(tmp_path: P
     assert saved["plan"]["version"] == 1
     assert saved["verification_status"] == "passed_with_warnings"
     assert len(saved["verification_warnings"]) == 1
+    latest = db.get_latest_plan(knee_id)
+    assert latest and latest["audit_status"] == "passed_with_warnings"
     assert calls == 2
     assert len(db.list_plans(knee_id)) == 1
 
@@ -211,48 +220,91 @@ def test_save_rehab_plan_fails_fast_on_deterministic_errors_before_calling_verif
     assert not called
 
 
-def test_save_rehab_plan_error_fail_closed_vs_fail_open(tmp_path: Path) -> None:
-    def broken_llm(
-        *,
-        stage: PipelineStageName,
-        system_prompt: str,
-        user_prompt: str,
-        temperature: float = 0.1,
-    ) -> str:
-        raise RuntimeError("Service unavailable")
-
-    # With active doctor precautions -> fail-closed (no plan persisted)
-    db_prec, cid_prec = _seed_db(tmp_path / "prec", precautions="No heavy axial loading")
-    tools_prec = {t.tool_name: t for t in create_memory_tools(db_prec, stage_llm=broken_llm)}
-    res_closed = json.loads(
-        tools_prec["save_rehab_plan"](
-            condition_id=cid_prec,
-            title="Knee Plan",
-            understanding_md="Load management [PMID:29945921].",
-            action_plan_md="Wall sits.",
-            cited_sources=["PMID:29945921"],
+@pytest.mark.parametrize("precautions", ["", "Avoid loading"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_pending_retry_activates_once(tmp_path: Path, precautions: str, existing: bool) -> None:
+    db, cid = _seed_db(tmp_path, precautions=precautions)
+    previous = (
+        db.save_plan(
+            condition_id=cid,
+            title="Original",
+            understanding_md="Context",
+            action_plan_md="Previous",
         )
+        if existing
+        else None
     )
-    assert res_closed["status"] == "error"
-    assert "doctor_precautions" in res_closed["error"]
-    assert db_prec.list_plans(cid_prec) == []
+    available = False
 
-    # Without any doctor precautions -> fail-open with verification_warning
-    db_open, cid_open = _seed_db(tmp_path / "open", precautions="")
-    tools_open = {t.tool_name: t for t in create_memory_tools(db_open, stage_llm=broken_llm)}
-    res_open = json.loads(
-        tools_open["save_rehab_plan"](
-            condition_id=cid_open,
-            title="Knee Plan",
-            understanding_md="Load management [PMID:29945921].",
-            action_plan_md="Wall sits.",
-            cited_sources=["PMID:29945921"],
-        )
+    def verify(**kwargs: object) -> str:
+        if not available:
+            raise RuntimeError("Service unavailable")
+        return '{"status":"pass","critical_violations":[],"warnings":[]}'
+
+    save = next(
+        t for t in create_memory_tools(db, stage_llm=verify) if t.tool_name == "save_rehab_plan"
     )
-    assert res_open["status"] == "saved"
-    assert res_open["verification_status"] == "error_fail_open"
-    assert "verification_warning" in res_open
-    assert len(db_open.list_plans(cid_open)) == 1
+
+    def submit(retry_draft_id: int | None = None, title: str = "Candidate") -> dict:
+        return json.loads(
+            save(
+                condition_id=cid,
+                title=title,
+                understanding_md="Context",
+                action_plan_md="New",
+                retry_draft_id=retry_draft_id,
+            )
+        )
+
+    pending = submit()
+    assert pending["status"] == "pending"
+    assert extract_tool_json_error(json.dumps(pending)) == pending["error"]
+    assert db.get_latest_plan(cid) == previous
+    assert len(db.list_plans(cid)) == int(existing)
+    draft = pending["draft_id"]
+    assert submit(draft)["status"] == "pending"
+    available = True
+    assert submit(draft, "Different")["status"] == "error"
+    saved = submit(draft)
+    assert saved["status"] == "saved"
+    replay = submit(draft)
+    assert replay["status"] == "already_activated"
+    assert replay["plan_id"] == saved["plan"]["id"]
+    details = db.get_condition_details(cid)
+    assert details and details["latest_plan"]
+    assert details["latest_plan"]["audit_status"] == "passed"
+    assert [v["state"] for v in details["plan_history"]] == (
+        ["active", "superseded"] if existing else ["active"]
+    )
+    if previous:
+        older = db.get_plan_by_version(cid, 1)
+        assert (
+            older and older["action_plan_md"] == "Previous" and older["audit_status"] == "unknown"
+        )
+    with db._connect() as conn:
+        assert [
+            r[0]
+            for r in conn.execute(
+                "SELECT status FROM plan_audits WHERE draft_id=? ORDER BY attempt", (draft,)
+            )
+        ] == ["error_fail_closed", "error_fail_closed", "passed"]
+
+
+def test_new_note_during_review_blocks_activation(tmp_path: Path) -> None:
+    db, cid = _seed_db(tmp_path)
+
+    def verify(**kwargs: object) -> str:
+        db.add_checkin(condition_id=cid, notes="New information")
+        return '{"status":"pass","critical_violations":[],"warnings":[]}'
+
+    save = next(
+        t for t in create_memory_tools(db, stage_llm=verify) if t.tool_name == "save_rehab_plan"
+    )
+    result = json.loads(
+        save(condition_id=cid, title="Candidate", understanding_md="Context", action_plan_md="New")
+    )
+    assert result["status"] == "error"
+    assert db.get_latest_plan(cid) is None
 
 
 def test_malformed_audit_prevents_save_without_precautions(tmp_path: Path) -> None:

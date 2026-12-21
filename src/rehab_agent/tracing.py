@@ -68,7 +68,7 @@ def _preview_text(value: object, max_chars: int = 240) -> str:
 
 
 def extract_tool_json_error(result_text: str) -> str | None:
-    """Detect structured JSON tool error/rejected payloads ({"status": "error"|"rejected", ...})."""
+    """Detect tool failures, including incomplete plan verification."""
     stripped = result_text.strip()
     if not stripped.startswith("{"):
         return None
@@ -79,7 +79,7 @@ def extract_tool_json_error(result_text: str) -> str | None:
     if not isinstance(payload, dict):
         return None
     status = str(payload.get("status", "")).lower()
-    if status not in ("error", "rejected"):
+    if status not in ("error", "rejected", "pending"):
         return None
     err = payload.get("error") or payload.get("message") or f"Tool returned {status} status."
     return str(err)

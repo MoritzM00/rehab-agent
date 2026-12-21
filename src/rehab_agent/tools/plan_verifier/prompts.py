@@ -29,7 +29,6 @@ VerificationStatus = Literal[
     "passed",
     "passed_with_warnings",
     "rejected",
-    "error_fail_open",
     "error_fail_closed",
     "skipped",
 ]
@@ -63,6 +62,9 @@ class PlanVerificationResult:
     critical_violations: tuple[PlanViolation, ...] = ()
     warnings: tuple[PlanViolation, ...] = ()
     error_message: str | None = None
+    draft_id: int | None = None
+    attempt: int = 0
+    unavailable: bool = False
 
     @property
     def should_block(self) -> bool:

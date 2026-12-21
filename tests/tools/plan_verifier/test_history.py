@@ -111,8 +111,8 @@ def test_cancel_after_response_and_provider_error_never_pass(tmp_path: Path) -> 
         raise RuntimeError("private-provider-payload")
 
     result = run_plan_verification(db=db, prepared=plan, stage_llm=outage, parent_trace_hook=hook)
-    assert not result.should_block
+    assert result.should_block
     with db._connect() as conn:
         rows = [dict(row) for row in conn.execute("SELECT * FROM plan_audits ORDER BY id")]
-    assert [r["status"] for r in rows] == ["cancelled", "error_fail_open"]
+    assert [r["status"] for r in rows] == ["cancelled", "error_fail_closed"]
     assert "private-provider-payload" not in str(rows) + str(result) + hook.trace_file.read_text()

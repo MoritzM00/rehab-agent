@@ -157,6 +157,7 @@ class PlanPhase(TypedDict):
 
 
 class PlanRecord(TypedDict):
+    state: str
     audit_status: str
     id: int
     condition_id: int
@@ -172,6 +173,7 @@ class PlanRecord(TypedDict):
 
 
 class PlanVersionSummary(TypedDict):
+    state: str
     audit_status: str
     id: int
     version: int

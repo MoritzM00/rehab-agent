@@ -6,7 +6,7 @@ import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import cast
+from typing import TypedDict, cast
 
 from rehab_agent.storage.fts import parse_str_list
 from rehab_agent.storage.models import (
@@ -79,7 +79,8 @@ def hydrate_plan(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> Pl
 
     return {
         "id": plan_id,
-        "audit_status": "unknown",
+        "audit_status": row["audit_status"],
+        "state": row["state"],
         "condition_id": int(row["condition_id"]),
         "version": int(row["version"]),
         "title": str(row["title"]),
@@ -91,6 +92,15 @@ def hydrate_plan(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> Pl
         "verified_videos": verified_videos,
         "created_at": str(row["created_at"]),
     }
+
+
+class PlanInputs(TypedDict):
+    condition_id: int
+    title: str
+    understanding_md: str
+    action_plan_md: str
+    phases: list[dict[str, object]] | None
+    cited_sources: list[str] | None
 
 
 @dataclass(frozen=True)
@@ -283,6 +293,13 @@ def save_plan_in_conn(
         cited_sources=cited_sources,
         require_verified_sources=require_verified_sources,
     )
+    return insert_prepared_plan(conn, prepared)
+
+
+def insert_prepared_plan(
+    conn: sqlite3.Connection, prepared: PreparedPlan, *, activation: tuple[int, int] | None = None
+) -> PlanRecord:
+    condition_id = prepared.condition_id
     now = utc_now()
 
     max_ver_row = conn.execute(
@@ -313,6 +330,12 @@ def save_plan_in_conn(
     assert cursor.lastrowid is not None
     plan_id = int(cursor.lastrowid)
 
+    if activation is not None:
+        conn.execute(
+            "INSERT INTO plan_activations (plan_id, draft_id, attempt) VALUES (?, ?, ?)",
+            (plan_id, *activation),
+        )
+
     for cache_key, _ in prepared.paper_entries:
         conn.execute(
             "INSERT OR IGNORE INTO plan_sources (plan_id, paper_cache_key) VALUES (?, ?)",
@@ -326,7 +349,7 @@ def save_plan_in_conn(
         )
 
     conn.execute("UPDATE conditions SET updated_at = ? WHERE id = ?", (now, condition_id))
-    row = conn.execute("SELECT * FROM plans WHERE id = ?", (plan_id,)).fetchone()
+    row = conn.execute("SELECT * FROM plan_versions WHERE id = ?", (plan_id,)).fetchone()
     return hydrate_plan(row, conn)
 
 
@@ -334,7 +357,7 @@ def get_latest_plan_in_conn(conn: sqlite3.Connection, condition_id: int) -> Plan
     """Return the newest versioned plan for a condition."""
     row = conn.execute(
         """
-        SELECT * FROM plans
+        SELECT * FROM plan_versions
         WHERE condition_id = ?
         ORDER BY version DESC, id DESC
         LIMIT 1
@@ -352,7 +375,7 @@ def get_plan_by_version_in_conn(
     """Return a specific versioned plan for a condition, or None if missing."""
     row = conn.execute(
         """
-        SELECT * FROM plans
+        SELECT * FROM plan_versions
         WHERE condition_id = ? AND version = ?
         ORDER BY id DESC
         LIMIT 1
@@ -370,12 +393,14 @@ def list_plans_in_conn(
     if condition_id is not None:
         rows = conn.execute(
             """
-            SELECT * FROM plans
+            SELECT * FROM plan_versions
             WHERE condition_id = ?
             ORDER BY version DESC, id DESC
             """,
             (condition_id,),
         ).fetchall()
     else:
-        rows = conn.execute("SELECT * FROM plans ORDER BY created_at DESC, id DESC").fetchall()
+        rows = conn.execute(
+            "SELECT * FROM plan_versions ORDER BY created_at DESC, id DESC"
+        ).fetchall()
     return [hydrate_plan(r, conn) for r in rows]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+from dataclasses import replace
 from uuid import uuid4
 
 from rehab_agent.clients.http import OperationCancelledError, check_cancel_signal
@@ -32,6 +33,7 @@ def run_plan_verification(
     *,
     db: RehabDatabase,
     prepared: PreparedPlan,
+    retry_draft_id: int | None = None,
     settings: Settings | None = None,
     stage_llm: StageLLMCallable | None = None,
     parent_trace_hook: SimpleTraceHook | None = None,
@@ -60,7 +62,12 @@ def run_plan_verification(
         item["condition"]["doctor_precautions"].strip() for item in context
     )
 
-    draft_id = db.audit_history.freeze(uuid4().hex, prepared, context)
+    if retry_draft_id is None:
+        draft_id = db.audit_history.freeze(uuid4().hex, prepared, context)
+        first_attempt = 1
+    else:
+        draft_id = retry_draft_id
+        first_attempt = db.audit_history.retry_attempt(draft_id, prepared, context)
     model_id = settings.research_model_id if settings and stage_llm is None else "custom"
 
     def record(attempt: int, status: str, result: PlanVerificationResult | None = None) -> None:
@@ -99,7 +106,7 @@ def run_plan_verification(
         ) as st:
             prompt = build_plan_verification_prompt(context=context, prepared=prepared)
             active_llm = stage_llm
-            for attempt in (1, 2):
+            for attempt in (first_attempt, first_attempt + 1):
                 try:
                     check_cancel_signal(effective_cancel, "Plan verification cancelled by user.")
                     if active_llm is None:
@@ -125,12 +132,12 @@ def run_plan_verification(
                     record(attempt, "cancelled")
                     raise OperationCancelledError("Plan verification cancelled by user.") from None
                 except Exception:
-                    result = _failure(has_doctor_precautions, invalid_response=attempt == 2)
+                    result = _failure(has_doctor_precautions, invalid_response=False)
                 else:
                     try:
                         critical, warnings = parse_plan_verification_output(resp.text)
                     except ValueError:
-                        if attempt == 1:
+                        if attempt == first_attempt:
                             record(attempt, "invalid_response")
                             continue
                         result = _failure(has_doctor_precautions, invalid_response=True)
@@ -152,7 +159,7 @@ def run_plan_verification(
                         "warning_count": len(result.warnings),
                     }
                 )
-                return result
+                return replace(result, draft_id=draft_id, attempt=attempt)
             raise AssertionError("Missing verification outcome")
     finally:
         emitter.end_invocation(stop_reason=stop_reason)
@@ -160,17 +167,14 @@ def run_plan_verification(
 
 def _failure(has_precautions: bool, *, invalid_response: bool) -> PlanVerificationResult:
     # Provider exceptions may echo patient details or credentials.
-    if has_precautions or invalid_response:
-        reason = (
-            "Active doctor_precautions require verification"
-            if has_precautions
-            else "The verifier returned an invalid audit"
-        )
+    if invalid_response:
         return PlanVerificationResult(
             status="error_fail_closed",
-            error_message=f"Plan safety verification failed. {reason}. Plan was not saved. Retry save_rehab_plan once verification is available.",
+            error_message="The verifier returned an invalid audit. Plan was not saved.",
         )
+    reason = " Active doctor_precautions require verification." if has_precautions else ""
     return PlanVerificationResult(
-        status="error_fail_open",
-        error_message="Plan safety verification failed. Plan saved because no doctor_precautions are recorded, but automated verification could not complete.",
+        status="error_fail_closed",
+        unavailable=True,
+        error_message=f"Plan verification unavailable.{reason} Draft pending. No plan changed. Retry save_rehab_plan later with the same inputs and retry_draft_id.",
     )
