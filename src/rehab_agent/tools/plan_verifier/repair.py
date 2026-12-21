@@ -57,19 +57,17 @@ class PlanRepairs(HookProvider):
             return
         if previous.stop:
             raise ValueError(previous.stop)
-        if previous.pending_id is not None:
-            if retry_id != previous.pending_id:
-                raise ValueError("Retry the pending revision unchanged with retry_draft_id.")
-            return
         if retry_id is not None:
-            raise ValueError("A repair requires a fresh draft.")
+            if retry_id != previous.pending_id:
+                raise ValueError("Only the pending revision can be retried by ID.")
+            return
         if not self.remaining:
             raise ValueError("Repair limit reached. Stop and ask for clarification.")
         self.remaining -= 1
 
-    def validate(self, plan: PreparedPlan, inputs: PlanInputs) -> None:
+    def validate_revision(self, plan: PreparedPlan, inputs: PlanInputs) -> None:
         previous = self.rejected.get(plan.condition_id)
-        if not previous or previous.pending_id is not None:
+        if not previous:
             return
         current = _snapshot(plan, inputs)
         if tuple(inputs["cited_sources"] or []) != previous.citations:
@@ -83,6 +81,9 @@ class PlanRepairs(HookProvider):
             for key in changed
         ):
             raise ValueError("Change every flagged section_id and preserve all other fields.")
+
+        # A fresh revision replaces any pending retry only after passing edit checks.
+        previous.pending_id = None
 
     def reject(self, plan: PreparedPlan, inputs: PlanInputs, result: PlanVerificationResult) -> str:
         previous = self.rejected.get(plan.condition_id)

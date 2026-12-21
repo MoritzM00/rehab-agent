@@ -170,3 +170,26 @@ def test_second_revision_pending_retry_preserves_budget(tmp_path: Path) -> None:
             "rejected",
             "active",
         ]
+
+
+@pytest.mark.parametrize("unrelated_edit", [False, True])
+def test_stale_pending_repair_can_restart_within_budget(
+    tmp_path: Path, unrelated_edit: bool
+) -> None:
+    req = Request(tmp_path / "db", reject(), RuntimeError(), PASS)
+    assert req.submit("A")["repairs_remaining"] == 2
+    pending = req.submit("B")
+    assert pending["status"] == "pending"
+    req.db.add_checkin(condition_id=req.cid, notes="Changed context")
+    stale = req.submit("B", retry=pending["draft_id"])
+    assert "inputs changed" in stale["error"]
+    fresh = req.submit("B", other="Changed" if unrelated_edit else "Original")
+    if unrelated_edit:
+        assert "preserve all other fields" in fresh["error"]
+        assert "limit" in req.submit("B")["error"]
+        assert len(req.prompts) == 2
+        assert req.db.get_latest_plan(req.cid) is None
+    else:
+        assert fresh["status"] == "saved"
+        assert fresh["draft_id"] != pending["draft_id"]
+        assert "Changed context" in req.prompts[2]
