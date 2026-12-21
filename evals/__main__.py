@@ -2,9 +2,11 @@
 
 import json
 import os
+from pathlib import Path
 
 import typer
 
+from evals.research import run_benchmark
 from evals.session import Budget, BudgetExhausted, Session, conversation, live_models
 from rehab_agent.config import load_settings
 
@@ -72,6 +74,24 @@ def chat(fixture: str = "shoulder_impingement", live: bool = False) -> None:
             raise
         finally:
             typer.echo("\n" + json.dumps(session.summary()))
+
+
+@app.command()
+def research(
+    cases: Path | None = None,
+    cutoff: int = 5,
+    output: Path | None = None,
+) -> None:
+    """Run the offline scripted Researcher discovery and attribution benchmark."""
+    from evals.research.runner import load_dataset
+
+    dataset = load_dataset(cases) if cases is not None else load_dataset()
+    report = run_benchmark(dataset, cutoff_k=cutoff)
+    rendered = json.dumps(report.to_dict(), indent=2)
+    if output is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(rendered + "\n", encoding="utf-8")
+    typer.echo(rendered)
 
 
 if __name__ == "__main__":

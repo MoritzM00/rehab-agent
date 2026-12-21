@@ -133,7 +133,7 @@ Check citation membership in code. Have reviewers assess whether each cited pass
 
 ## Researcher evaluations
 
-[Discovery design](04-researcher.md#evidence-discovery-and-full-text-access) · Proposed for [#73](https://github.com/MoritzM00/rehab-agent/issues/73) and [#79](https://github.com/MoritzM00/rehab-agent/issues/79).
+[Discovery design](04-researcher.md#evidence-discovery-and-full-text-access) · Scripted baseline implemented for [#73](https://github.com/MoritzM00/rehab-agent/issues/73); comparisons planned for [#79](https://github.com/MoritzM00/rehab-agent/issues/79). Run `uv run python -m evals research` or `uv run pytest -v tests/evals/test_research_benchmark.py` offline. The versioned dataset and scripted baseline live in `evals/research/{cases.json,baseline.json}`, separate from `evals/fixtures/shoulder_impingement/`.
 
 Keep versioned search cases separate from the seeded Coach library. Start each discovery case with an empty temporary cache unless the case explicitly tests reuse. Store a synthetic clinical question, population, relevant canonical IDs, acceptable alternatives, distractors, source depth, reviewer rationale and review date. Keep the expected IDs and grading labels outside the model input. Treat the reviewed set as a sample of relevant literature.
 

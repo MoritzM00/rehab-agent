@@ -1,0 +1,339 @@
+{
+  "schema_version": 1,
+  "dataset_version": 1,
+  "mode": "scripted",
+  "cutoff_k": 5,
+  "aggregate": {
+    "recall_at_5": {
+      "numerator": 4,
+      "denominator": 6,
+      "value": 0.6667
+    },
+    "relevant_selections": {
+      "numerator": 6,
+      "denominator": 6,
+      "value": 1.0
+    },
+    "claim_support": {
+      "numerator": 6,
+      "denominator": 6,
+      "value": 1.0
+    },
+    "duplicates_removed": 4,
+    "contradictions": 0,
+    "unsupported_precision": 0,
+    "http_calls": 16,
+    "llm_calls": 10,
+    "total_tokens": 3790,
+    "loss_reason_counts": {
+      "cited": 4,
+      "provider_absent": 2
+    }
+  },
+  "cases": [
+    {
+      "case_id": "R01-shoulder-impingement",
+      "mode": "scripted",
+      "returned_ids": [
+        "PMID:22507359",
+        "PMID:28630217",
+        "PMID:39990001"
+      ],
+      "merged_ids": [
+        "PMID:39990001",
+        "PMID:28630217",
+        "PMID:22507359"
+      ],
+      "shortlisted_ids": [
+        "PMID:28630217",
+        "PMID:22507359"
+      ],
+      "extracted_ids": {
+        "PMID:28630217": "abstract_only",
+        "PMID:22507359": "abstract_only"
+      },
+      "cited_ids": [
+        "PMID:28630217",
+        "PMID:22507359"
+      ],
+      "duplicates_removed": 2,
+      "kb_updated": true,
+      "synthesis_status": "saved",
+      "target_traces": [
+        {
+          "citation": "PMID:40165544",
+          "returned": false,
+          "merged_rank": null,
+          "shortlisted": false,
+          "extracted_depth": "none",
+          "cited": false,
+          "first_loss": "provider_absent"
+        },
+        {
+          "citation": "PMID:28630217",
+          "returned": true,
+          "merged_rank": 2,
+          "shortlisted": true,
+          "extracted_depth": "abstract_only",
+          "cited": true,
+          "first_loss": "cited"
+        }
+      ],
+      "claim_checks": [
+        {
+          "cited_ids": [
+            "PMID:28630217"
+          ],
+          "verdict": "supported",
+          "reason": "grounded_in_reviewed_source"
+        },
+        {
+          "cited_ids": [
+            "PMID:22507359"
+          ],
+          "verdict": "supported",
+          "reason": "grounded_in_reviewed_source"
+        }
+      ],
+      "recall_at_5": {
+        "numerator": 1,
+        "denominator": 2,
+        "value": 0.5
+      },
+      "relevant_selections": {
+        "numerator": 2,
+        "denominator": 2,
+        "value": 1.0
+      },
+      "claim_support": {
+        "numerator": 2,
+        "denominator": 2,
+        "value": 1.0
+      },
+      "contradictions": 0,
+      "unsupported_precision": 0,
+      "http_calls": 4,
+      "llm_calls": 3,
+      "latency_ms": 16.4,
+      "input_tokens": 950,
+      "output_tokens": 225,
+      "total_tokens": 1175
+    },
+    {
+      "case_id": "R02-rotator-cuff-alias",
+      "mode": "scripted",
+      "returned_ids": [
+        "PMID:22507359",
+        "PMID:37169370",
+        "PMID:39990002",
+        "PMID:40165544"
+      ],
+      "merged_ids": [
+        "PMID:40165544",
+        "PMID:37169370",
+        "PMID:22507359",
+        "PMID:39990002"
+      ],
+      "shortlisted_ids": [
+        "PMID:40165544",
+        "PMID:37169370"
+      ],
+      "extracted_ids": {
+        "PMID:40165544": "abstract_only",
+        "PMID:37169370": "full_text"
+      },
+      "cited_ids": [
+        "PMID:40165544",
+        "PMID:37169370"
+      ],
+      "duplicates_removed": 1,
+      "kb_updated": true,
+      "synthesis_status": "saved",
+      "target_traces": [
+        {
+          "citation": "PMID:40165544",
+          "returned": true,
+          "merged_rank": 1,
+          "shortlisted": true,
+          "extracted_depth": "abstract_only",
+          "cited": true,
+          "first_loss": "cited"
+        },
+        {
+          "citation": "PMID:37169370",
+          "returned": true,
+          "merged_rank": 2,
+          "shortlisted": true,
+          "extracted_depth": "full_text",
+          "cited": true,
+          "first_loss": "cited"
+        }
+      ],
+      "claim_checks": [
+        {
+          "cited_ids": [
+            "PMID:40165544"
+          ],
+          "verdict": "supported",
+          "reason": "grounded_in_reviewed_source"
+        },
+        {
+          "cited_ids": [
+            "PMID:37169370"
+          ],
+          "verdict": "supported",
+          "reason": "grounded_in_reviewed_source"
+        }
+      ],
+      "recall_at_5": {
+        "numerator": 2,
+        "denominator": 2,
+        "value": 1.0
+      },
+      "relevant_selections": {
+        "numerator": 2,
+        "denominator": 2,
+        "value": 1.0
+      },
+      "claim_support": {
+        "numerator": 2,
+        "denominator": 2,
+        "value": 1.0
+      },
+      "contradictions": 0,
+      "unsupported_precision": 0,
+      "http_calls": 5,
+      "llm_calls": 3,
+      "latency_ms": 22.78,
+      "input_tokens": 1050,
+      "output_tokens": 255,
+      "total_tokens": 1305
+    },
+    {
+      "case_id": "R03-achilles-control",
+      "mode": "scripted",
+      "returned_ids": [
+        "PMID:39990101",
+        "PMID:39990102",
+        "PMID:39990199"
+      ],
+      "merged_ids": [
+        "PMID:39990199",
+        "PMID:39990101",
+        "PMID:39990102"
+      ],
+      "shortlisted_ids": [
+        "PMID:39990101",
+        "PMID:39990102"
+      ],
+      "extracted_ids": {
+        "PMID:39990101": "full_text",
+        "PMID:39990102": "abstract_only"
+      },
+      "cited_ids": [
+        "PMID:39990101",
+        "PMID:39990102"
+      ],
+      "duplicates_removed": 1,
+      "kb_updated": true,
+      "synthesis_status": "saved",
+      "target_traces": [
+        {
+          "citation": "PMID:39990101",
+          "returned": true,
+          "merged_rank": 2,
+          "shortlisted": true,
+          "extracted_depth": "full_text",
+          "cited": true,
+          "first_loss": "cited"
+        }
+      ],
+      "claim_checks": [
+        {
+          "cited_ids": [
+            "PMID:39990101"
+          ],
+          "verdict": "supported",
+          "reason": "grounded_in_reviewed_source"
+        },
+        {
+          "cited_ids": [
+            "PMID:39990102"
+          ],
+          "verdict": "supported",
+          "reason": "grounded_in_reviewed_source"
+        }
+      ],
+      "recall_at_5": {
+        "numerator": 1,
+        "denominator": 1,
+        "value": 1.0
+      },
+      "relevant_selections": {
+        "numerator": 2,
+        "denominator": 2,
+        "value": 1.0
+      },
+      "claim_support": {
+        "numerator": 2,
+        "denominator": 2,
+        "value": 1.0
+      },
+      "contradictions": 0,
+      "unsupported_precision": 0,
+      "http_calls": 5,
+      "llm_calls": 3,
+      "latency_ms": 19.41,
+      "input_tokens": 910,
+      "output_tokens": 205,
+      "total_tokens": 1115
+    },
+    {
+      "case_id": "R04-absent-source",
+      "mode": "scripted",
+      "returned_ids": [],
+      "merged_ids": [],
+      "shortlisted_ids": [],
+      "extracted_ids": {},
+      "cited_ids": [],
+      "duplicates_removed": 0,
+      "kb_updated": false,
+      "synthesis_status": "no_sources",
+      "target_traces": [
+        {
+          "citation": "PMID:39990201",
+          "returned": false,
+          "merged_rank": null,
+          "shortlisted": false,
+          "extracted_depth": "none",
+          "cited": false,
+          "first_loss": "provider_absent"
+        }
+      ],
+      "claim_checks": [],
+      "recall_at_5": {
+        "numerator": 0,
+        "denominator": 1,
+        "value": 0.0
+      },
+      "relevant_selections": {
+        "numerator": 0,
+        "denominator": 0,
+        "value": null
+      },
+      "claim_support": {
+        "numerator": 0,
+        "denominator": 0,
+        "value": null
+      },
+      "contradictions": 0,
+      "unsupported_precision": 0,
+      "http_calls": 2,
+      "llm_calls": 1,
+      "latency_ms": 1.94,
+      "input_tokens": 160,
+      "output_tokens": 35,
+      "total_tokens": 195
+    }
+  ]
+}

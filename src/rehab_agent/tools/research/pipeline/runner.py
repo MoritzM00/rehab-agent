@@ -25,6 +25,7 @@ from rehab_agent.tools.research.pipeline.llm import (
     normalize_stage_response,
 )
 from rehab_agent.tools.research.pipeline.models import (
+    PipelineDiagnostics,
     QueryPlan,
     TriageSelection,
     collect_allowed_citations,
@@ -70,6 +71,7 @@ def run_research_pipeline(
     stage_llm: StageLLMCallable | None = None,
     parent_trace_hook: SimpleTraceHook | None = None,
     cancel_signal: threading.Event | None = None,
+    diagnostics: PipelineDiagnostics | None = None,
 ) -> str:
     """Execute the deterministic 5-stage clinical research pipeline and return JSON tool output."""
     clean_topic = topic.strip()
@@ -157,6 +159,8 @@ def run_research_pipeline(
                     )
                 )
                 emitter.record_usage(plan_resp.usage)
+                if diagnostics is not None:
+                    diagnostics.record_llm_usage(plan_resp.usage)
                 plan = parse_query_plan(plan_resp.text, topic=clean_topic)
             except OperationCancelledError:
                 raise
@@ -165,6 +169,8 @@ def run_research_pipeline(
                 plan_warnings.append(
                     f"Query planning failed ({type(exc).__name__}); used deterministic fallback."
                 )
+            if diagnostics is not None:
+                diagnostics.pubmed_queries = list(plan.pubmed_queries)
             st.result_preview = json.dumps(
                 {
                     "pubmed_queries": plan.pubmed_queries,
@@ -194,6 +200,7 @@ def run_research_pipeline(
                 topic=clean_topic,
                 cancel_signal=effective_cancel,
                 secrets=configured_secrets,
+                diagnostics=diagnostics,
             )
             st.result_preview = json.dumps(
                 {
@@ -230,6 +237,8 @@ def run_research_pipeline(
                         )
                     )
                     emitter.record_usage(triage_resp.usage)
+                    if diagnostics is not None:
+                        diagnostics.record_llm_usage(triage_resp.usage)
                     triage = parse_triage_selection(triage_resp.text, candidates=search_res)
                 except OperationCancelledError:
                     raise
@@ -238,6 +247,9 @@ def run_research_pipeline(
                     plan_warnings.append(
                         f"Source triage failed ({type(exc).__name__}); used deterministic fallback."
                     )
+            if diagnostics is not None:
+                diagnostics.shortlisted_papers = list(triage.selected_papers)
+                diagnostics.full_text_requested = list(triage.full_text_papers)
             st.result_preview = json.dumps(
                 {
                     "selected_papers": triage.selected_papers,
@@ -275,6 +287,18 @@ def run_research_pipeline(
                 cancel_signal=effective_cancel,
                 secrets=configured_secrets,
             )
+            if diagnostics is not None:
+                diagnostics.extracted_modes = {
+                    p.citation: p.full_text_mode for p in extracted.papers
+                }
+                diagnostics.extracted_papers = {
+                    p.citation: (
+                        "full_text"
+                        if bool(p.full_text_summary) or p.full_text_mode != "none"
+                        else "abstract_only"
+                    )
+                    for p in extracted.papers
+                }
             st.result_preview = json.dumps(
                 {
                     "papers_ready": len(extracted.papers),
@@ -334,6 +358,8 @@ def run_research_pipeline(
                     )
                 )
                 emitter.record_usage(synth_resp.usage)
+                if diagnostics is not None:
+                    diagnostics.record_llm_usage(synth_resp.usage)
                 check_cancel_signal(effective_cancel, "Research cancelled by user.")
 
                 synthesis = parse_synthesis_output(
@@ -397,6 +423,14 @@ def run_research_pipeline(
                     )
 
         check_cancel_signal(effective_cancel, "Research cancelled by user.")
+
+        if diagnostics is not None:
+            diagnostics.record_synthesis(
+                kb_updated=kb_updated,
+                can_synthesize=can_synthesize,
+                stripped_unverified=stripped_unverified,
+                kb_entry=kb_entry,
+            )
 
         curated_papers: list[VerifiedSourceSummary] = [
             paper_to_verified_summary(
