@@ -11,12 +11,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from rehab_agent.application.sessions import (
+    DEFAULT_SESSION_AGENT_ID,
+    DiskFingerprint,
+    session_disk_fingerprint,
+)
 from rehab_agent.tracing import SimpleTraceHook
 
-DEFAULT_AGENT_ID = "rehab_agent"
+DEFAULT_AGENT_ID = DEFAULT_SESSION_AGENT_ID
 DEFAULT_MAX_CACHED_AGENTS = 16
-
-DiskFingerprint = tuple[int, int, int]
 
 
 class WebAgentProtocol(Protocol):
@@ -31,41 +34,6 @@ class WebAgentProtocol(Protocol):
 
 
 WebAgentFactory = Callable[[str], tuple[WebAgentProtocol, SimpleTraceHook]]
-
-
-def session_disk_fingerprint(
-    sessions_dir: Path,
-    session_id: str,
-    *,
-    agent_id: str = DEFAULT_AGENT_ID,
-) -> DiskFingerprint:
-    """Compute a lightweight (file_count, max_mtime_ns, total_bytes) fingerprint for a session."""
-    messages_dir = (
-        sessions_dir / f"session_{session_id}" / "agents" / f"agent_{agent_id}" / "messages"
-    )
-    try:
-        dir_stat = messages_dir.stat()
-        if not messages_dir.is_dir():
-            return (0, 0, 0)
-        entries = list(messages_dir.iterdir())
-    except OSError:
-        return (0, 0, 0)
-
-    file_count = 0
-    max_mtime_ns = dir_stat.st_mtime_ns
-    total_bytes = 0
-    for entry in entries:
-        try:
-            if not entry.is_file():
-                continue
-            st = entry.stat()
-        except OSError:
-            continue
-        file_count += 1
-        total_bytes += st.st_size
-        if st.st_mtime_ns > max_mtime_ns:
-            max_mtime_ns = st.st_mtime_ns
-    return (file_count, max_mtime_ns, total_bytes)
 
 
 @dataclass
