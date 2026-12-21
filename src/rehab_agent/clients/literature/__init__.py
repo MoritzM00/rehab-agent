@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
-from rehab_agent.clients.literature.client import (
-    CROSSREF_WORKS_URL,
+from rehab_agent.clients.literature.client import LiteratureClient
+from rehab_agent.clients.literature.crossref import CROSSREF_WORKS_URL
+from rehab_agent.clients.literature.ncbi import (
     DEFAULT_NCBI_BACKOFF_SECONDS,
     DEFAULT_NCBI_MAX_RETRIES,
     DEFAULT_NCBI_MIN_INTERVAL_SECONDS,
-    GUIDELINE_FILTER,
-    HIGH_EVIDENCE_FILTER,
     PUBMED_EFETCH_URL,
     PUBMED_ESEARCH_URL,
     RETRYABLE_NCBI_STATUS_CODES,
-    EvidenceFilterMode,
-    LiteratureClient,
 )
-from rehab_agent.clients.literature.parsers import MAX_RETRY_AFTER_SECONDS, parse_pubmed_xml
+from rehab_agent.clients.literature.parsers import (
+    GUIDELINE_FILTER,
+    HIGH_EVIDENCE_FILTER,
+    MAX_RETRY_AFTER_SECONDS,
+    EvidenceFilterMode,
+    parse_pubmed_xml,
+)
 from rehab_agent.clients.literature.pmc import (
     DEFAULT_MAX_FULL_TEXT_CHARS,
     MAX_FULL_TEXT_CHARS,

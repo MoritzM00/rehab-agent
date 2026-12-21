@@ -44,7 +44,7 @@ def test_clients_disable_redirects_and_enforce_xml_http_resilience(tmp_path: Pat
     with yt_default._client() as c:
         assert c.follow_redirects is False
     lit_default = LiteratureClient(db, ncbi_email="doc@example.com")
-    with lit_default._client() as c:
+    with lit_default._transport.client() as c:
         assert c.follow_redirects is False
 
     # 2. Retry-After rejects nan/inf/-inf; _safe_http_url tolerates malformed URLs.
