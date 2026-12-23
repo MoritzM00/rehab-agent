@@ -35,6 +35,7 @@ def test_memory_tools_progressive_disclosure_and_strict_citations(tmp_path: Path
         "compare_plan_versions",
         "save_condition",
         "save_rehab_plan",
+        "preview_weekly_schedule",
         "log_checkin",
     }
 
