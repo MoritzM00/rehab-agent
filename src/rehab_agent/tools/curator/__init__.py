@@ -45,7 +45,7 @@ def create_curator_tool(
         - Reuses equivalent cards and reviews new evidence or equipment variants.
         - Concurrently searches cached video chapters and YouTube demos for exercises that need them.
         - Saves patient-agnostic Exercise Cards in SQLite with verified URLs and citations.
-        - Returns compact `{slug, name, body_area, action, demo_videos, paper_count}` receipts ready
+        - Returns compact receipts with request_id (r1, r2, ... in input order), slug and verified links ready
           to reference in `save_rehab_plan(phases=...)`.
 
         Never include personal user details or patient-specific sets/reps/loads in inputs.

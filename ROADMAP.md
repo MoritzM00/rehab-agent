@@ -22,6 +22,10 @@ All six refactors merged in [PRs #93–98](https://github.com/MoritzM00/rehab-ag
 - The application now isolates [plan submission](https://github.com/MoritzM00/rehab-agent/issues/88) and adds [domain accessors](https://github.com/MoritzM00/rehab-agent/issues/89) while retaining current database calls.
 - The CLI and web UI share [commands and session helpers](https://github.com/MoritzM00/rehab-agent/issues/90) and the web server isolates the [chat stream lifecycle](https://github.com/MoritzM00/rehab-agent/issues/91).
 
+### Exercise card integrity
+
+- [#103](https://github.com/MoritzM00/rehab-agent/issues/103) — Implemented [per-request demo and evidence checks](src/rehab_agent/tools/curator/batch.py) and revision-guarded writes.
+
 ### Milestone 1 issues
 
 - [#52 Refresh exercise cards when evidence or equipment changes](https://github.com/MoritzM00/rehab-agent/issues/52) — Implemented in [curator reuse checks](src/rehab_agent/tools/curator/reuse.py) for evidence, timestamps and equipment

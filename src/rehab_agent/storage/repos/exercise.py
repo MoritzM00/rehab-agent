@@ -193,8 +193,9 @@ def upsert_exercise_card_in_conn(
     precautions: str | None = None,
     demo_videos: list[str] | None = None,
     cited_sources: list[str] | None = None,
+    expected_revision: int | None = None,
 ) -> ExerciseCardRecord:
-    """Create or update a patient-agnostic Exercise Card with strict source verification."""
+    """Guard curator writes by revision (zero means insert only) and retain earlier links."""
     clean_name = name.strip()
     if not clean_name:
         raise ValueError("Exercise name cannot be empty.")
@@ -226,11 +227,12 @@ def upsert_exercise_card_in_conn(
                 "Retrieve each paper with search_pubmed or fetch_paper_details first."
             )
 
-    existing = conn.execute(
-        "SELECT * FROM exercise_cards WHERE slug = ?",
-        (clean_slug,),
-    ).fetchone()
-
+    existing = conn.execute("SELECT * FROM exercise_cards WHERE slug = ?", (clean_slug,)).fetchone()
+    revision = existing["revision"] if existing else 0
+    if expected_revision is not None and revision != expected_revision:
+        raise ValueError(
+            f"Stale exercise {clean_slug}: expected revision {expected_revision}, found {revision}."
+        )
     effective_regressions = (
         clean_str_list(regressions)
         if regressions is not None
@@ -276,7 +278,6 @@ def upsert_exercise_card_in_conn(
             )
 
     if existing is not None:
-        next_rev = int(existing["revision"]) + 1
         aliases_json = (
             json.dumps(clean_str_list(aliases))
             if aliases is not None
@@ -295,7 +296,6 @@ def upsert_exercise_card_in_conn(
             else str(existing["movement_pattern"])
         )
         clean_equipment = equipment.strip() if equipment is not None else str(existing["equipment"])
-        clean_precautions = effective_precautions
         conn.execute(
             """
             UPDATE exercise_cards
@@ -325,8 +325,8 @@ def upsert_exercise_card_in_conn(
                 json.dumps(clean_cues),
                 regressions_json,
                 progressions_json,
-                clean_precautions,
-                next_rev,
+                effective_precautions,
+                revision + 1,
                 now,
                 clean_slug,
             ),
@@ -353,14 +353,15 @@ def upsert_exercise_card_in_conn(
                 json.dumps(clean_cues),
                 json.dumps(clean_str_list(regressions)),
                 json.dumps(clean_str_list(progressions)),
-                (precautions or "").strip(),
+                effective_precautions,
                 now,
                 now,
             ),
         )
 
     if demo_videos is not None:
-        conn.execute("DELETE FROM exercise_videos WHERE exercise_slug = ?", (clean_slug,))
+        if expected_revision is None:
+            conn.execute("DELETE FROM exercise_videos WHERE exercise_slug = ?", (clean_slug,))
         for vid, start_sec, chapter_title in resolved_videos:
             conn.execute(
                 """
@@ -371,7 +372,7 @@ def upsert_exercise_card_in_conn(
                 (clean_slug, vid, start_sec, chapter_title, now),
             )
 
-    if cited_sources is not None:
+    if cited_sources is not None and expected_revision is None:
         conn.execute("DELETE FROM exercise_papers WHERE exercise_slug = ?", (clean_slug,))
     for paper in (*verified_papers, *inline_papers):
         cache_key = paper.get("cache_key")

@@ -49,6 +49,6 @@ Supply additional equipment as a list. Card requirements still apply. Match comm
 | [#100 Validate and save typed prescriptions against one verified snapshot](https://github.com/MoritzM00/rehab-agent/issues/100) | Implemented |
 | [#101 Model phase goals, review criteria and clinician clearance](https://github.com/MoritzM00/rehab-agent/issues/101) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100) |
 | [#102 Compare plan revisions by stable prescription ID](https://github.com/MoritzM00/rehab-agent/issues/102) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100) |
-| [#103 Protect exercise variants against batch mix-ups and concurrent edits](https://github.com/MoritzM00/rehab-agent/issues/103) | Ready |
+| [#103 Protect exercise variants against batch mix-ups and concurrent edits](https://github.com/MoritzM00/rehab-agent/issues/103) | Implemented |
 | [#104 Link exercise alternatives and validate them against plan constraints](https://github.com/MoritzM00/rehab-agent/issues/104) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100), [#103](https://github.com/MoritzM00/rehab-agent/issues/103) |
 | [#105 Review a combined weekly schedule across active plans](https://github.com/MoritzM00/rehab-agent/issues/105) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100) |

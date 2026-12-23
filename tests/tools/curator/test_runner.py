@@ -8,59 +8,11 @@ from pathlib import Path
 import httpx
 
 from rehab_agent.clients.youtube import YouTubeClient
-from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.tools.curator import create_curator_tool
 from rehab_agent.tools.research.pipeline.llm import StageLLMResponse
 
-
-def _make_settings(tmp_path: Path) -> Settings:
-    return Settings(
-        gemini_api_key="test-key",
-        gemini_model_id="gemini-2.5-pro",
-        data_dir=tmp_path / "data",
-        youtube_api_key="yt-test-key",
-    )
-
-
-def _seed_paper_and_video(db: RehabDatabase) -> None:
-    db.cache_paper(
-        {
-            "pmid": "39045713",
-            "doi": "10.1000/test",
-            "title": "Dutch guideline on patellar tendinopathy",
-            "authors": "van der Vlist AC",
-            "journal": "Br J Sports Med",
-            "pub_year": "2025",
-            "pub_types": "Practice Guideline",
-            "abstract": "Progressive tendon loading.",
-            "url": "https://pubmed.ncbi.nlm.nih.gov/39045713/",
-        }
-    )
-    db.cache_video(
-        {
-            "video_id": "abc12345678",
-            "title": "Spanish Squat Isometric Demo",
-            "channel_id": "UCe3rehab000000000000001",
-            "channel_title": "E3 Rehab",
-            "published_at": "2025-01-01T00:00:00Z",
-            "description": "How to perform the Spanish squat for patellar tendinopathy.",
-            "duration_seconds": 180,
-            "url": "https://www.youtube.com/watch?v=abc12345678",
-            "transcript": "",
-            "transcript_language": "",
-            "extracted_citations": [],
-            "chapters": [
-                {
-                    "seconds": 30,
-                    "time": "0:30",
-                    "title": "Spanish Squat Setup",
-                    "url": "https://www.youtube.com/watch?v=abc12345678&t=30s",
-                }
-            ],
-            "is_trusted_channel": True,
-        }
-    )
+from .helpers import _make_settings, _seed_paper_and_video
 
 
 def test_prepare_exercise_cards_creates_cards_with_strict_grounding(tmp_path: Path) -> None:
@@ -87,6 +39,7 @@ def test_prepare_exercise_cards_creates_cards_with_strict_grounding(tmp_path: Pa
         payload = {
             "cards": [
                 {
+                    "request_id": "r1",
                     "name": "Spanish Squat Isometric",
                     "slug": "spanish-squat-isometric",
                     "body_area": "knee",
@@ -158,6 +111,7 @@ def test_curator_limits_each_card_to_its_own_candidates(tmp_path: Path) -> None:
 
     def generate(**kwargs: object) -> str:
         card = {
+            "request_id": "r2",
             "name": "Wrist curl",
             "body_area": "wrist",
             "slug": "spanish-squat-isometric",
@@ -166,7 +120,7 @@ def test_curator_limits_each_card_to_its_own_candidates(tmp_path: Path) -> None:
             "demo_videos": ["https://www.youtube.com/watch?v=abc12345678&t=30s"],
             "cited_sources": ["PMID:39045713"],
         }
-        return json.dumps({"cards": [card, {**card, "name": "Unexpected"}]})
+        return json.dumps({"cards": [card, {**card, "request_id": "r3", "name": "Unexpected"}]})
 
     [prepare] = create_curator_tool(settings=_make_settings(tmp_path), db=db, stage_llm=generate)
     result = json.loads(
@@ -218,6 +172,7 @@ def test_reuse_refresh_and_equipment_variants(tmp_path: Path) -> None:
             {
                 "cards": [
                     {
+                        "request_id": "r1",
                         "name": "Exercise",
                         "body_area": "arm",
                         "why_it_helps": "Updated",
@@ -277,6 +232,7 @@ def test_variant_identity_across_aliases_and_returned_slugs(tmp_path: Path) -> N
             {
                 "cards": [
                     {
+                        "request_id": "r1",
                         "name": "Alias" if len(calls) == 1 else "Exercise",
                         "body_area": "arm",
                         "why_it_helps": "Variant",
