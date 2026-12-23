@@ -51,7 +51,7 @@ def scope_candidates(
     explicit: dict[str, set[tuple[str, int]]] = defaultdict(set)
     for req in requests:
         key = req.request_id
-        for candidate in candidates[key]:
+        for candidate in candidates.get(key, []):
             if ref := parse_youtube_video_ref(candidate.url):
                 owners[ref].add(key)
         supplied = list(req.demo_videos)
@@ -81,6 +81,9 @@ def save_draft(
     """Validate item identity and evidence before attempting a revision-guarded write."""
     if draft.name.casefold() != req.name.casefold():
         raise ValueError("Name does not match request_id.")
+    requested = (existing["equipment"] if existing else "") or req.equipment
+    if requested and draft.equipment and equipment_set(requested) != equipment_set(draft.equipment):
+        raise ValueError("Equipment does not match request_id.")
     prose = "\n".join(
         filter(
             None,
@@ -121,7 +124,7 @@ def save_draft(
         aliases=list(draft.aliases) or None,
         target_tissues=draft.target_tissues,
         movement_pattern=draft.movement_pattern,
-        equipment=(existing["equipment"] if existing else "") or req.equipment or draft.equipment,
+        equipment=requested or draft.equipment,
         regressions=list(draft.regressions) or None,
         progressions=list(draft.progressions) or None,
         precautions=draft.precautions,

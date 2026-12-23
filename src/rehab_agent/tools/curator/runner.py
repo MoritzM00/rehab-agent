@@ -218,6 +218,7 @@ def run_exercise_curator(
                     continue
                 citations = verified_citations(db, req)
                 if existing is not None:
+                    existing_by_id[req.request_id] = existing
                     if not needs_refresh(
                         req,
                         existing,
@@ -230,7 +231,6 @@ def run_exercise_curator(
                             )
                         )
                         continue
-                    existing_by_id[req.request_id] = existing
                     citations = list(dict.fromkeys([*linked_citations(existing), *citations]))
                 citations_by_id[req.request_id] = citations
                 to_curate.append(req)
@@ -349,7 +349,7 @@ def run_exercise_curator(
                 "allowed_citations": len({c for refs in citations_by_id.values() for c in refs}),
             },
         ) as st:
-            scope_candidates(to_curate, existing_by_id, candidates_by_id)
+            scope_candidates(requests, existing_by_id, candidates_by_id)
             prompt = build_curator_prompt(
                 requests=to_curate,
                 existing_cards=existing_by_id,

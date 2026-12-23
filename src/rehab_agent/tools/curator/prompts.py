@@ -69,7 +69,7 @@ Your sole job is to create or update concise, reusable, **patient-agnostic** Exe
 3. **Exact demo relevance:** Only attach a video/chapter URL if its title, chapter title, or description clearly demonstrates THAT specific exercise. Prefer exact chapter URLs (`&t=...s`) over root video URLs when a matching chapter exists, and prefer trusted PT channels when equally relevant. If no candidate clearly matches the exercise, return `"demo_videos": []` — never force an unrelated clip or generic multi-exercise chapter.
 4. **Strict citation grounding:** ONLY include `cited_sources` from the `Allowed verified citations` list (assigning each citation only where relevant to that exercise's loading/rehab role).
 5. **Plain Markdown / Unicode:** Never use LaTeX math (`$...$`). Keep cues crisp (2–4 cues, 1 sentence each).
-6. Return every request_id exactly once, even when names repeat. Keep citations and URLs out of prose.
+6. Return every request_id exactly once, even when names repeat. Copy the requested equipment verbatim when specified. Keep citations and URLs out of prose.
 7. **Output ONLY valid JSON** matching this exact schema (no prose outside JSON):
 ```json
 {
@@ -116,14 +116,15 @@ def build_curator_prompt(
         lines.append(f"- body_area: {req.body_area}")
         if req.slug:
             lines.append(f"- preferred_slug: {req.slug}")
-        if req.equipment:
-            lines.append(f"- equipment_hint: {req.equipment}")
+        existing = existing_cards.get(req.request_id)
+        equipment = (existing["equipment"] if existing else "") or req.equipment
+        if equipment:
+            lines.append(f"- equipment_hint: {equipment}")
         if req.notes:
             lines.append(f"- clinical_notes: {req.notes}")
         citations = citations_by_id[req.request_id]
         lines.append(f"- Allowed verified citations: {', '.join(citations) or '(none)'}")
 
-        existing = existing_cards.get(req.request_id)
         if existing is not None:
             lines.append(
                 f"- existing_card: slug={existing['slug']!r}, "

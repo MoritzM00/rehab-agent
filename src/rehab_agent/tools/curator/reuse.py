@@ -35,6 +35,15 @@ def resolve_variant(
     db: RehabDatabase, request: ExerciseRequest
 ) -> tuple[ExerciseRequest, ExerciseCardRecord | None]:
     card = db.exercises.get_card(request.slug or request.name)
+    if card and request.slug and not _matches_base(card, request.name):
+        base = _base_card(db, card)
+        if not _matches_base(base, request.name) and slugify_slug(request.name) not in {
+            card["slug"],
+            base["slug"],
+        }:
+            raise ValueError(
+                f"{request.request_id}: slug {request.slug} identifies a different exercise."
+            )
     equipment = equipment_set(request.equipment or "")
     if (
         not card

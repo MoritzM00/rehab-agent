@@ -179,3 +179,67 @@ def test_refresh_preserves_links_and_rendered_plan(tmp_path: Path) -> None:
     assert updated["demo_videos"] == original["demo_videos"]
     assert "Original cue" in saved["action_plan_md"]
     assert db.get_plan_by_version(cid, saved["version"]) == saved
+
+
+def test_reused_cards_keep_ownership_and_conflicting_equipment_is_rejected(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "reuse.db")
+    _seed_paper_and_video(db)
+    original = db.upsert_exercise_card(
+        name="Spanish Squat",
+        body_area="knee",
+        equipment="band",
+        why_it_helps="Original",
+        cues=["Original"],
+        demo_videos=[DEMO],
+    )
+    prompts: list[str] = []
+
+    def generate(*, user_prompt: str, **kwargs: object) -> str:
+        prompts.append(user_prompt)
+        return json.dumps(
+            {
+                "cards": [
+                    {**DRAFT, "request_id": "r2", "equipment": "cable", "demo_videos": [DEMO]},
+                    {**DRAFT, "request_id": "r3", "equipment": "band", "cues": ["Use band"]},
+                ]
+            }
+        )
+
+    [prepare] = create_curator_tool(settings=_make_settings(tmp_path), db=db, stage_llm=generate)
+    result = json.loads(
+        prepare(
+            exercises=[
+                {"name": "Spanish Squat", "equipment": "band"},
+                {"name": "Spanish Squat", "equipment": "cable"},
+                {"name": "Spanish Squat", "equipment": "bench"},
+            ],
+            include_videos=False,
+        )
+    )
+    assert DEMO not in prompts[0]
+    assert result["reused_count"] == 1 and result["curated_count"] == 1
+    assert "Equipment does not match" in result["warnings"][0]
+    assert db.get_exercise_card(original["slug"]) == original
+    cable = db.get_exercise_card("spanish-squat-cable")
+    assert cable and not cable["demo_videos"]
+    assert db.get_exercise_card("spanish-squat-bench") is None
+
+
+def test_mismatched_explicit_slug_cannot_overwrite_another_card(tmp_path: Path) -> None:
+    db = RehabDatabase(tmp_path / "conflict.db")
+    original = db.upsert_exercise_card(
+        name="Spanish Squat", body_area="knee", why_it_helps="Original", cues=["Original"]
+    )
+
+    def generate(**kwargs: object) -> str:
+        return json.dumps({"cards": [{**DRAFT, "name": "Lunge"}]})
+
+    [prepare] = create_curator_tool(settings=_make_settings(tmp_path), db=db, stage_llm=generate)
+    result = json.loads(
+        prepare(
+            exercises=[{"name": "Lunge", "slug": "spanish-squat", "notes": "Refresh"}],
+            include_videos=False,
+        )
+    )
+    assert result["count"] == 0 and "different exercise" in result["warnings"][0]
+    assert db.get_exercise_card("spanish-squat") == original
