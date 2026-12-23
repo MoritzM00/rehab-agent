@@ -105,7 +105,7 @@ Flag notable non-critical issues:
 - `completeness`: Pillar 1 is missing clear stop rules, or misses cross-condition precaution notes when multiple active conditions with precautions exist, or exercises are missing pain/effort targets.
 
 ## Output Format
-For every finding copy the narrowest section_id from the draft field map. Use the exercise prefix (e.g. phases.0.exercises.0) only for a whole exercise replacement. Use action_plan_md for freeform actions or supplemental notes only. Identify the restriction and affected instruction in detail.
+For every finding copy the narrowest section_id from the draft field map. For a structured dose use its .dose path. Use .prescription only for legacy text. Use the exercise prefix (e.g. phases.0.exercises.0) only for a whole exercise replacement. Use action_plan_md for freeform actions or supplemental notes only. Identify the restriction and affected instruction in detail.
 Return ONLY a single valid JSON object (no prose outside JSON):
 ```json
 {

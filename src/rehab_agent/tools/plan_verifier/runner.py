@@ -12,6 +12,7 @@ from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.repos.audit import AuditAttempt
 from rehab_agent.storage.repos.plan import PreparedPlan
+from rehab_agent.storage.repos.prescriptions import validate_constraints
 from rehab_agent.tools.plan_verifier.prompts import (
     PLAN_VERIFIER_SYSTEM_PROMPT,
     PlanVerificationResult,
@@ -27,6 +28,7 @@ from rehab_agent.tools.research.pipeline.llm import (
 )
 from rehab_agent.tools.responses import redact_secrets
 from rehab_agent.tracing import SimpleTraceHook
+from rehab_agent.utils.equipment import equipment_set
 
 
 def run_plan_verification(
@@ -58,9 +60,20 @@ def run_plan_verification(
     context = db.clinical.get_patient_snapshot(
         target_id=prepared.condition_id, recent_checkins_per_condition=3
     )
-    has_doctor_precautions = any(
-        item["condition"]["doctor_precautions"].strip() for item in context
-    )
+    precautions = {
+        f"precautions:{item['condition']['id']}"
+        for item in context
+        if item["condition"]["doctor_precautions"].strip()
+    }
+    has_doctor_precautions = bool(precautions)
+    # A patient edit can land between preview and the snapshot used for verification.
+    if any("schema_version" in phase for phase in prepared.phases):
+        target = next(
+            item["condition"]
+            for item in context
+            if item["condition"]["id"] == prepared.condition_id
+        )
+        validate_constraints(prepared.phases, equipment_set(target["equipment"]), precautions)
 
     if retry_draft_id is None:
         draft_id = db.audit_history.freeze(uuid4().hex, prepared, context)
@@ -77,7 +90,7 @@ def run_plan_verification(
                 attempt=attempt,
                 model_id=model_id,
                 verifier_version="1",
-                prompt_version="2",
+                prompt_version="3",
                 status=status,
                 critical_violations=tuple(v.to_dict() for v in result.critical_violations)
                 if result

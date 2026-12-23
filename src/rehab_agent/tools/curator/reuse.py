@@ -1,22 +1,16 @@
 """Resolve reusable cards and compare normalized evidence before curation."""
 
-import re
 from dataclasses import replace
 
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.models import ExerciseCardRecord
 from rehab_agent.tools.curator.prompts import ExerciseRequest
+from rehab_agent.utils.equipment import equipment_set as equipment_set
 from rehab_agent.utils.identifiers import (
     format_canonical_citation,
     parse_youtube_video_ref,
     slugify_slug,
 )
-
-
-def equipment_set(value: str) -> set[str]:
-    return {
-        " ".join(piece.casefold().split()) for piece in re.split("[,;]", value) if piece.strip()
-    }
 
 
 def _matches_base(base: ExerciseCardRecord, name: str) -> bool:

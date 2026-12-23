@@ -24,6 +24,7 @@ from rehab_agent.storage.repos.plan_render import (
     render_action_plan_md,
     resolve_and_normalize_phases_in_conn,
 )
+from rehab_agent.storage.repos.prescriptions import validate_claims, validate_prescriptions
 from rehab_agent.storage.repos.video import hydrate_video_base
 from rehab_agent.utils.identifiers import (
     extract_citations_from_text,
@@ -212,6 +213,9 @@ def prepare_plan_for_save_in_conn(
     if has_phases:
         assert phases is not None
         normalized_phases, resolved_cards = resolve_and_normalize_phases_in_conn(conn, phases)
+        if normalized_phases[0].get("schema_version") == 2:
+            require_verified_sources = True
+            validate_prescriptions(conn, condition_id, normalized_phases, resolved_cards)
         rendered_action_plan = render_action_plan_md(normalized_phases, resolved_cards)
         clean_action_plan = (
             f"{rendered_action_plan}\n\n{supplemental_action_plan}"
@@ -279,6 +283,7 @@ def prepare_plan_for_save_in_conn(
                 seen_raw.add(yt_cite)
                 stored_sources.append(yt_cite)
 
+    validate_claims(normalized_phases, stored_sources)
     return PreparedPlan(
         condition_id=condition_id,
         title=clean_title,
@@ -306,6 +311,12 @@ def save_plan_in_conn(
     require_verified_sources: bool = False,
 ) -> PlanRecord:
     """Save a new versioned 2-pillar rehab plan for a condition."""
+    if isinstance(phases, Sequence) and any(
+        isinstance(p, Mapping) and "schema_version" in p for p in phases
+    ):
+        raise ValueError(
+            "Versioned plan writes require a configured verifier and verified activation."
+        )
     prepared = prepare_plan_for_save_in_conn(
         conn,
         condition_id=condition_id,

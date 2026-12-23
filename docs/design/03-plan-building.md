@@ -2,14 +2,14 @@
 
 [Backend roadmap](../../ROADMAP.md#backend-implementation-plan) · [Planned work](https://github.com/MoritzM00/rehab-agent/milestone/5)
 
-storage/repos/plan_render.py validates phase names and card slugs but the prescription is a string. This limits validation, version comparisons and workload calculations. Keep save_rehab_plan and the deterministic Markdown renderer as the public entry points.
+Use `save_rehab_plan` for verified prescriptions. The deterministic Markdown renderer supports structured doses and historical text.
 
 ## Versioned input
 
 An illustrative data fixture for a timed exercise follows. Values are synthetic.
 
 ~~~json
-{"schema_version":2,"phase_id":"p1","goal":"Milestone A","entry":["baseline_recorded"],"exit":["goal_reviewed"],"review_date":null,"exercises":[{"id":"e1","exercise_slug":"sample","dose":{"mode":"timed","sets":2,"hold_seconds":15,"rest_seconds":30,"sessions_per_week":2},"constraint_ids":["c1"],"claim_ids":["k1"]}]}
+{"schema_version":2,"phase_id":"p1","name":"Start","goal":"Milestone A","exercises":[{"id":"e1","exercise_slug":"sample","dose":{"mode":"timed","sets":2,"hold_seconds":15,"rest_seconds":30,"sessions_per_week":2}}]}
 ~~~
 
 Use a discriminated dose type for repetitions, holds, duration or distance. Include load with units, tempo, frequency, effort and symptom limits when relevant. Represent range constraints, stop rules, alternatives, clinician clearance, functional outcomes and hold or regression criteria explicitly. Keep free-text notes and card overrides.
@@ -33,14 +33,20 @@ def diff_plans(previous: PlanV2, proposed: PlanV2) -> list[PlanChange]: ...
 
 [The phase reader](../../src/rehab_agent/storage/repos/phases.py) recognizes version 2 per phase within the existing JSON array. Phase IDs and prescription IDs are unique within their respective sets across one plan. Two prescriptions may use the same card. The initial dose modes are `reps` for repeated movements and `timed` for holds, covering the [scripted Coach](../../evals/scripts.py) and [isometric plan](../../tests/web/test_rehab.py) examples. Distance and continuous duration need separate use cases.
 
-The reader keeps unfamiliar dose fields and modes and reports them through `phase_warnings` on affected plans. It skips malformed entries and unknown phase versions with warnings. Consumers should check these warnings before comparing prescriptions or computing workload. Markdown and unversioned arrays retain their original presentation without inferred quantities or IDs. Reading never rewrites storage. Frozen verification drafts continue to use their exact JSON for fingerprint checks. Versioned writes remain disabled until #100.
+The reader keeps unfamiliar dose fields and modes and reports them through `phase_warnings` on affected plans. It skips malformed entries and unknown phase versions with warnings. Consumers should check these warnings before comparing prescriptions or computing workload. Markdown and unversioned arrays retain their original presentation without inferred quantities or IDs. Reading never rewrites storage. Frozen verification drafts continue to use their exact JSON for fingerprint checks.
+
+## Saving typed prescriptions
+
+All phases in a new v2 submission require a name and a stable phase ID. Keep prescription IDs across edits. Each dose requires positive integer sets and sessions_per_week plus exactly one mode-specific quantity, reps or hold_seconds. Optional fields include rest_seconds, a positive load paired with kg or lb in load_unit, and text for tempo, effort and symptom_limit. Omit the generated prescription when editing. Keep personal notes and overrides separate.
+
+Supply additional equipment as a list. Card requirements still apply. Match comma- or semicolon-separated labels against the target condition and ask about missing equipment. Optional constraint_ids refer to recorded `precautions:<condition_id>` within the verifier context. Optional claim_ids must match canonical citations attached to the verified plan. The field map exposes dose for repairs. Activation copies the original frozen draft under the existing freshness checks. Direct unverified saves are limited to legacy formats.
 
 ## Delivery issues
 
 | Issue | Prerequisites |
 | --- | --- |
 | [#99 Read versioned plan phases and preserve legacy prescriptions](https://github.com/MoritzM00/rehab-agent/issues/99) | Implemented |
-| [#100 Validate and save typed prescriptions against one verified snapshot](https://github.com/MoritzM00/rehab-agent/issues/100) | [#99](https://github.com/MoritzM00/rehab-agent/issues/99) |
+| [#100 Validate and save typed prescriptions against one verified snapshot](https://github.com/MoritzM00/rehab-agent/issues/100) | Implemented |
 | [#101 Model phase goals, review criteria and clinician clearance](https://github.com/MoritzM00/rehab-agent/issues/101) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100) |
 | [#102 Compare plan revisions by stable prescription ID](https://github.com/MoritzM00/rehab-agent/issues/102) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100) |
 | [#103 Protect exercise variants against batch mix-ups and concurrent edits](https://github.com/MoritzM00/rehab-agent/issues/103) | Ready |

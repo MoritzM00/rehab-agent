@@ -9,7 +9,7 @@ The next Researcher tasks are [Europe PMC access](https://github.com/MoritzM00/r
 | Workstream | Design | Delivery status |
 | --- | --- | --- |
 | [Reliability](https://github.com/MoritzM00/rehab-agent/milestone/1) | [Verification and reliable plan saves](docs/design/01-verification.md) and [Exercise card reuse and evidence](docs/design/02-exercise-curator.md) | Initial reliability issues #52–58 completed |
-| [Planning](https://github.com/MoritzM00/rehab-agent/milestone/5) | [Structured plans and revisions](docs/design/03-plan-building.md) | [Versioned readers](https://github.com/MoritzM00/rehab-agent/issues/99) implemented. Typed prescription validation and saves are next |
+| [Planning](https://github.com/MoritzM00/rehab-agent/milestone/5) | [Structured plans and revisions](docs/design/03-plan-building.md) | [Versioned readers](https://github.com/MoritzM00/rehab-agent/issues/99) implemented. [Typed prescriptions](https://github.com/MoritzM00/rehab-agent/issues/100) validated and saved through verification |
 | [Evidence](https://github.com/MoritzM00/rehab-agent/milestone/2) | [Research and claim attribution](docs/design/04-researcher.md) | Baseline, query expansion and ranking complete. Provider trials are next |
 | [Follow-up](https://github.com/MoritzM00/rehab-agent/milestone/6) | [Workout tracking and adaptive follow-up](docs/design/05-adaptive-rehab.md) | Session logs need stable prescription IDs. Adjustments need verified snapshots and confirmation |
 | All workstreams | [Offline evaluations and release checks](docs/design/06-evaluations.md) | Scripted audit and refresh cases implemented. Extend coverage in each feature PR |

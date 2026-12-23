@@ -13,6 +13,7 @@ from rehab_agent.storage.models import (
 )
 from rehab_agent.storage.repos.exercise import resolve_exercise_card_in_conn
 from rehab_agent.storage.repos.phases import parse_plan_phases as parse_plan_phases
+from rehab_agent.storage.repos.prescriptions import typed_exercise, typed_phase
 from rehab_agent.utils.identifiers import format_canonical_citation
 
 
@@ -34,12 +35,13 @@ def resolve_and_normalize_phases_in_conn(
     if not raw_phases:
         return [], {}
 
+    versioned = any(
+        isinstance(p, Mapping) and ("schema_version" in p or "phase_id" in p) for p in raw_phases
+    )
     staged_phases: list[PlanPhase] = []
     for phase_idx, raw_phase in enumerate(raw_phases, start=1):
         if not isinstance(raw_phase, Mapping):
             raise ValueError(f"Phase #{phase_idx} must be an object.")
-        if "schema_version" in raw_phase or "phase_id" in raw_phase:
-            raise ValueError("Versioned plan writes are not supported yet.")
         name = _clean_optional_str(raw_phase.get("name"), field_name="name")
         if not name:
             raise ValueError(f"Phase #{phase_idx} name cannot be empty.")
@@ -56,8 +58,8 @@ def resolve_and_normalize_phases_in_conn(
         for ex_idx, raw_ex in enumerate(raw_exercises, start=1):
             if not isinstance(raw_ex, Mapping):
                 raise ValueError(f"Exercise #{ex_idx} in phase '{name}' must be an object.")
-            if "dose" in raw_ex or "id" in raw_ex:
-                raise ValueError("Versioned plan writes are not supported yet.")
+            if not versioned and ("dose" in raw_ex or "id" in raw_ex):
+                raise ValueError("Specify schema_version 2 and a phase_id for typed doses.")
             raw_slug = _clean_optional_str(
                 raw_ex.get("exercise_slug"),
                 field_name="exercise_slug",
@@ -68,7 +70,7 @@ def resolve_and_normalize_phases_in_conn(
                 raw_ex.get("prescription"),
                 field_name="prescription",
             )
-            if not prescription:
+            if not prescription and not versioned:
                 raise ValueError(
                     f"Exercise '{raw_slug}' in phase '{name}' is missing prescription."
                 )
@@ -95,7 +97,12 @@ def resolve_and_normalize_phases_in_conn(
                     ),
                 }
             )
-        staged_phases.append({"name": name, "goal": goal, "exercises": staged_exercises})
+            if versioned:
+                typed_exercise(raw_ex, staged_exercises[-1])
+        staged: PlanPhase = {"name": name, "goal": goal, "exercises": staged_exercises}
+        if versioned:
+            typed_phase(raw_phase, staged)
+        staged_phases.append(staged)
 
     resolved_by_raw: dict[str, ExerciseCardRecord] = {}
     cards_by_slug: dict[str, ExerciseCardRecord] = {}
@@ -133,8 +140,7 @@ def resolve_and_normalize_phases_in_conn(
             normalized_exercises.append({**ex, "exercise_slug": canonical_slug})
         normalized_phases.append(
             {
-                "name": phase["name"],
-                "goal": phase["goal"],
+                **phase,
                 "exercises": normalized_exercises,
             }
         )
@@ -196,6 +202,9 @@ def render_action_plan_md(
                 )
             else:
                 lines.append(f"- **Prescription:** {ex['prescription']}")
+
+            if equipment := ex.get("equipment"):
+                lines.append(f"- **Equipment:** {', '.join(equipment)}")
 
             if card["cues"]:
                 lines.append("- **Key execution cues:**")

@@ -9,8 +9,12 @@ def plan_sections(plan: PreparedPlan) -> dict[str, str]:
         prefix = f"phases.{i}"
         sections[f"{prefix}.name"] = phase["name"]
         sections[f"{prefix}.goal"] = phase["goal"]
+        if "phase_id" in phase:
+            sections[f"{prefix}.phase_id"] = phase["phase_id"]
         for j, exercise in enumerate(phase["exercises"]):
             for key, value in exercise.items():
+                if key == "prescription" and "dose" in exercise:
+                    continue  # Generated display text changes with dose, never edited separately.
                 sections[f"{prefix}.exercises.{j}.{key}"] = str(value)
     return sections
 
