@@ -154,9 +154,17 @@ def create_memory_tools(
             title: Concise plan title (e.g., "Supraspinatus Tendinopathy - Phase 1 & 2").
             understanding_md: Personalized Pillar 1 Markdown (why, irritability, cross-condition interactions, stop rules).
             action_plan_md: Optional Pillar 2 Markdown. Omit when passing structured `phases` (auto-rendered from Exercise Cards), or provide supplemental notes / legacy freeform Pillar 2 Markdown.
-            phases: Optional list of structured phase objects for Pillar 2. Schema:
+            phases: Prefer v2 for repetitions and timed holds. Example:
+                [{"schema_version":2,"phase_id":"p1","name":"First phase","exercises":[{"id":"e1","exercise_slug":"sample","dose":{"mode":"reps","sets":2,"reps":8,"sessions_per_week":2}}]}].
+                Use stable unique phase_id and exercise id across edits, including repeated uses of one card.
+                For timed mode replace reps with hold_seconds. Optional dose fields are load with load_unit
+                (kg or lb), rest_seconds, tempo, effort and symptom_limit (last three are strings).
+                Omit generated prescription. Retain notes and overrides. Optional exercise lists are
+                equipment, constraint_ids (precautions:<condition_id>) and claim_ids (verified plan citations).
+                Confirm equipment and missing constraints with the patient first. Never guess.
+                Legacy schema for free text:
                 `[{"name": "Phase 1: ...", "goal": "Optional phase goal", "exercises": [{"exercise_slug": "canonical-card-slug", "prescription": "3x12, 3-0-3 tempo, 3x/week", "effort_pain_target": "RPE 7, pain <= 3/10", "why_this_exercise": "Optional override", "notes": "Optional personalized note", "regression_override": "Optional override", "progression_override": "Optional override"}]}]`.
-                Required keys: phase `name`, non-empty `exercises`, and per-exercise `exercise_slug` and `prescription`. Every `exercise_slug` must match an existing Exercise Card saved via `save_exercise_card`.
+                Legacy required keys: phase `name`, non-empty `exercises`, and per-exercise `exercise_slug` and `prescription`. Every `exercise_slug` must match an existing Exercise Card saved via `save_exercise_card`.
             retry_draft_id: Use the draft_id from a pending receipt only when retrying unchanged inputs.
             cited_sources: Optional list of verified PMIDs, DOIs, and/or YouTube IDs/URLs already fetched via tools (e.g., ["PMID:32456789", "YT:abc12345678"]). Papers and videos linked on referenced Exercise Cards are merged automatically.
 

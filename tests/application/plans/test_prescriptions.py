@@ -1,0 +1,199 @@
+"""Offline v2 submission, verification and activation."""
+
+import json
+from collections.abc import Mapping
+from pathlib import Path
+
+import pytest
+
+from rehab_agent.storage.db import RehabDatabase
+from rehab_agent.tools.memory import create_memory_tools
+
+PASS = '{"status":"pass","critical_violations":[],"warnings":[]}'
+DOSE = dict(mode="reps", sets=2, reps=6, sessions_per_week=3)
+EXERCISE = dict(id="e1", exercise_slug="sample", dose=DOSE)
+
+
+def phase(*exercises: Mapping[str, object]) -> dict[str, object]:
+    return dict(schema_version=2, name="Start", phase_id="p1", exercises=list(exercises))
+
+
+@pytest.fixture
+def db(tmp_path: Path) -> RehabDatabase:
+    db = RehabDatabase(tmp_path / "test.db")
+    db.upsert_condition(
+        diagnosis="Fixture",
+        body_area="test",
+        equipment="Band",
+        doctor_precautions="Fixture restriction",
+    )
+    db.upsert_exercise_card(
+        name="Sample", body_area="test", equipment="band", why_it_helps="Why", cues=["Cue"]
+    )
+    return db
+
+
+def submit(
+    db: RehabDatabase, phases: list[dict[str, object]], prompts: list[str]
+) -> dict[str, object]:
+    def verify(**kwargs: object) -> str:
+        prompts.append(str(kwargs["user_prompt"]))
+        return PASS
+
+    save = next(
+        t for t in create_memory_tools(db, stage_llm=verify) if t.tool_name == "save_rehab_plan"
+    )
+    return json.loads(
+        save(condition_id=1, title="Example", understanding_md="Context", phases=phases)
+    )
+
+
+@pytest.mark.parametrize(
+    "phases",
+    [
+        *[
+            [phase({**EXERCISE, "dose": {**DOSE, **patch}})]
+            for patch in (
+                {"mode": "distance"},
+                {"sets": False},
+                {"reps": 0},
+                {"rest_seconds": -1},
+                {"sessions_per_week": 1.5},
+                {"load": 2},
+                {"load_unit": "lb"},
+                {"load": 1, "load_unit": "km"},
+                {"load": float("inf"), "load_unit": "kg"},
+                {"hold_seconds": 2},
+                {"extra": 1},
+                {"effort": []},
+            )
+        ],
+        *[
+            [phase({**EXERCISE, **patch})]
+            for patch in (
+                {"claim_ids": ["PMID:1"]},
+                {"constraint_ids": ["precautions:2"]},
+                {"equipment": ["bar"]},
+                {"id": ""},
+                {"exercise_slug": "missing"},
+                {"dose": {}},
+                {"prescription": "different"},
+            )
+        ],
+        [phase(EXERCISE, EXERCISE)],
+        [phase(EXERCISE), phase({**EXERCISE, "id": "e2"})],
+        [
+            phase(EXERCISE),
+            {"name": "old", "exercises": [{"exercise_slug": "sample", "prescription": "legacy"}]},
+        ],
+    ],
+)
+def test_invalid_before_inference(db: RehabDatabase, phases: list[dict[str, object]]) -> None:
+    prompts: list[str] = []
+    assert submit(db, phases, prompts)["status"] == "error"
+    assert not prompts and not db.list_plans()
+    with db._connect() as conn:
+        assert conn.execute("SELECT count(*) FROM plan_drafts").fetchone()[0] == 0
+
+
+def test_exact_prescriptions_survive_review_and_edits(db: RehabDatabase) -> None:
+    prompts: list[str] = []
+    timed = dict(
+        id="e2",
+        exercise_slug="sample",
+        notes="Keep",
+        regression_override="Pause",
+        constraint_ids=["precautions:1"],
+        dose=dict(
+            mode="timed",
+            sets=2,
+            hold_seconds=15,
+            sessions_per_week=3,
+            rest_seconds=30,
+            tempo="slow",
+            effort="low",
+            symptom_limit="stop",
+            load=1.5,
+            load_unit="kg",
+        ),
+    )
+    assert submit(db, [phase(EXERCISE, timed)], prompts)["status"] == "saved"
+    plan = db.plans.get_latest(1)
+    assert plan and len(prompts) == 1
+    assert plan["action_plan_md"] in prompts[0]
+    for value in (
+        "2 × 15 s hold",
+        "1.5 kg",
+        "30 s rest",
+        "3 sessions/week",
+        "slow",
+        "low",
+        "stop",
+        "Keep",
+        "Pause",
+    ):
+        assert value in plan["action_plan_md"]
+    with db._connect() as conn:
+        row = conn.execute("SELECT phases_json,action_plan_md FROM plan_drafts").fetchone()
+        assert json.loads(row[0]) == plan["phases"]
+        assert row[1] == plan["action_plan_md"]
+    edited = {**EXERCISE, "dose": {**DOSE, "sets": 3}}
+    assert submit(db, [phase(timed, edited)], prompts)["status"] == "saved"
+    latest = db.plans.get_latest(1)
+    assert latest
+    first, second = latest["phases"][0]["exercises"]
+    assert first == plan["phases"][0]["exercises"][1]
+    assert second["id"] == "e1" and second["dose"] == edited["dose"]
+    assert db.plans.get_by_version(1, 1) == {**plan, "state": "superseded"}
+
+
+def test_equipment_changed_between_preview_and_verification(db: RehabDatabase) -> None:
+    from rehab_agent.tools.plan_verifier.runner import run_plan_verification
+
+    draft = db.plans.preview(
+        condition_id=1, title="Fixture", understanding_md="Why", phases=[phase(EXERCISE)]
+    )
+    db.upsert_condition(condition_id=1, diagnosis="Fixture", body_area="test", equipment="mat")
+
+    def unexpected(**kwargs: object) -> str:
+        pytest.fail("A changed equipment constraint must stop before inference")
+
+    with pytest.raises(ValueError, match="band"):
+        run_plan_verification(db=db, prepared=draft, stage_llm=unexpected)
+    assert not db.list_plans()
+
+
+def test_repair_only_dose_changes_generated_text(db: RehabDatabase) -> None:
+    calls = []
+
+    def verify(**kwargs: object) -> str:
+        calls.append(kwargs["user_prompt"])
+        if len(calls) == 1:
+            return json.dumps(
+                {
+                    "status": "fail",
+                    "critical_violations": [
+                        {
+                            "section_id": "phases.0.exercises.0.dose",
+                            "category": "precaution_conflict",
+                            "detail": "Fixture conflict",
+                        }
+                    ],
+                    "warnings": [],
+                }
+            )
+        return PASS
+
+    save = next(
+        t for t in create_memory_tools(db, stage_llm=verify) if t.tool_name == "save_rehab_plan"
+    )
+
+    def attempt(sets: int) -> str:
+        draft = phase({**EXERCISE, "dose": {**DOSE, "sets": sets}})
+        return json.loads(
+            save(condition_id=1, title="Fixture", understanding_md="Context", phases=[draft])
+        )["status"]
+
+    assert attempt(2) == "rejected"
+    assert attempt(1) == "saved"
+    assert len(calls) == 2
