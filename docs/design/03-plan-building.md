@@ -16,7 +16,7 @@ Use a discriminated dose type for repetitions, holds, duration or distance. Incl
 
 ~~~python
 def validate_plan(plan: PlanV2, context: VerificationContext) -> list[Finding]: ...
-def diff_plans(previous: PlanV2, proposed: PlanV2) -> list[PlanChange]: ...
+def diff_plans(previous: PlanRecord, proposed: PlanRecord) -> PlanComparison: ...
 ~~~
 
 ## Implementation sequence
@@ -53,6 +53,12 @@ Each criterion needs a unique ID within the phase and at least one reference. Us
 
 [Evaluation](../../src/rehab_agent/application/plans/criteria.py) accepts dated observations scoped by the caller to one plan version and returns each criterion’s status, supporting observations, missing information and the original restrictions. Supply separate, explicit clinician clearance when required. Conflicting reports or missing observations yield `unknown`. A review date only schedules reassessment. Hold, regression and stop rules describe protective triggers. Their status depends on the assessment alone. Any required clearance applies to resuming activity and cannot suppress a recorded trigger. No finding advances a phase or overrides restrictions.
 
+## Comparing revisions
+
+Use `compare_plan_versions(condition_id, previous_version, proposed_version)` or `db.plans.compare_versions` for two saved versions of one condition. The [comparison](../../src/rehab_agent/storage/repos/revisions.py) orders results by prescription ID and returns both snapshots. Each result is retained, changed, added or removed. The separate `dose_changed` flag compares typed doses directly, including units and frequency. It is null for additions and removals.
+
+Preserve each ID on edits, even when two prescriptions share a card. Individual prescriptions can include a `rationale` and `checkin_ids` from the same condition alongside existing `constraint_ids` and `claim_ids`. The comparison preserves recorded links without reconstructing reasons from current patient records. If either plan lacks stable attribution or has a reader warning, the result explains why comparison is unavailable. Neither version changes.
+
 ## Delivery issues
 
 | Issue | Prerequisites |
@@ -60,7 +66,7 @@ Each criterion needs a unique ID within the phase and at least one reference. Us
 | [#99 Read versioned plan phases and preserve legacy prescriptions](https://github.com/MoritzM00/rehab-agent/issues/99) | Implemented |
 | [#100 Validate and save typed prescriptions against one verified snapshot](https://github.com/MoritzM00/rehab-agent/issues/100) | Implemented |
 | [#101 Model phase goals, review criteria and clinician clearance](https://github.com/MoritzM00/rehab-agent/issues/101) | Implemented |
-| [#102 Compare plan revisions by stable prescription ID](https://github.com/MoritzM00/rehab-agent/issues/102) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100) |
+| [#102 Compare plan revisions by stable prescription ID](https://github.com/MoritzM00/rehab-agent/issues/102) | Implemented |
 | [#103 Protect exercise variants against batch mix-ups and concurrent edits](https://github.com/MoritzM00/rehab-agent/issues/103) | Implemented |
 | [#104 Link exercise alternatives and validate them against plan constraints](https://github.com/MoritzM00/rehab-agent/issues/104) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100), [#103](https://github.com/MoritzM00/rehab-agent/issues/103) |
 | [#105 Review a combined weekly schedule across active plans](https://github.com/MoritzM00/rehab-agent/issues/105) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100) |

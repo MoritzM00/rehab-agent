@@ -67,6 +67,16 @@ def _identifier(value: object) -> str:
     return value
 
 
+def checkin_ids(value: object) -> list[int]:
+    if not isinstance(value, list) or not all(
+        type(item) is int and 0 < item <= 2**63 - 1 for item in value
+    ):
+        raise ValueError("Provide positive integer checkin_ids.")
+    if len(set(value)) != len(value):
+        raise ValueError("Duplicate check-in ID.")
+    return value
+
+
 def _versioned_exercise(
     item: dict[str, object], path: str, warnings: list[str]
 ) -> PlanExercisePrescription:
@@ -79,6 +89,10 @@ def _versioned_exercise(
         values = item.get(field, [])
         if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
             raise ValueError(f"Invalid {field}")
+    if "rationale" in item and not _text(item["rationale"]):
+        raise ValueError("Invalid rationale")
+    if "checkin_ids" in item:
+        checkin_ids(item["checkin_ids"])
     dose = item.get("dose")
     if not isinstance(dose, dict) or not _text(dose.get("mode")):
         raise ValueError("Missing dose or mode")

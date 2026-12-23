@@ -32,6 +32,7 @@ def test_memory_tools_progressive_disclosure_and_strict_citations(tmp_path: Path
     assert set(tools.keys()) == {
         "get_patient_overview",
         "get_condition_details",
+        "compare_plan_versions",
         "save_condition",
         "save_rehab_plan",
         "log_checkin",

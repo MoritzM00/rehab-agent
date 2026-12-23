@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from rehab_agent.storage.models import ExerciseCardRecord, PlanExercisePrescription, PlanPhase
 from rehab_agent.storage.repos.criteria import read_criteria
 from rehab_agent.storage.repos.fields import labels, required_text
-from rehab_agent.storage.repos.phases import DOSE_FIELDS
+from rehab_agent.storage.repos.phases import DOSE_FIELDS, checkin_ids
 from rehab_agent.utils.equipment import equipment_set
 
 
@@ -61,7 +61,9 @@ def validate_dose(raw: object) -> tuple[dict[str, object], str]:
 
 def typed_exercise(raw: Mapping[str, object], exercise: PlanExercisePrescription) -> None:
     unknown = (
-        set(raw) - exercise.keys() - {"id", "dose", "equipment", "claim_ids", "constraint_ids"}
+        set(raw)
+        - exercise.keys()
+        - {"id", "dose", "equipment", "claim_ids", "constraint_ids", "rationale", "checkin_ids"}
     )
     if unknown:
         raise ValueError(f"Unsupported prescription fields: {unknown}.")
@@ -71,6 +73,10 @@ def typed_exercise(raw: Mapping[str, object], exercise: PlanExercisePrescription
     exercise["prescription"] = rendered
     exercise["id"] = required_text(raw.get("id"), "prescription id")
     exercise["dose"] = dose
+    if "rationale" in raw:
+        exercise["rationale"] = required_text(raw["rationale"], "rationale")
+    if "checkin_ids" in raw:
+        exercise["checkin_ids"] = checkin_ids(raw["checkin_ids"])
     exercise["equipment"] = labels(raw.get("equipment", []), "equipment")
     exercise["claim_ids"] = labels(raw.get("claim_ids", []), "claim_ids")
     exercise["constraint_ids"] = labels(raw.get("constraint_ids", []), "constraint_ids")
@@ -102,6 +108,14 @@ def precaution_ids(conn: sqlite3.Connection, condition_id: int) -> set[str]:
     return {f"precautions:{row['id']}" for row in conditions if row["doctor_precautions"].strip()}
 
 
+def _require_checkin(conn: sqlite3.Connection, condition_id: int, identifier: str) -> None:
+    row = conn.execute(
+        "SELECT id FROM checkins WHERE condition_id = ? AND id = ?", (condition_id, identifier)
+    ).fetchone()
+    if row is None or str(row["id"]) != identifier:
+        raise ValueError(f"Unknown check-in for this condition: {identifier}")
+
+
 def validate_prescriptions(
     conn: sqlite3.Connection,
     condition_id: int,
@@ -120,19 +134,15 @@ def validate_prescriptions(
         phase_ids.add(phase_id)
         for criterion in phase.get("criteria", []):
             for ref in criterion["reference_ids"]:
-                if (
-                    ref.startswith("checkin:")
-                    and not conn.execute(
-                        "SELECT 1 FROM checkins WHERE condition_id = ? AND 'checkin:' || id = ?",
-                        (condition_id, ref),
-                    ).fetchone()
-                ):
-                    raise ValueError(f"Unknown check-in for this condition: {ref}")
+                if ref.startswith("checkin:"):
+                    _require_checkin(conn, condition_id, ref.removeprefix("checkin:"))
         for exercise in phase["exercises"]:
             identifier = exercise["id"]
             if identifier in ids:
                 raise ValueError(f"Duplicate prescription id: {identifier}.")
             ids.add(identifier)
+            for checkin_id in exercise.get("checkin_ids", []):
+                _require_checkin(conn, condition_id, str(checkin_id))
             card = cards[exercise["exercise_slug"]]
             required = equipment_set(card["equipment"]) | equipment_set(
                 ",".join(exercise["equipment"])

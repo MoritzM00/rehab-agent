@@ -249,6 +249,7 @@ def test_create_rehab_agent_wires_tools_and_hooks(tmp_path: Path) -> None:
     assert registered_tools == {
         "get_patient_overview",
         "get_condition_details",
+        "compare_plan_versions",
         "save_condition",
         "save_rehab_plan",
         "log_checkin",
