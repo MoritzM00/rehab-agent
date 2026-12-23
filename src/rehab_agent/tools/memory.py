@@ -227,6 +227,33 @@ def create_memory_tools(
         return _saved_receipt(result)
 
     @tool
+    def preview_weekly_schedule(
+        availability: list[dict[str, object]],
+        bookings: list[dict[str, object]],
+        training: list[dict[str, object]],
+    ) -> str:
+        """Review one proposed week across active plans. Never combine or activate prescriptions.
+
+        Use confirmed time windows. Each row has day (mon through sun), start and end
+        in minutes after midnight. Use separate rows for individual exercise occurrences.
+
+        Args:
+            availability: Windows with equipment lists. Example [{"day":"mon","start":480,"end":540,"equipment":["band"]}].
+            bookings: Proposed exercise windows with plan_id, phase_id and prescription_id from get_condition_details. Confirm the current phase first.
+            training: Existing training windows with movement (card slug if known), demands (body area labels), equipment list and optional v2 dose. Missing dose stays unknown.
+
+        Returns:
+            A read-only preview with plan versions, conflicts and separate workloads. Ask for review
+            and resolve conflicts before proposing any changes through normal verification.
+        """
+        from rehab_agent.application.plans.schedule import preview_week
+
+        try:
+            return tool_json("preview", **preview_week(db, availability, bookings, training))
+        except ValueError as exc:
+            return tool_error(str(exc))
+
+    @tool
     def log_checkin(
         condition_id: int,
         pain_during: int | None = None,
@@ -267,6 +294,7 @@ def create_memory_tools(
         compare_plan_versions,
         save_condition,
         save_rehab_plan,
+        preview_weekly_schedule,
         log_checkin,
     ]
 

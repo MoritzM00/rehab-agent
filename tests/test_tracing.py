@@ -252,6 +252,7 @@ def test_create_rehab_agent_wires_tools_and_hooks(tmp_path: Path) -> None:
         "compare_plan_versions",
         "save_condition",
         "save_rehab_plan",
+        "preview_weekly_schedule",
         "log_checkin",
         "search_local_knowledge",
         "list_topic_kbs",

@@ -59,6 +59,12 @@ Use `compare_plan_versions(condition_id, previous_version, proposed_version)` or
 
 Preserve each ID on edits, even when two prescriptions share a card. Individual prescriptions can include a `rationale` and `checkin_ids` from the same condition alongside existing `constraint_ids` and `claim_ids`. The comparison preserves recorded links without reconstructing reasons from current patient records. If either plan lacks stable attribution or has a reader warning, the result explains why comparison is unavailable. Neither version changes.
 
+## Weekly review
+
+`preview_weekly_schedule` checks a proposed week against one snapshot of active plans for non-resolved conditions. Use one booking per exercise occurrence with the current plan ID, confirmed phase ID and prescription ID. Include existing training separately. A window uses a weekday such as `mon` and start and end minutes after midnight. Equipment is specific to each availability window.
+
+The preview reports source versions, missing sessions, duplicate movement slugs, same-day body area overlaps, incompatible windows and equipment conflicts. Holds and rests set lower bounds on time. The tool leaves rep duration unknown and keeps unlike doses separate. Missing training doses and unreadable or legacy prescriptions remain unknown. The caller reviews the proposal with the user. No schedule is activated and any prescription edit still requires the normal verification path.
+
 ## Delivery issues
 
 | Issue | Prerequisites |
@@ -69,4 +75,4 @@ Preserve each ID on edits, even when two prescriptions share a card. Individual 
 | [#102 Compare plan revisions by stable prescription ID](https://github.com/MoritzM00/rehab-agent/issues/102) | Implemented |
 | [#103 Protect exercise variants against batch mix-ups and concurrent edits](https://github.com/MoritzM00/rehab-agent/issues/103) | Implemented |
 | [#104 Link exercise alternatives and validate them against plan constraints](https://github.com/MoritzM00/rehab-agent/issues/104) | [Implemented](02-exercise-curator.md#directed-alternatives) |
-| [#105 Review a combined weekly schedule across active plans](https://github.com/MoritzM00/rehab-agent/issues/105) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100) |
+| [#105 Review a combined weekly schedule across active plans](https://github.com/MoritzM00/rehab-agent/issues/105) | Implemented |

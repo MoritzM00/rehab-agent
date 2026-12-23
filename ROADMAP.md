@@ -9,12 +9,10 @@ The next Researcher tasks are [Europe PMC access](https://github.com/MoritzM00/r
 | Workstream | Design | Delivery status |
 | --- | --- | --- |
 | [Reliability](https://github.com/MoritzM00/rehab-agent/milestone/1) | [Verification and reliable plan saves](docs/design/01-verification.md) and [Exercise card reuse and evidence](docs/design/02-exercise-curator.md) | Initial reliability issues #52–58 completed |
-| [Planning](https://github.com/MoritzM00/rehab-agent/milestone/5) | [Structured plans and revisions](docs/design/03-plan-building.md) | [Versioned readers](https://github.com/MoritzM00/rehab-agent/issues/99) implemented. [Typed prescriptions](https://github.com/MoritzM00/rehab-agent/issues/100) validated and saved through verification |
+| [Planning](https://github.com/MoritzM00/rehab-agent/milestone/5) | [Structured plans and revisions](docs/design/03-plan-building.md) | [Issues #99–105](docs/design/03-plan-building.md#delivery-issues) implemented, including reviewed weekly schedule previews |
 | [Evidence](https://github.com/MoritzM00/rehab-agent/milestone/2) | [Research and claim attribution](docs/design/04-researcher.md) | Baseline, query expansion and ranking complete. Provider trials are next |
-| [Follow-up](https://github.com/MoritzM00/rehab-agent/milestone/6) | [Workout tracking and adaptive follow-up](docs/design/05-adaptive-rehab.md) | Session logs need stable prescription IDs. Adjustments need verified snapshots and confirmation |
+| [Follow-up](https://github.com/MoritzM00/rehab-agent/milestone/6) | [Workout tracking and adaptive follow-up](docs/design/05-adaptive-rehab.md) | Ready for [session logging](https://github.com/MoritzM00/rehab-agent/issues/106) against stable prescription IDs. Adjustments need verified snapshots and confirmation |
 | All workstreams | [Offline evaluations and release checks](docs/design/06-evaluations.md) | Scripted audit and refresh cases implemented. Extend coverage in each feature PR |
-
-- [#104 Exercise alternatives](docs/design/02-exercise-curator.md#directed-alternatives) — Implemented directed exercise links and read-only review against active prescriptions.
 
 ### [Maintainable application boundaries](https://github.com/MoritzM00/rehab-agent/milestone/4) · completed
 
@@ -23,10 +21,6 @@ All six refactors merged in [PRs #93–98](https://github.com/MoritzM00/rehab-ag
 - The Researcher now separates [pipeline stages](https://github.com/MoritzM00/rehab-agent/issues/87) and [literature providers](https://github.com/MoritzM00/rehab-agent/issues/92).
 - The application now isolates [plan submission](https://github.com/MoritzM00/rehab-agent/issues/88) and adds [domain accessors](https://github.com/MoritzM00/rehab-agent/issues/89) while retaining current database calls.
 - The CLI and web UI share [commands and session helpers](https://github.com/MoritzM00/rehab-agent/issues/90) and the web server isolates the [chat stream lifecycle](https://github.com/MoritzM00/rehab-agent/issues/91).
-
-### Exercise card integrity
-
-- [#103](https://github.com/MoritzM00/rehab-agent/issues/103) — Implemented [per-request demo and evidence checks](src/rehab_agent/tools/curator/batch.py) and revision-guarded writes.
 
 ### Milestone 1 issues
 
@@ -117,13 +111,13 @@ The agent already renders structured phases from reusable exercise cards, checks
 - [x] **Context and repair.** Include previous prescriptions, other active plans and changes in restrictions. Return precise field references for conflicts, missing information and warnings. Repair only affected fields, validate again and stop after two attempts. Ask for clarification when information is missing.
 - [ ] **Regression gate.** Use synthetic patient histories and mocked responses to measure missed conflicts, false rejections, invalid passes, attribution failures and unintended changes. Include cancellation, outdated snapshots and unavailable services.
 
-### 3. Structured plan building · medium to large
+### 3. Structured plan building · implemented
 
-- [ ] **Typed prescriptions.** Model sets, repetitions, holds, rest, frequency, load, tempo, effort, range of motion and symptom constraints as appropriate for each modality. Preserve legacy free text and deterministic Markdown rendering. [#99](https://github.com/MoritzM00/rehab-agent/issues/99) · [#100](https://github.com/MoritzM00/rehab-agent/issues/100)
+- [x] **Typed prescriptions.** Validate sets, repetitions, holds, rest, frequency, load, tempo, effort and symptom limits before verification. Preserve legacy free text and deterministic Markdown rendering. [#99](https://github.com/MoritzM00/rehab-agent/issues/99) · [#100](https://github.com/MoritzM00/rehab-agent/issues/100)
 - [x] **Phase transitions.** Store goals, entry and exit criteria, functional milestones, reassessment dates, stop rules, hold and regression criteria, and required clinician clearance. Validate completeness, equipment, duplicate exercises and explicit restrictions in Python before model review. [#101](https://github.com/MoritzM00/rehab-agent/issues/101)
 - [x] **Revision history.** Show additions, removals, retained exercises and dose changes with reasons and links to relevant check-ins, restrictions and evidence. Test that unrelated prescriptions survive a targeted edit. [#102](https://github.com/MoritzM00/rehab-agent/issues/102)
-- [ ] **Exercise alternatives.** Link cards by progression, regression, movement and equipment alternatives. Use stable request IDs for variants and guard against concurrent slug collisions. [#103](https://github.com/MoritzM00/rehab-agent/issues/103) · [#104](https://github.com/MoritzM00/rehab-agent/issues/104)
-- [ ] **Combined weekly schedule.** Reconcile active plans, overlapping movements, duplicate prescriptions and total workload with other training, available days, equipment and session duration. Audit the combined schedule. [#105](https://github.com/MoritzM00/rehab-agent/issues/105)
+- [x] **Exercise alternatives.** [Link cards](docs/design/02-exercise-curator.md#directed-alternatives) by progression, regression, movement and equipment alternatives. Use [stable request IDs](src/rehab_agent/tools/curator/batch.py) for variants and guard against concurrent slug collisions. [#103](https://github.com/MoritzM00/rehab-agent/issues/103) · [#104](https://github.com/MoritzM00/rehab-agent/issues/104)
+- [x] **Combined weekly schedule.** Review active prescriptions alongside training, available windows and equipment. Flag conflicts and unknown workloads. Keep the preview read-only and verify changes before activation. [#105](https://github.com/MoritzM00/rehab-agent/issues/105)
 
 ### 4. Research and evidence verification · large
 
