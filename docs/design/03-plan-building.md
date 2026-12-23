@@ -68,5 +68,5 @@ Preserve each ID on edits, even when two prescriptions share a card. Individual 
 | [#101 Model phase goals, review criteria and clinician clearance](https://github.com/MoritzM00/rehab-agent/issues/101) | Implemented |
 | [#102 Compare plan revisions by stable prescription ID](https://github.com/MoritzM00/rehab-agent/issues/102) | Implemented |
 | [#103 Protect exercise variants against batch mix-ups and concurrent edits](https://github.com/MoritzM00/rehab-agent/issues/103) | Implemented |
-| [#104 Link exercise alternatives and validate them against plan constraints](https://github.com/MoritzM00/rehab-agent/issues/104) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100), [#103](https://github.com/MoritzM00/rehab-agent/issues/103) |
+| [#104 Link exercise alternatives and validate them against plan constraints](https://github.com/MoritzM00/rehab-agent/issues/104) | [Implemented](02-exercise-curator.md#directed-alternatives) |
 | [#105 Review a combined weekly schedule across active plans](https://github.com/MoritzM00/rehab-agent/issues/105) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100) |

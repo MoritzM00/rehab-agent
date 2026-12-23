@@ -75,6 +75,8 @@ def test_exercise_and_search_tools_roundtrip(tmp_path: Path) -> None:
         "list_exercise_cards",
         "get_exercise_cards",
         "save_exercise_card",
+        "link_exercise_alternative",
+        "review_exercise_alternatives",
     }
     assert "search_local_knowledge" in kb_tools
 
