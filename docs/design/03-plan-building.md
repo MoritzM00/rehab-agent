@@ -29,13 +29,17 @@ def diff_plans(previous: PlanV2, proposed: PlanV2) -> list[PlanChange]: ...
 
 **Acceptance** — Legacy records render identically. Invalid units and missing required fields fail before inference. Reordering exercises produces no dose changes. An incompatible schedule reports the conflict. Include mixed-format database and cross-condition fixtures.
 
-**Open decision** — Define the smallest set of modalities needed from real usage before expanding the schema.
+## Reading stored plans
+
+[The phase reader](../../src/rehab_agent/storage/repos/phases.py) recognizes version 2 per phase within the existing JSON array. Phase IDs and prescription IDs are unique within their respective sets across one plan. Two prescriptions may use the same card. The initial dose modes are `reps` for repeated movements and `timed` for holds, covering the [scripted Coach](../../evals/scripts.py) and [isometric plan](../../tests/web/test_rehab.py) examples. Distance and continuous duration need separate use cases.
+
+The reader keeps unfamiliar dose fields and modes and reports them through `phase_warnings` on affected plans. It skips malformed entries and unknown phase versions with warnings. Consumers should check these warnings before comparing prescriptions or computing workload. Markdown and unversioned arrays retain their original presentation without inferred quantities or IDs. Reading never rewrites storage. Frozen verification drafts continue to use their exact JSON for fingerprint checks. Versioned writes remain disabled until #100.
 
 ## Delivery issues
 
 | Issue | Prerequisites |
 | --- | --- |
-| [#99 Read versioned plan phases and preserve legacy prescriptions](https://github.com/MoritzM00/rehab-agent/issues/99) | Ready |
+| [#99 Read versioned plan phases and preserve legacy prescriptions](https://github.com/MoritzM00/rehab-agent/issues/99) | Implemented |
 | [#100 Validate and save typed prescriptions against one verified snapshot](https://github.com/MoritzM00/rehab-agent/issues/100) | [#99](https://github.com/MoritzM00/rehab-agent/issues/99) |
 | [#101 Model phase goals, review criteria and clinician clearance](https://github.com/MoritzM00/rehab-agent/issues/101) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100) |
 | [#102 Compare plan revisions by stable prescription ID](https://github.com/MoritzM00/rehab-agent/issues/102) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100) |
