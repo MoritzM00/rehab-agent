@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 
@@ -13,6 +12,7 @@ from rehab_agent.storage.models import (
     PlanPhase,
 )
 from rehab_agent.storage.repos.exercise import resolve_exercise_card_in_conn
+from rehab_agent.storage.repos.phases import parse_plan_phases as parse_plan_phases
 from rehab_agent.utils.identifiers import format_canonical_citation
 
 
@@ -22,56 +22,6 @@ def _clean_optional_str(value: object, *, field_name: str) -> str:
     if not isinstance(value, str):
         raise ValueError(f"Field '{field_name}' must be a string.")
     return value.strip()
-
-
-def _coerce_stored_str(value: object) -> str:
-    return value.strip() if isinstance(value, str) else ""
-
-
-def parse_plan_phases(raw: object) -> list[PlanPhase]:
-    """Safely deserialize stored phases_json into normalized PlanPhase records."""
-    if not raw or not isinstance(raw, str):
-        return []
-    try:
-        parsed: object = json.loads(raw)
-    except json.JSONDecodeError:
-        return []
-    if not isinstance(parsed, list):
-        return []
-
-    phases: list[PlanPhase] = []
-    for raw_phase in parsed:
-        if not isinstance(raw_phase, Mapping):
-            continue
-        name = _coerce_stored_str(raw_phase.get("name"))
-        if not name:
-            continue
-        goal = _coerce_stored_str(raw_phase.get("goal"))
-        raw_exercises = raw_phase.get("exercises")
-        if not isinstance(raw_exercises, list):
-            continue
-        exercises: list[PlanExercisePrescription] = []
-        for raw_ex in raw_exercises:
-            if not isinstance(raw_ex, Mapping):
-                continue
-            slug = _coerce_stored_str(raw_ex.get("exercise_slug"))
-            prescription = _coerce_stored_str(raw_ex.get("prescription"))
-            if not slug or not prescription:
-                continue
-            exercises.append(
-                {
-                    "exercise_slug": slug,
-                    "prescription": prescription,
-                    "effort_pain_target": _coerce_stored_str(raw_ex.get("effort_pain_target")),
-                    "why_this_exercise": _coerce_stored_str(raw_ex.get("why_this_exercise")),
-                    "notes": _coerce_stored_str(raw_ex.get("notes")),
-                    "regression_override": _coerce_stored_str(raw_ex.get("regression_override")),
-                    "progression_override": _coerce_stored_str(raw_ex.get("progression_override")),
-                }
-            )
-        if exercises:
-            phases.append({"name": name, "goal": goal, "exercises": exercises})
-    return phases
 
 
 def resolve_and_normalize_phases_in_conn(
@@ -88,6 +38,8 @@ def resolve_and_normalize_phases_in_conn(
     for phase_idx, raw_phase in enumerate(raw_phases, start=1):
         if not isinstance(raw_phase, Mapping):
             raise ValueError(f"Phase #{phase_idx} must be an object.")
+        if "schema_version" in raw_phase or "phase_id" in raw_phase:
+            raise ValueError("Versioned plan writes are not supported yet.")
         name = _clean_optional_str(raw_phase.get("name"), field_name="name")
         if not name:
             raise ValueError(f"Phase #{phase_idx} name cannot be empty.")
@@ -104,6 +56,8 @@ def resolve_and_normalize_phases_in_conn(
         for ex_idx, raw_ex in enumerate(raw_exercises, start=1):
             if not isinstance(raw_ex, Mapping):
                 raise ValueError(f"Exercise #{ex_idx} in phase '{name}' must be an object.")
+            if "dose" in raw_ex or "id" in raw_ex:
+                raise ValueError("Versioned plan writes are not supported yet.")
             raw_slug = _clean_optional_str(
                 raw_ex.get("exercise_slug"),
                 field_name="exercise_slug",

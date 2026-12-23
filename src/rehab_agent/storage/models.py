@@ -141,6 +141,11 @@ class ConditionRecord(TypedDict):
 
 
 class PlanExercisePrescription(TypedDict):
+    id: NotRequired[str]
+    dose: NotRequired[dict[str, object]]
+    constraint_ids: NotRequired[list[str]]
+    claim_ids: NotRequired[list[str]]
+    equipment: NotRequired[list[str]]
     exercise_slug: str
     prescription: str
     effort_pain_target: str
@@ -151,12 +156,16 @@ class PlanExercisePrescription(TypedDict):
 
 
 class PlanPhase(TypedDict):
+    schema_version: NotRequired[Literal[2]]
+    phase_id: NotRequired[str]
+    review_date: NotRequired[str | None]
     name: str
     goal: str
     exercises: list[PlanExercisePrescription]
 
 
 class PlanRecord(TypedDict):
+    phase_warnings: NotRequired[list[str]]
     state: str
     audit_status: str
     id: int

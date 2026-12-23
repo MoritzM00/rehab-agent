@@ -19,8 +19,8 @@ from rehab_agent.storage.models import (
     VideoRecord,
 )
 from rehab_agent.storage.repos.paper import resolve_verified_sources_in_conn
+from rehab_agent.storage.repos.phases import read_plan_phases
 from rehab_agent.storage.repos.plan_render import (
-    parse_plan_phases,
     render_action_plan_md,
     resolve_and_normalize_phases_in_conn,
 )
@@ -77,7 +77,8 @@ def hydrate_plan(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> Pl
 
     raw_phases = row["phases_json"] if "phases_json" in row.keys() else "[]"
 
-    return {
+    parsed = read_plan_phases(raw_phases)
+    plan: PlanRecord = {
         "id": plan_id,
         "audit_status": row["audit_status"],
         "state": row["state"],
@@ -86,12 +87,15 @@ def hydrate_plan(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> Pl
         "title": str(row["title"]),
         "understanding_md": str(row["understanding_md"]),
         "action_plan_md": str(row["action_plan_md"]),
-        "phases": parse_plan_phases(raw_phases),
+        "phases": parsed.phases,
         "cited_sources": parse_str_list(row["cited_sources_json"]),
         "verified_sources": verified_sources,
         "verified_videos": verified_videos,
         "created_at": str(row["created_at"]),
     }
+    if parsed.warnings:
+        plan["phase_warnings"] = parsed.warnings
+    return plan
 
 
 class PlanInputs(TypedDict):
