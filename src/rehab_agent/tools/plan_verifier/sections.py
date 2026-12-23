@@ -11,6 +11,11 @@ def plan_sections(plan: PreparedPlan) -> dict[str, str]:
         sections[f"{prefix}.goal"] = phase["goal"]
         if "phase_id" in phase:
             sections[f"{prefix}.phase_id"] = phase["phase_id"]
+        if "review_date" in phase:
+            sections[f"{prefix}.review_date"] = str(phase["review_date"])
+        for index, criterion in enumerate(phase.get("criteria", [])):
+            for key, value in criterion.items():
+                sections[f"{prefix}.criteria.{index}.{key}"] = str(value)
         for j, exercise in enumerate(phase["exercises"]):
             for key, value in exercise.items():
                 if key == "prescription" and "dose" in exercise:

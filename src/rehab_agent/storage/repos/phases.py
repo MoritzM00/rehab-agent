@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from rehab_agent.storage.models import PlanExercisePrescription, PlanPhase
+from rehab_agent.storage.repos.criteria import read_criteria
 
 DOSE_MODES = frozenset({"reps", "timed"})
 DOSE_FIELDS = frozenset(
@@ -131,12 +132,15 @@ def read_plan_phases(raw: object) -> PhaseRead:
             if phase_id in phase_ids:
                 warnings.append(f"{path}: Duplicate phase ID")
                 continue
+            try:
+                read_criteria(phase, cast(PlanPhase, phase))
+            except ValueError as exc:
+                warnings.append(f"{path}: {exc}")
+                continue
             phase_ids.add(phase_id)
             phase.setdefault("name", phase_id)
-            if not isinstance(phase.setdefault("goal", ""), str) or not isinstance(
-                phase.get("review_date"), str | None
-            ):
-                warnings.append(f"{path}: Invalid goal or review date")
+            if not isinstance(phase.setdefault("goal", ""), str):
+                warnings.append(f"{path}: Invalid goal")
                 continue
         elif "phase_id" in phase:
             warnings.append(f"{path}: Missing schema version")

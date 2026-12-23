@@ -41,13 +41,25 @@ All phases in a new v2 submission require a name and a stable phase ID. Keep pre
 
 Supply additional equipment as a list. Card requirements still apply. Match comma- or semicolon-separated labels against the target condition and ask about missing equipment. Optional constraint_ids refer to recorded `precautions:<condition_id>` within the verifier context. Optional claim_ids must match canonical citations attached to the verified plan. The field map exposes dose for repairs. Activation copies the original frozen draft under the existing freshness checks. Direct unverified saves are limited to legacy formats.
 
+## Phase criteria
+
+A version 2 phase may include a review date and a list of criteria. Keep the descriptive goal in `goal`. Use a criterion of kind `goal` for a measurable outcome. Other kinds are `entry`, `exit`, `hold`, `regression` and `stop`.
+
+~~~json
+{"review_date":"2026-03-01","criteria":[{"id":"outcome","kind":"exit","description":"Recorded outcome reviewed","reference_ids":["checkin:1","precautions:1"],"requires_clearance":true}]}
+~~~
+
+Each criterion needs a unique ID within the phase and at least one reference. Use a check-in belonging to the target condition, an applicable precaution or a verified plan citation. References explain the criterion. They cannot establish that it has been met.
+
+[Evaluation](../../src/rehab_agent/application/plans/criteria.py) accepts dated observations scoped by the caller to one plan version and returns each criterion’s status, supporting observations, missing information and the original restrictions. Supply separate, explicit clinician clearance when required. Conflicting reports or missing observations yield `unknown`. A review date only schedules reassessment. Hold, regression and stop rules describe protective triggers. Their status depends on the assessment alone. Any required clearance applies to resuming activity and cannot suppress a recorded trigger. No finding advances a phase or overrides restrictions.
+
 ## Delivery issues
 
 | Issue | Prerequisites |
 | --- | --- |
 | [#99 Read versioned plan phases and preserve legacy prescriptions](https://github.com/MoritzM00/rehab-agent/issues/99) | Implemented |
 | [#100 Validate and save typed prescriptions against one verified snapshot](https://github.com/MoritzM00/rehab-agent/issues/100) | Implemented |
-| [#101 Model phase goals, review criteria and clinician clearance](https://github.com/MoritzM00/rehab-agent/issues/101) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100) |
+| [#101 Model phase goals, review criteria and clinician clearance](https://github.com/MoritzM00/rehab-agent/issues/101) | Implemented |
 | [#102 Compare plan revisions by stable prescription ID](https://github.com/MoritzM00/rehab-agent/issues/102) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100) |
 | [#103 Protect exercise variants against batch mix-ups and concurrent edits](https://github.com/MoritzM00/rehab-agent/issues/103) | Implemented |
 | [#104 Link exercise alternatives and validate them against plan constraints](https://github.com/MoritzM00/rehab-agent/issues/104) | [#100](https://github.com/MoritzM00/rehab-agent/issues/100), [#103](https://github.com/MoritzM00/rehab-agent/issues/103) |

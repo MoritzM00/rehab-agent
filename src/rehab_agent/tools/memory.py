@@ -165,6 +165,10 @@ def create_memory_tools(
                 Legacy schema for free text:
                 `[{"name": "Phase 1: ...", "goal": "Optional phase goal", "exercises": [{"exercise_slug": "canonical-card-slug", "prescription": "3x12, 3-0-3 tempo, 3x/week", "effort_pain_target": "RPE 7, pain <= 3/10", "why_this_exercise": "Optional override", "notes": "Optional personalized note", "regression_override": "Optional override", "progression_override": "Optional override"}]}]`.
                 Legacy required keys: phase `name`, non-empty `exercises`, and per-exercise `exercise_slug` and `prescription`. Every `exercise_slug` must match an existing Exercise Card saved via `save_exercise_card`.
+                Version 2 phases may include review_date (YYYY-MM-DD) and criteria. Each criterion needs id,
+                kind (goal, entry, exit, hold, regression or stop), description, requires_clearance (boolean)
+                and reference_ids containing verified citations, precautions:<condition_id> or checkin:<id>
+                for the target condition. Never infer clearance or advance based on a date alone.
             retry_draft_id: Use the draft_id from a pending receipt only when retrying unchanged inputs.
             cited_sources: Optional list of verified PMIDs, DOIs, and/or YouTube IDs/URLs already fetched via tools (e.g., ["PMID:32456789", "YT:abc12345678"]). Papers and videos linked on referenced Exercise Cards are merged automatically.
 
