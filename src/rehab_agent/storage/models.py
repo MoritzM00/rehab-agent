@@ -146,6 +146,8 @@ class PlanExercisePrescription(TypedDict):
     constraint_ids: NotRequired[list[str]]
     claim_ids: NotRequired[list[str]]
     equipment: NotRequired[list[str]]
+    rationale: NotRequired[str]
+    checkin_ids: NotRequired[list[int]]
     exercise_slug: str
     prescription: str
     effort_pain_target: str

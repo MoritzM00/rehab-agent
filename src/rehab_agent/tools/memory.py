@@ -80,6 +80,27 @@ def create_memory_tools(
         return tool_json("ok", **details)
 
     @tool
+    def compare_plan_versions(
+        condition_id: int, previous_version: int, proposed_version: int
+    ) -> str:
+        """Compare two saved versions by prescription ID without modifying the plan.
+
+        Args:
+            condition_id: The condition whose history was returned by get_condition_details.
+            previous_version: Version number to use as the baseline.
+            proposed_version: Version number to compare against the baseline.
+
+        Returns:
+            Added, retained, removed and changed prescriptions, with before and after values.
+            Do not infer identity or dose changes when attribution is unavailable.
+        """
+        try:
+            comparison = db.plans.compare_versions(condition_id, previous_version, proposed_version)
+        except ValueError as exc:
+            return tool_error(str(exc))
+        return tool_json("unavailable" if comparison["unavailable_reason"] else "ok", **comparison)
+
+    @tool
     def save_condition(
         diagnosis: str,
         body_area: str,
@@ -169,6 +190,8 @@ def create_memory_tools(
                 kind (goal, entry, exit, hold, regression or stop), description, requires_clearance (boolean)
                 and reference_ids containing verified citations, precautions:<condition_id> or checkin:<id>
                 for the target condition. Never infer clearance or advance based on a date alone.
+                For revisions, preserve each prescription id. Optionally add rationale and
+                checkin_ids (integer IDs from this condition) to individual prescriptions.
             retry_draft_id: Use the draft_id from a pending receipt only when retrying unchanged inputs.
             cited_sources: Optional list of verified PMIDs, DOIs, and/or YouTube IDs/URLs already fetched via tools (e.g., ["PMID:32456789", "YT:abc12345678"]). Papers and videos linked on referenced Exercise Cards are merged automatically.
 
@@ -241,6 +264,7 @@ def create_memory_tools(
     return [
         get_patient_overview,
         get_condition_details,
+        compare_plan_versions,
         save_condition,
         save_rehab_plan,
         log_checkin,

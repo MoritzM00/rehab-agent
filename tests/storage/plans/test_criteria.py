@@ -1,7 +1,6 @@
 """Structured criteria are part of the reviewed schedule, including all restrictions."""
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -10,19 +9,6 @@ from rehab_agent.storage.repos.audit import AuditAttempt
 from rehab_agent.storage.repos.phases import read_plan_phases
 from rehab_agent.storage.repos.plan import PlanInputs
 from rehab_agent.tools.plan_verifier.sections import plan_sections
-
-
-@pytest.fixture
-def db(tmp_path: Path) -> RehabDatabase:
-    database = RehabDatabase(tmp_path / "criteria.db")
-    database.upsert_exercise_card(
-        name="Example", body_area="shoulder", why_it_helps="Fixture", cues=["Fixture"]
-    )
-    database.upsert_condition(diagnosis="Example", body_area="shoulder", doctor_precautions="Hold")
-    database.upsert_condition(diagnosis="Other", body_area="ankle")
-    for condition_id in (1, 2):
-        database.add_checkin(condition_id=condition_id, completed_summary="Recorded")
-    return database
 
 
 def _inputs(criteria: list[dict[str, object]], review_date: str = "2026-03-01") -> PlanInputs:

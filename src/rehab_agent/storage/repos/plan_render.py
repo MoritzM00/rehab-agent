@@ -61,7 +61,7 @@ def resolve_and_normalize_phases_in_conn(
         for ex_idx, raw_ex in enumerate(raw_exercises, start=1):
             if not isinstance(raw_ex, Mapping):
                 raise ValueError(f"Exercise #{ex_idx} in phase '{name}' must be an object.")
-            if not versioned and ("dose" in raw_ex or "id" in raw_ex):
+            if not versioned and set(raw_ex) & {"dose", "id", "rationale", "checkin_ids"}:
                 raise ValueError("Specify schema_version 2 and a phase_id for typed doses.")
             raw_slug = _clean_optional_str(
                 raw_ex.get("exercise_slug"),
@@ -209,6 +209,11 @@ def render_action_plan_md(
 
             if equipment := ex.get("equipment"):
                 lines.append(f"- **Equipment:** {', '.join(equipment)}")
+
+            if ex.get("rationale"):
+                lines.append(f"- **Revision rationale:** {ex['rationale']}")
+            if ex.get("checkin_ids"):
+                lines.append("- **Check-ins:** " + ", ".join(str(i) for i in ex["checkin_ids"]))
 
             if card["cues"]:
                 lines.append("- **Key execution cues:**")
