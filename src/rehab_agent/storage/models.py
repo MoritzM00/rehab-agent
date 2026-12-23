@@ -155,7 +155,22 @@ class PlanExercisePrescription(TypedDict):
     progression_override: str
 
 
+CriterionKind = Literal["goal", "entry", "exit", "hold", "regression", "stop"]
+
+
+PROTECTIVE_CRITERIA: frozenset[CriterionKind] = frozenset({"hold", "regression", "stop"})
+
+
+class PhaseCriterion(TypedDict):
+    id: str
+    kind: CriterionKind
+    description: str
+    reference_ids: list[str]
+    requires_clearance: bool
+
+
 class PlanPhase(TypedDict):
+    criteria: NotRequired[list[PhaseCriterion]]
     schema_version: NotRequired[Literal[2]]
     phase_id: NotRequired[str]
     review_date: NotRequired[str | None]

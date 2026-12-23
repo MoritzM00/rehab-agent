@@ -11,6 +11,7 @@ from rehab_agent.storage.models import (
     PlanExercisePrescription,
     PlanPhase,
 )
+from rehab_agent.storage.repos.criteria import render_criteria
 from rehab_agent.storage.repos.exercise import resolve_exercise_card_in_conn
 from rehab_agent.storage.repos.phases import parse_plan_phases as parse_plan_phases
 from rehab_agent.storage.repos.prescriptions import typed_exercise, typed_phase
@@ -36,7 +37,9 @@ def resolve_and_normalize_phases_in_conn(
         return [], {}
 
     versioned = any(
-        isinstance(p, Mapping) and ("schema_version" in p or "phase_id" in p) for p in raw_phases
+        isinstance(p, Mapping)
+        and ("schema_version" in p or "phase_id" in p or "criteria" in p or "review_date" in p)
+        for p in raw_phases
     )
     staged_phases: list[PlanPhase] = []
     for phase_idx, raw_phase in enumerate(raw_phases, start=1):
@@ -185,6 +188,7 @@ def render_action_plan_md(
         if phase["goal"]:
             lines.append("")
             lines.append(phase["goal"])
+        lines.extend(render_criteria(phase))
 
         for ex_idx, ex in enumerate(phase["exercises"], start=1):
             card = cards_by_slug[ex["exercise_slug"]]

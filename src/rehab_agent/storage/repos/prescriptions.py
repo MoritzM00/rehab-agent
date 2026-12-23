@@ -5,23 +5,10 @@ import sqlite3
 from collections.abc import Mapping
 
 from rehab_agent.storage.models import ExerciseCardRecord, PlanExercisePrescription, PlanPhase
+from rehab_agent.storage.repos.criteria import read_criteria
+from rehab_agent.storage.repos.fields import labels, required_text
 from rehab_agent.storage.repos.phases import DOSE_FIELDS
 from rehab_agent.utils.equipment import equipment_set
-
-
-def required_text(value: object, key: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"Provide a non-empty {key}.")
-    return value.strip()
-
-
-def labels(value: object, key: str) -> list[str]:
-    if not isinstance(value, list):
-        raise ValueError(f"Provide a list for {key}.")
-    items = [required_text(item, key) for item in value]
-    if len(set(items)) != len(items):
-        raise ValueError(f"Duplicate value in {key}.")
-    return items
 
 
 def _positive_int(value: object, key: str) -> int:
@@ -92,8 +79,17 @@ def typed_exercise(raw: Mapping[str, object], exercise: PlanExercisePrescription
 def typed_phase(raw: Mapping[str, object], phase: PlanPhase) -> None:
     if type(raw.get("schema_version")) is not int or raw["schema_version"] != 2:
         raise ValueError("Use schema_version 2 for every structured phase.")
-    if set(raw) - {"schema_version", "phase_id", "name", "goal", "exercises"}:
+    if set(raw) - {
+        "schema_version",
+        "phase_id",
+        "name",
+        "goal",
+        "exercises",
+        "review_date",
+        "criteria",
+    }:
         raise ValueError("Unsupported phase fields.")
+    read_criteria(raw, phase)
     phase["schema_version"] = 2
     phase["phase_id"] = required_text(raw.get("phase_id"), "phase_id")
 
@@ -122,6 +118,16 @@ def validate_prescriptions(
         if phase_id in phase_ids:
             raise ValueError(f"Duplicate phase_id: {phase_id}.")
         phase_ids.add(phase_id)
+        for criterion in phase.get("criteria", []):
+            for ref in criterion["reference_ids"]:
+                if (
+                    ref.startswith("checkin:")
+                    and not conn.execute(
+                        "SELECT 1 FROM checkins WHERE condition_id = ? AND 'checkin:' || id = ?",
+                        (condition_id, ref),
+                    ).fetchone()
+                ):
+                    raise ValueError(f"Unknown check-in for this condition: {ref}")
         for exercise in phase["exercises"]:
             identifier = exercise["id"]
             if identifier in ids:
@@ -142,6 +148,10 @@ def validate_constraints(
     for phase in phases:
         if "schema_version" not in phase:
             continue
+        for criterion in phase.get("criteria", []):
+            for ref in criterion["reference_ids"]:
+                if ref.startswith("precautions:") and ref not in constraints:
+                    raise ValueError(f"Unknown clinician restriction: {ref}")
         for exercise in phase["exercises"]:
             if set(exercise["constraint_ids"]) - constraints:
                 raise ValueError(
@@ -157,6 +167,10 @@ def validate_constraints(
 
 def validate_claims(phases: list[PlanPhase], sources: list[str]) -> None:
     for phase in phases:
+        for criterion in phase.get("criteria", []):
+            for ref in criterion["reference_ids"]:
+                if not ref.startswith(("precautions:", "checkin:")) and ref not in sources:
+                    raise ValueError(f"Unknown evidence reference for criterion {criterion['id']}.")
         for exercise in phase["exercises"]:
             if set(exercise.get("claim_ids", [])) - set(sources):
                 raise ValueError("Each claim_id must match a verified plan citation.")
