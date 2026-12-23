@@ -259,6 +259,8 @@ def test_create_rehab_agent_wires_tools_and_hooks(tmp_path: Path) -> None:
         "list_exercise_cards",
         "get_exercise_cards",
         "save_exercise_card",
+        "link_exercise_alternative",
+        "review_exercise_alternatives",
         "prepare_exercise_cards",
         "search_youtube",
         "research_topic",

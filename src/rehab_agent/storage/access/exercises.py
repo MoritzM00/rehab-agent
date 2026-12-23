@@ -9,6 +9,7 @@ from rehab_agent.storage.models import (
     ExerciseCardRecord,
     ExerciseCardSummary,
 )
+from rehab_agent.storage.repos import alternatives
 from rehab_agent.storage.repos import exercise as exercise_repo
 
 if TYPE_CHECKING:
@@ -78,3 +79,21 @@ class ExercisesAccess:
         """Delete an Exercise Card and remove it from the FTS5 index."""
         with self.db._connect(immediate=True) as conn:
             return exercise_repo.delete_exercise_card_in_conn(conn, slug_or_name)
+
+    def link(self, source_slug: str, target_slug: str, relationship: str, rationale: str) -> None:
+        with self.db._connect(immediate=True) as conn:
+            alternatives.link_in_conn(conn, source_slug, target_slug, relationship, rationale)
+
+    def review_alternatives(
+        self,
+        condition_id: int,
+        version: int,
+        prescription_id: str,
+        relationship: str,
+        depth: int = 1,
+    ) -> alternatives.AlternativeReview:
+        with self.db._connect() as conn:
+            conn.execute("BEGIN")
+            return alternatives.review_in_conn(
+                conn, condition_id, version, prescription_id, relationship, depth
+            )

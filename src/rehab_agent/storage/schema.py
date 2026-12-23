@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS conditions (
@@ -331,4 +331,20 @@ SCHEMA_V11_STATEMENTS = (
     LEFT JOIN plan_activations x ON x.draft_id = d.id
     LEFT JOIN plan_versions v ON v.id = x.plan_id
     """,
+)
+
+SCHEMA_V12_STATEMENTS = (
+    """
+    CREATE TABLE IF NOT EXISTS exercise_edges (
+        source_slug TEXT NOT NULL REFERENCES exercise_cards(slug) ON DELETE CASCADE,
+        target_slug TEXT NOT NULL REFERENCES exercise_cards(slug) ON DELETE CASCADE,
+        relationship TEXT NOT NULL CHECK (relationship IN (
+            'progression', 'regression', 'equivalent', 'equipment'
+        )),
+        rationale TEXT NOT NULL CHECK (length(trim(rationale)) > 0),
+        CHECK (source_slug != target_slug),
+        PRIMARY KEY (source_slug, target_slug, relationship)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_exercise_edges_target ON exercise_edges(target_slug)",
 )

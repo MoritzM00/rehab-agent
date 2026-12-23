@@ -14,6 +14,8 @@ The next Researcher tasks are [Europe PMC access](https://github.com/MoritzM00/r
 | [Follow-up](https://github.com/MoritzM00/rehab-agent/milestone/6) | [Workout tracking and adaptive follow-up](docs/design/05-adaptive-rehab.md) | Session logs need stable prescription IDs. Adjustments need verified snapshots and confirmation |
 | All workstreams | [Offline evaluations and release checks](docs/design/06-evaluations.md) | Scripted audit and refresh cases implemented. Extend coverage in each feature PR |
 
+- [#104 Exercise alternatives](docs/design/02-exercise-curator.md#directed-alternatives) — Implemented directed exercise links and read-only review against active prescriptions.
+
 ### [Maintainable application boundaries](https://github.com/MoritzM00/rehab-agent/milestone/4) · completed
 
 All six refactors merged in [PRs #93–98](https://github.com/MoritzM00/rehab-agent/compare/b73cb59...3a174dc).

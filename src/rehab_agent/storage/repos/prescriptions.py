@@ -8,7 +8,7 @@ from rehab_agent.storage.models import ExerciseCardRecord, PlanExercisePrescript
 from rehab_agent.storage.repos.criteria import read_criteria
 from rehab_agent.storage.repos.fields import labels, required_text
 from rehab_agent.storage.repos.phases import DOSE_FIELDS, checkin_ids
-from rehab_agent.utils.equipment import equipment_set
+from rehab_agent.utils.equipment import NO_EQUIPMENT_LABELS, equipment_set
 
 
 def _positive_int(value: object, key: str) -> int:
@@ -147,7 +147,7 @@ def validate_prescriptions(
             required = equipment_set(card["equipment"]) | equipment_set(
                 ",".join(exercise["equipment"])
             )
-            required -= {"none", "bodyweight", "no equipment"}
+            required -= NO_EQUIPMENT_LABELS
             exercise["equipment"] = sorted(required)
     validate_constraints(phases, available, constraints)
 

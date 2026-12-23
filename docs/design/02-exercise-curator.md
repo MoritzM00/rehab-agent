@@ -29,10 +29,12 @@ Implemented in [#103](https://github.com/MoritzM00/rehab-agent/issues/103). Each
 
 Curator writes check the original revision inside the SQLite write transaction. Revision zero requires a free slug. Guarded writes append links, preserving existing papers and videos on partial refresh. A stale write reports a warning and cannot replace another writer’s card. The ordinary storage API still allows intentional replacement. Historical plans retain their rendered Markdown.
 
-## Later relationships
+## Directed alternatives
 
-Store directed exercise_edges with source and destination slugs, relationship type and rationale. Support progression, regression, equivalent movement and equipment alternatives. Reject self-links and duplicate edges. Bound graph traversal with a visited set. Recheck patient constraints before selecting any alternative.
+Implemented in [#104](https://github.com/MoritzM00/rehab-agent/issues/104). `link_exercise_alternative` stores a patient-agnostic rationale and one directed relationship between exact saved slugs. The allowed kinds are `progression`, `regression`, `equivalent` and `equipment`. Schema v12 rejects self-links and duplicates. Deleting either card removes its edges.
 
-**Delivery and acceptance** — Ship reuse decisions first, revision-safe writes second and relationships with structured planning. Test equivalent DOI/PMID inputs, two similar variants, a swapped demo, a concurrent edit and a failed refresh. Prior rendered plans remain reproducible.
+`review_exercise_alternatives` reads a verified active plan by condition, version and prescription ID. It reports the original audit status, including passes with advisory warnings. It follows one relationship at a time, visits each card once and examines at most 32 edges over three levels. A result records its immediate source and rationale. Paths stop when a candidate requires unavailable or unknown equipment or has precautions to review.
+
+The review withholds suggestions when any current condition has doctor restrictions, the original card has precautions, or phase rules require assessment or clearance. Free text and elapsed time cannot establish compatibility. The tool returns candidates for review only. Any change still goes through the normal plan verification and activation process. Neither operation modifies existing cards or prescriptions.
 
 **Open decision** — Choose freshness windows by evidence type using evaluation results.

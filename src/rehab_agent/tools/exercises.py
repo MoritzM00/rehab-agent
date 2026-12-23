@@ -124,4 +124,62 @@ def create_exercise_tools(db: RehabDatabase) -> list[DecoratedFunctionTool[..., 
         except ValueError as exc:
             return tool_error(str(exc))
 
-    return [list_exercise_cards, get_exercise_cards, save_exercise_card]
+    @tool
+    def link_exercise_alternative(
+        source_slug: str,
+        target_slug: str,
+        relationship: str,
+        rationale: str,
+    ) -> str:
+        """Link two saved cards in one direction. This never changes any plan.
+
+        Args:
+            source_slug: Exact originating exercise slug.
+            target_slug: Exact related exercise slug.
+            relationship: progression, regression, equivalent or equipment.
+            rationale: General movement or equipment rationale only. Never include a patient's
+                identity, condition, restrictions, prescription, or other personal information.
+        """
+        try:
+            db.exercises.link(source_slug, target_slug, relationship, rationale)
+        except ValueError as exc:
+            return tool_error(str(exc))
+        return tool_json(
+            "saved", source_slug=source_slug, target_slug=target_slug, relationship=relationship
+        )
+
+    @tool
+    def review_exercise_alternatives(
+        condition_id: int,
+        version: int,
+        prescription_id: str,
+        relationship: str,
+        depth: int = 1,
+    ) -> str:
+        """Find candidates for review only. Never substitute or advance a prescription directly.
+
+        Review candidate cards and symptoms first. Respect withheld results. Use the normal
+        save_rehab_plan verification process for any agreed change.
+
+        Args:
+            condition_id: Condition with the active structured plan.
+            version: Exact active plan version.
+            prescription_id: Stable exercise prescription ID in that version.
+            relationship: progression, regression, equivalent or equipment.
+            depth: Number of directed steps of the same kind to inspect (1 to 3).
+        """
+        try:
+            review = db.exercises.review_alternatives(
+                condition_id, version, prescription_id, relationship, depth
+            )
+        except ValueError as exc:
+            return tool_error(str(exc))
+        return tool_json("ok", **review)
+
+    return [
+        list_exercise_cards,
+        get_exercise_cards,
+        save_exercise_card,
+        link_exercise_alternative,
+        review_exercise_alternatives,
+    ]
