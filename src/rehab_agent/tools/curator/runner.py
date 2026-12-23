@@ -14,6 +14,7 @@ from rehab_agent.clients.youtube import YouTubeClient
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.models import ExerciseCardRecord
+from rehab_agent.tools.curator.batch import reserve_variant, save_draft, scope_candidates
 from rehab_agent.tools.curator.prompts import (
     CURATOR_SYSTEM_PROMPT,
     CandidateDemoVideo,
@@ -54,20 +55,19 @@ def _normalize_exercise_requests(
 ) -> list[ExerciseRequest]:
     """Normalize heterogeneous exercise inputs (strings or dicts) into ExerciseRequest items."""
     requests: list[ExerciseRequest] = []
-    seen_names: set[str] = set()
     clean_default_area = default_body_area.strip()
     clean_default_cites = tuple(
         s.strip() for s in default_cited_sources if isinstance(s, str) and s.strip()
     )
 
-    for raw in exercises[:_MAX_EXERCISES_PER_CALL]:
+    for idx, raw in enumerate(exercises[:_MAX_EXERCISES_PER_CALL], 1):
         if isinstance(raw, str):
             name = raw.strip()
-            if not name or name.lower() in seen_names:
+            if not name:
                 continue
-            seen_names.add(name.lower())
             requests.append(
                 ExerciseRequest(
+                    request_id=f"r{idx}",
                     name=name,
                     body_area=clean_default_area or "general",
                     cited_sources=clean_default_cites,
@@ -79,9 +79,8 @@ def _normalize_exercise_requests(
             continue
         name_val = raw.get("name")
         name = name_val.strip() if isinstance(name_val, str) else ""
-        if not name or name.lower() in seen_names:
+        if not name:
             continue
-        seen_names.add(name.lower())
 
         area_val = raw.get("body_area")
         area = (
@@ -112,6 +111,7 @@ def _normalize_exercise_requests(
 
         requests.append(
             ExerciseRequest(
+                request_id=f"r{idx}",
                 name=name,
                 body_area=area,
                 slug=slug,
@@ -124,9 +124,12 @@ def _normalize_exercise_requests(
     return requests
 
 
-def _compact_card_receipt(card: ExerciseCardRecord, *, action: str) -> dict[str, object]:
+def _compact_card_receipt(
+    card: ExerciseCardRecord, *, request_id: str, action: str
+) -> dict[str, object]:
     """Build a compact receipt for the coach agent so conversation context stays lean."""
     return {
+        "request_id": request_id,
         "slug": card["slug"],
         "name": card["name"],
         "body_area": card["body_area"],
@@ -195,19 +198,21 @@ def run_exercise_curator(
 
         # Stage 1: Resolve existing Exercise Cards and local cached video candidates
         check_cancel_signal(effective_cancel, "Exercise curation cancelled by user.")
-        existing_by_name: dict[str, ExerciseCardRecord] = {}
+        existing_by_id: dict[str, ExerciseCardRecord] = {}
         reused_receipts: list[dict[str, object]] = []
         to_curate: list[ExerciseRequest] = []
-        candidates_by_name: dict[str, list[CandidateDemoVideo]] = {}
+        candidates_by_id: dict[str, list[CandidateDemoVideo]] = {}
 
         with emitter.stage(
             "resolve_existing",
             {"count": len(requests), "body_area": body_area or requests[0].body_area},
         ) as st:
-            citations_by_name: dict[str, list[str]] = {}
+            citations_by_id: dict[str, list[str]] = {}
+            reserved: dict[str, ExerciseRequest] = {}
             for request in requests:
                 try:
                     req, existing = resolve_variant(db, request)
+                    req, existing = reserve_variant(db, reserved, req, existing)
                 except ValueError as exc:
                     warnings.append(str(exc))
                     continue
@@ -219,14 +224,18 @@ def run_exercise_curator(
                         citations,
                         search_demos=include_videos and (reuse_only or bool(active_yt.api_key)),
                     ):
-                        reused_receipts.append(_compact_card_receipt(existing, action="reused"))
+                        reused_receipts.append(
+                            _compact_card_receipt(
+                                existing, request_id=req.request_id, action="reused"
+                            )
+                        )
                         continue
-                    existing_by_name[req.name.lower()] = existing
+                    existing_by_id[req.request_id] = existing
                     citations = list(dict.fromkeys([*linked_citations(existing), *citations]))
-                citations_by_name[req.name.lower()] = citations
+                citations_by_id[req.request_id] = citations
                 to_curate.append(req)
                 if not reuse_only:
-                    candidates_by_name[req.name.lower()] = collect_cached_video_candidates(db, req)
+                    candidates_by_id[req.request_id] = collect_cached_video_candidates(db, req)
 
             st.result_preview = json.dumps(
                 {"reused": len(reused_receipts), "to_curate": len(to_curate)}
@@ -271,14 +280,16 @@ def run_exercise_curator(
 
                 def _search_demo_task(req: ExerciseRequest) -> tuple[str, list[CandidateDemoVideo]]:
                     check_cancel_signal(effective_cancel, "Exercise curation cancelled by user.")
-                    q = f"{req.name} {req.body_area} rehab exercise".strip()
+                    q = " ".join(
+                        filter(None, (req.name, req.equipment, req.body_area, "rehab exercise"))
+                    )
                     res = active_yt.search_videos(
                         q,
                         preferred_channels=list(_DEFAULT_PREFERRED_CHANNELS),
                         trusted_only=False,
                         max_results=4,
                     )
-                    return req.name.lower(), extract_search_candidates(res)
+                    return req.request_id, extract_search_candidates(res)
 
                 futures: dict[Future[tuple[str, list[CandidateDemoVideo]]], str] = {}
                 executor = ThreadPoolExecutor(max_workers=4)
@@ -302,7 +313,7 @@ def run_exercise_curator(
                             )
                             continue
                         searched_count += 1
-                        bucket = candidates_by_name.setdefault(key, [])
+                        bucket = candidates_by_id.setdefault(key, [])
                         seen_urls = {c.url for c in bucket}
                         for cand in found_cands:
                             if cand.url not in seen_urls:
@@ -315,7 +326,7 @@ def run_exercise_curator(
                 {
                     "searched": searched_count,
                     "youtube_skipped": youtube_skipped,
-                    "candidate_urls": sum(len(v) for v in candidates_by_name.values()),
+                    "candidate_urls": sum(len(v) for v in candidates_by_id.values()),
                 }
             )
 
@@ -335,14 +346,15 @@ def run_exercise_curator(
             "curate_cards",
             {
                 "exercises": [r.name for r in to_curate],
-                "allowed_citations": len({c for refs in citations_by_name.values() for c in refs}),
+                "allowed_citations": len({c for refs in citations_by_id.values() for c in refs}),
             },
         ) as st:
+            scope_candidates(to_curate, existing_by_id, candidates_by_id)
             prompt = build_curator_prompt(
                 requests=to_curate,
-                existing_cards=existing_by_name,
-                candidates_by_name=candidates_by_name,
-                citations_by_name=citations_by_name,
+                existing_cards=existing_by_id,
+                candidates_by_id=candidates_by_id,
+                citations_by_id=citations_by_id,
                 clinical_context=clinical_context,
             )
             drafts: list[CuratedCardDraft] = []
@@ -356,7 +368,7 @@ def run_exercise_curator(
                     )
                 )
                 emitter.record_usage(resp.usage)
-                drafts = parse_curator_output(resp.text)
+                drafts = parse_curator_output(resp.text, warnings)
             except OperationCancelledError:
                 raise
             except Exception as exc:
@@ -366,58 +378,27 @@ def run_exercise_curator(
                     "no new cards were saved for this batch."
                 )
 
-            req_by_name = {r.name.lower(): r for r in to_curate}
+            req_by_id = {r.request_id: r for r in to_curate}
             for draft in drafts:
-                key = draft.name.lower()
-                req = req_by_name.pop(key, None)
+                key = draft.request_id
+                req = req_by_id.pop(key, None)
                 if req is None:
-                    warnings.append(f"Ignored unexpected or duplicate exercise: {draft.name}")
+                    warnings.append(f"Ignored unexpected request_id {key}.")
                     continue
-                existing = existing_by_name.get(key)
+                existing = existing_by_id.get(key)
                 action = "updated" if existing is not None else "created"
-                allowed_urls = {candidate.url for candidate in candidates_by_name[key][:8]}
-                if existing:
-                    allowed_urls.update(video["url"] for video in existing["demo_videos"])
-                filtered_videos = [url for url in draft.demo_videos if url in allowed_urls][:2]
-                filtered_cites = [c for c in draft.cited_sources if c in citations_by_name[key]]
-                if existing:
-                    filtered_videos = list(
-                        dict.fromkeys(
-                            [*(v["url"] for v in existing["demo_videos"]), *filtered_videos]
-                        )
-                    )
-                    filtered_cites = list(
-                        dict.fromkeys([*linked_citations(existing), *filtered_cites])
-                    )
-                # Storage derives new slugs from the requested name unless explicitly supplied.
-                slug = existing["slug"] if existing else req.slug
                 try:
-                    saved = db.upsert_exercise_card(
-                        name=existing["name"] if existing else req.canonical_name or draft.name,
-                        body_area=draft.body_area,
-                        why_it_helps=draft.why_it_helps,
-                        cues=list(draft.cues),
-                        slug=slug,
-                        aliases=list(draft.aliases) or None,
-                        target_tissues=draft.target_tissues,
-                        movement_pattern=draft.movement_pattern,
-                        equipment=(existing["equipment"] if existing else "")
-                        or req.equipment
-                        or draft.equipment,
-                        regressions=list(draft.regressions) or None,
-                        progressions=list(draft.progressions) or None,
-                        precautions=draft.precautions,
-                        demo_videos=filtered_videos or None,
-                        cited_sources=filtered_cites or None,
+                    saved = save_draft(
+                        db, req, draft, existing, candidates_by_id[key], citations_by_id[key]
                     )
                 except ValueError as exc:
-                    warnings.append(f"Could not save exercise '{draft.name}': {exc}")
+                    warnings.append(f"Could not save {key} '{req.name}': {exc}")
                     continue
-                saved_receipts.append(_compact_card_receipt(saved, action=action))
+                saved_receipts.append(_compact_card_receipt(saved, request_id=key, action=action))
                 curated_count += 1
 
-            for missing in req_by_name.values():
-                warnings.append(f"Curator omitted exercise: {missing.name}")
+            for missing in req_by_id.values():
+                warnings.append(f"No unique valid draft for {missing.request_id} ({missing.name}).")
             st.result_preview = json.dumps({"saved": curated_count, "reused": len(reused_receipts)})
 
         payload: dict[str, object] = {

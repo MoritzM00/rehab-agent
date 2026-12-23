@@ -36,6 +36,7 @@ class ExercisesAccess:
         precautions: str | None = None,
         demo_videos: list[str] | None = None,
         cited_sources: list[str] | None = None,
+        expected_revision: int | None = None,
     ) -> ExerciseCardRecord:
         """Create or update a patient-agnostic Exercise Card with strict source verification."""
         with self.db._connect(immediate=True) as conn:
@@ -55,6 +56,7 @@ class ExercisesAccess:
                 precautions=precautions,
                 demo_videos=demo_videos,
                 cited_sources=cited_sources,
+                expected_revision=expected_revision,
             )
 
     def get_card(self, slug_or_name: str) -> ExerciseCardRecord | None:

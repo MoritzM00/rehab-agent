@@ -6,7 +6,7 @@ The curator checks evidence and equipment before reusing a card. [PR #51](https:
 
 ## Reuse contract
 
-Implemented in tools/curator/reuse.py. Requests resolve aliases and compare canonical evidence, timestamps and equipment sets. Commas and semicolons separate equipment requirements. A changed set gets a deterministic variant slug. A missing equipment description can be filled during refresh. Existing links survive partial updates. Use distinct names for variants within a single batch until request IDs land.
+Implemented in tools/curator/reuse.py. Requests resolve aliases and compare canonical evidence, timestamps and equipment sets. Commas and semicolons separate equipment requirements. A changed set gets a deterministic variant slug. A missing equipment description can be filled during refresh. Existing links survive partial updates. Same-name variants can specify distinct equipment or slugs.
 
 ~~~python
 def assess_reuse(request: ExerciseRequest, card: ExerciseCardRecord) -> ReuseDecision: ...
@@ -25,13 +25,9 @@ Evaluate completeness of cues, relevant precautions, progressions, regressions a
 
 ## Batch and storage
 
-Assign stable request IDs before parallel retrieval. Give the model per-item candidates and require each ID exactly once. Example output
+Implemented in [#103](https://github.com/MoritzM00/rehab-agent/issues/103). Each input gets a positional ID (r1, r2, …) before retrieval. The prompt, candidates, model output and receipts use these IDs. Missing, duplicate, unexpected and mismatched responses generate warnings. The curator excludes ambiguous search hits unless explicitly supplied or already linked. It checks exact demo URLs including timestamps, and rejects unapproved inline citations. New cards retain only allowed references. Invalid references on refresh leave the prior card intact.
 
-~~~json
-{"request_id":"r2","action":"refresh","reasons":["new_verified_source"],"expected_revision":4}
-~~~
-
-Match by ID, validate paper and timestamp membership and report omissions, duplicates and unexpected items. Permit shared candidates only when explicitly supplied. Check new slug uniqueness and expected revision inside the write transaction in storage/repos/exercise.py. Preserve links during partial refresh unless an explicit reviewed change removes one. On failure retain the last complete card and report stale status.
+Curator writes check the original revision inside the SQLite write transaction. Revision zero requires a free slug. Guarded writes append links, preserving existing papers and videos on partial refresh. A stale write reports a warning and cannot replace another writer’s card. The ordinary storage API still allows intentional replacement. Historical plans retain their rendered Markdown.
 
 ## Later relationships
 

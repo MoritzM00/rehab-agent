@@ -18,6 +18,7 @@ class ExerciseRequest:
 
     name: str
     body_area: str
+    request_id: str = ""
     slug: str | None = None
     canonical_name: str | None = None
     equipment: str | None = None
@@ -46,6 +47,7 @@ class CuratedCardDraft:
     body_area: str
     why_it_helps: str
     cues: tuple[str, ...]
+    request_id: str
     aliases: tuple[str, ...] = ()
     target_tissues: str | None = None
     movement_pattern: str | None = None
@@ -67,11 +69,13 @@ Your sole job is to create or update concise, reusable, **patient-agnostic** Exe
 3. **Exact demo relevance:** Only attach a video/chapter URL if its title, chapter title, or description clearly demonstrates THAT specific exercise. Prefer exact chapter URLs (`&t=...s`) over root video URLs when a matching chapter exists, and prefer trusted PT channels when equally relevant. If no candidate clearly matches the exercise, return `"demo_videos": []` — never force an unrelated clip or generic multi-exercise chapter.
 4. **Strict citation grounding:** ONLY include `cited_sources` from the `Allowed verified citations` list (assigning each citation only where relevant to that exercise's loading/rehab role).
 5. **Plain Markdown / Unicode:** Never use LaTeX math (`$...$`). Keep cues crisp (2–4 cues, 1 sentence each).
-6. **Output ONLY valid JSON** matching this exact schema (no prose outside JSON):
+6. Return every request_id exactly once, even when names repeat. Keep citations and URLs out of prose.
+7. **Output ONLY valid JSON** matching this exact schema (no prose outside JSON):
 ```json
 {
   "cards": [
     {
+      "request_id": "r1",
       "name": "Exact requested exercise name",
       "body_area": "knee",
       "aliases": ["alias 1", "alias 2"],
@@ -96,8 +100,8 @@ def build_curator_prompt(
     *,
     requests: Sequence[ExerciseRequest],
     existing_cards: Mapping[str, ExerciseCardRecord],
-    candidates_by_name: Mapping[str, Sequence[CandidateDemoVideo]],
-    citations_by_name: Mapping[str, Sequence[str]],
+    candidates_by_id: Mapping[str, Sequence[CandidateDemoVideo]],
+    citations_by_id: Mapping[str, Sequence[str]],
     clinical_context: str = "",
 ) -> str:
     """Build a compact user prompt for single-pass Exercise Card curation."""
@@ -108,6 +112,7 @@ def build_curator_prompt(
     lines.append("\n## Requested Exercises")
     for idx, req in enumerate(requests, start=1):
         lines.append(f"\n### {idx}. {req.name}")
+        lines.append(f"- request_id: {req.request_id}")
         lines.append(f"- body_area: {req.body_area}")
         if req.slug:
             lines.append(f"- preferred_slug: {req.slug}")
@@ -115,17 +120,17 @@ def build_curator_prompt(
             lines.append(f"- equipment_hint: {req.equipment}")
         if req.notes:
             lines.append(f"- clinical_notes: {req.notes}")
-        citations = citations_by_name[req.name.lower()]
+        citations = citations_by_id[req.request_id]
         lines.append(f"- Allowed verified citations: {', '.join(citations) or '(none)'}")
 
-        existing = existing_cards.get(req.name.lower())
+        existing = existing_cards.get(req.request_id)
         if existing is not None:
             lines.append(
                 f"- existing_card: slug={existing['slug']!r}, "
                 f"existing_videos={[v['url'] for v in existing.get('demo_videos', [])]}"
             )
 
-        cands = candidates_by_name.get(req.name.lower(), ())
+        cands = candidates_by_id.get(req.request_id, ())
         if cands:
             lines.append(
                 "- Candidate demo videos (choose 0–2 exact URLs only if directly relevant):"
@@ -177,7 +182,7 @@ def _opt_str(raw: object) -> str | None:
     return clean or None
 
 
-def parse_curator_output(raw_text: str) -> list[CuratedCardDraft]:
+def parse_curator_output(raw_text: str, warnings: list[str]) -> list[CuratedCardDraft]:
     """Parse the curator LLM JSON response into validated CuratedCardDraft items."""
     blob = _extract_json_blob(raw_text)
     parsed = json.loads(blob)
@@ -188,9 +193,17 @@ def parse_curator_output(raw_text: str) -> list[CuratedCardDraft]:
         raise ValueError("Curator output missing 'cards' list.")
 
     drafts: list[CuratedCardDraft] = []
+    seen: set[str] = set()
+    duplicates: set[str] = set()
     for item in raw_cards:
-        if not isinstance(item, Mapping):
+        if not isinstance(item, Mapping) or not (key := _opt_str(item.get("request_id"))):
+            warnings.append("Ignored exercise without request_id.")
             continue
+        if key in seen:
+            warnings.append(f"Duplicate request_id {key}.")
+            duplicates.add(key)
+            continue
+        seen.add(key)
         name = _opt_str(item.get("name"))
         body_area = _opt_str(item.get("body_area"))
         why = _opt_str(item.get("why_it_helps"))
@@ -199,6 +212,7 @@ def parse_curator_output(raw_text: str) -> list[CuratedCardDraft]:
             continue
         drafts.append(
             CuratedCardDraft(
+                request_id=key,
                 name=name,
                 body_area=body_area,
                 why_it_helps=why,
@@ -214,4 +228,4 @@ def parse_curator_output(raw_text: str) -> list[CuratedCardDraft]:
                 cited_sources=_coerce_str_tuple(item.get("cited_sources")),
             )
         )
-    return drafts
+    return [draft for draft in drafts if draft.request_id not in duplicates]
