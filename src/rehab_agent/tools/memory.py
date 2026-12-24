@@ -110,6 +110,7 @@ def create_memory_tools(
         equipment: str | None = None,
         status: str | None = None,
         condition_id: int | None = None,
+        replace_equipment: bool = False,
     ) -> str:
         """Save a new doctor-diagnosed condition or update an existing one in local SQLite memory.
 
@@ -123,7 +124,8 @@ def create_memory_tools(
             side: Affected side: "left", "right", "bilateral", or "unspecified" (defaults to "unspecified" on create; preserves existing on update when omitted).
             onset_notes: Duration, triggers, or relevant clinical history (anonymized).
             doctor_precautions: Specific movements, loads, or contraindications advised by the clinician.
-            equipment: Available training equipment (e.g., "resistance bands, dumbbells, gym access").
+            equipment: Comma-separated equipment confirmed by the patient. Updates add to existing equipment.
+            replace_equipment: Set true only for confirmed corrections or removals. Supply the complete remaining list or an empty string to clear it.
             status: Condition status: "active", "monitoring", or "resolved" (defaults to "active" on create; preserves existing on update when omitted).
             condition_id: Optional existing condition ID to update instead of creating a new record.
 
@@ -131,13 +133,14 @@ def create_memory_tools(
             JSON representation of the saved condition record including its ID.
         """
         try:
-            saved = db.upsert_condition(
+            saved = db.clinical.upsert_condition(
                 diagnosis=diagnosis,
                 body_area=body_area,
                 side=side,
                 onset_notes=onset_notes,
                 doctor_precautions=doctor_precautions,
                 equipment=equipment,
+                append_equipment=not replace_equipment,
                 status=status,
                 condition_id=condition_id,
             )

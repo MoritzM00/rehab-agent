@@ -7,7 +7,7 @@ from typing import TypedDict
 from rehab_agent.storage.models import PROTECTIVE_CRITERIA
 from rehab_agent.storage.repos.clinical import list_conditions_in_conn
 from rehab_agent.storage.repos.plan import get_latest_plan_in_conn
-from rehab_agent.utils.equipment import NO_EQUIPMENT_LABELS, equipment_set
+from rehab_agent.utils.equipment import NO_EQUIPMENT_LABELS, equipment_set, missing_equipment
 from rehab_agent.utils.identifiers import extract_citations_from_text
 
 RELATIONSHIPS = ("progression", "regression", "equivalent", "equipment")
@@ -87,7 +87,7 @@ def _traverse(
                 withheld.add("Unknown equipment requirements.")
                 continue
             required -= NO_EQUIPMENT_LABELS
-            if required - available:
+            if missing_equipment(required, available):
                 withheld.add("Required equipment unavailable.")
                 continue
             if row["precautions"].strip():

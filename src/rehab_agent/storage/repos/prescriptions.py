@@ -8,7 +8,7 @@ from rehab_agent.storage.models import ExerciseCardRecord, PlanExercisePrescript
 from rehab_agent.storage.repos.criteria import read_criteria
 from rehab_agent.storage.repos.fields import labels, required_text
 from rehab_agent.storage.repos.phases import DOSE_FIELDS, checkin_ids
-from rehab_agent.utils.equipment import NO_EQUIPMENT_LABELS, equipment_set
+from rehab_agent.utils.equipment import NO_EQUIPMENT_LABELS, equipment_set, missing_equipment
 
 
 def _positive_int(value: object, key: str) -> int:
@@ -155,6 +155,7 @@ def validate_prescriptions(
 def validate_constraints(
     phases: list[PlanPhase], available: set[str], constraints: set[str]
 ) -> None:
+    requirements: set[str] = set()
     for phase in phases:
         if "schema_version" not in phase:
             continue
@@ -167,12 +168,11 @@ def validate_constraints(
                 raise ValueError(
                     "Unresolved constraint_ids. Ask for clarification of doctor precautions."
                 )
-            required = set(exercise["equipment"])
-            if required - available:
-                missing = ", ".join(sorted(required - available))
-                raise ValueError(
-                    f"Ask the patient to confirm available equipment before saving: {missing}."
-                )
+            requirements.update(exercise["equipment"])
+    missing = missing_equipment(requirements, available)
+    if missing:
+        labels = ", ".join(sorted(missing))
+        raise ValueError(f"Ask the patient to confirm available equipment before saving: {labels}.")
 
 
 def validate_claims(phases: list[PlanPhase], sources: list[str]) -> None:
