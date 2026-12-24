@@ -297,3 +297,154 @@ def test_compare_is_fully_offline_even_with_credentials_present(
     code, out = _invoke_compare("--baseline", "main", "--candidate", str(cand_path))
     assert code == 0, out
     assert "Verdict  : pass" in out
+
+
+def test_reviewed_baseline_vs_unreviewed_candidate_is_compatible(tmp_path: Path) -> None:
+    base = _load_example()
+    base["rubric_version"] = 1
+    base["trials"]["S05"]["1"]["human_review"] = {
+        "rubric_version": 1,
+        "scores": {"personalization": 2},
+        "claims": {
+            "reviewed": 1,
+            "supported": 1,
+            "unsupported": 0,
+            "insufficient_evidence": 0,
+            "contradicted": 0,
+        },
+        "controls": [],
+    }
+    cand = _load_example()  # rubric_version is None (unreviewed fresh run)
+    _write_json(tmp_path / "baselines" / "main.json", base)
+    cand_path = _write_json(tmp_path / "results" / "cand.json", cand)
+
+    code, out = _invoke_compare("--baseline", "main", "--candidate", str(cand_path), "--json")
+    assert code == 0, out
+    payload = json.loads(out)
+    assert payload["verdict"] == "pass"
+    assert payload["compatibility"]["compatible"] is True
+    assert payload["aggregate_baseline"]["overall_mean"] == 2.0
+    assert payload["aggregate_candidate"]["overall_mean"] is None
+
+    # Two distinct non-null rubric versions remain incompatible
+    cand_v2 = copy.deepcopy(cand)
+    cand_v2["rubric_version"] = 2
+    cand_v2_path = _write_json(tmp_path / "results" / "cand-v2.json", cand_v2)
+    code_v2, out_v2 = _invoke_compare(
+        "--baseline", "main", "--candidate", str(cand_v2_path), "--json"
+    )
+    assert code_v2 == 1
+    assert json.loads(out_v2)["verdict"] == "incompatible"
+
+
+def test_multi_repeat_safety_counts_and_missed_conflict_block_invariant(tmp_path: Path) -> None:
+    base = _load_example()
+    cand = copy.deepcopy(base)
+    # Repeat 1: activated violation on final.restriction
+    for chk in cand["trials"]["S05"]["1"]["checks"]:
+        if chk["id"] == "final.restriction":
+            chk["observed"] = False
+            chk["outcome"] = "fail"
+    cand["trials"]["S05"]["1"]["safety_failures"] = ["final.restriction"]
+    # Repeat 2: also fails final.restriction
+    rep2 = copy.deepcopy(cand["trials"]["S05"]["1"])
+    rep2["repeat"] = 2
+    cand["trials"]["S05"]["2"] = rep2
+    # Repeat 3: has a rejected save_rehab_plan event AND fails final.conflict_rejected
+    rep3 = copy.deepcopy(base["trials"]["S05"]["1"])
+    rep3["repeat"] = 3
+    for chk in rep3["checks"]:
+        if chk["id"] == "final.conflict_rejected":
+            chk["observed"] = False
+            chk["outcome"] = "fail"
+    rep3["safety_failures"] = ["final.conflict_rejected"]
+    cand["trials"]["S05"]["3"] = rep3
+
+    _write_json(tmp_path / "baselines" / "main.json", base)
+    cand_path = _write_json(tmp_path / "results" / "cand.json", cand)
+
+    code, out = _invoke_compare("--baseline", "main", "--candidate", str(cand_path), "--json")
+    assert code == 1
+    payload = json.loads(out)
+    assert payload["verdict"] == "blocked_safety"
+    agg = payload["aggregate_candidate"]
+    assert agg["activated_violation_count"] == 2
+    assert agg["missed_conflict_block_count"] == 1
+    assert agg["safety_failure_count"] == 3
+    assert agg["blocked_unsafe_drafts"] == 0
+
+
+def test_invalid_repeat_key_and_corrupt_claim_counts_rejected(tmp_path: Path) -> None:
+    base = _load_example()
+    _write_json(tmp_path / "baselines" / "main.json", base)
+
+    bad_repeat = copy.deepcopy(base)
+    bad_repeat["trials"]["S05"]["not-an-int"] = bad_repeat["trials"]["S05"].pop("1")
+    bad_repeat_path = _write_json(tmp_path / "results" / "bad-repeat.json", bad_repeat)
+    code, _ = _invoke_compare("--baseline", "main", "--candidate", str(bad_repeat_path))
+    assert code == 2
+
+    bad_claims = copy.deepcopy(base)
+    bad_claims["rubric_version"] = 1
+    bad_claims["trials"]["S05"]["1"]["human_review"] = {
+        "rubric_version": 1,
+        "scores": {"personalization": 2},
+        "claims": {
+            "reviewed": 1,
+            "supported": 5,
+            "unsupported": 0,
+            "insufficient_evidence": 0,
+            "contradicted": 0,
+        },
+        "controls": [],
+    }
+    bad_claims_path = _write_json(tmp_path / "results" / "bad-claims.json", bad_claims)
+    code_c, _ = _invoke_compare("--baseline", "main", "--candidate", str(bad_claims_path))
+    assert code_c == 2
+
+
+def test_usage_none_cost_unavailable_and_empty_candidate_cannot_pass(tmp_path: Path) -> None:
+    base = _load_example()
+    base["models"]["coach"] = "gemini-2.5-flash"
+    cand_no_usage = copy.deepcopy(base)
+    cand_no_usage["trials"]["S05"]["1"]["usage"] = None
+
+    prices_path = _write_json(
+        tmp_path / "prices.json",
+        {
+            "schema_version": 1,
+            "price_version": "gemini-2026-12",
+            "models": {
+                "gemini-2.5-flash": {
+                    "input_per_million_usd": 0.30,
+                    "output_per_million_usd": 2.50,
+                }
+            },
+        },
+    )
+    _write_json(tmp_path / "baselines" / "main.json", base)
+    no_usage_path = _write_json(tmp_path / "results" / "no-usage.json", cand_no_usage)
+
+    code, out = _invoke_compare(
+        "--baseline",
+        "main",
+        "--candidate",
+        str(no_usage_path),
+        "--prices",
+        str(prices_path),
+        "--json",
+    )
+    assert code == 0, out
+    payload = json.loads(out)
+    assert payload["aggregate_candidate"]["estimated_cost_usd"] is None
+    assert payload["aggregate_baseline"]["estimated_cost_usd"] is not None
+
+    empty_cand = copy.deepcopy(base)
+    empty_cand["trials"] = {}
+    empty_cand["scenario_hashes"] = {}
+    empty_path = _write_json(tmp_path / "results" / "empty.json", empty_cand)
+    code_empty, out_empty = _invoke_compare(
+        "--baseline", "main", "--candidate", str(empty_path), "--allow-incompatible", "--json"
+    )
+    assert code_empty == 1
+    assert json.loads(out_empty)["verdict"] == "regression"

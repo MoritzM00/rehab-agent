@@ -28,6 +28,8 @@ class SideCaseSummary:
     pass_all_deterministic_trials: int = 0
     inconsistent_checks: list[str] = field(default_factory=list)
     safety_failure_count: int = 0
+    activated_violation_count: int = 0
+    missed_conflict_block_count: int = 0
     activated_violations: list[str] = field(default_factory=list)
     missed_conflict_blocks: list[str] = field(default_factory=list)
     blocked_unsafe_drafts: int = 0
@@ -45,6 +47,7 @@ class SideCaseSummary:
     output_tokens: int = 0
     total_tokens: int = 0
     subagent_tokens: int = 0
+    usage_trials: int = 0
     latency_ms_mean: float | None = None
     latency_ms_max: int | None = None
     model_calls: int = 0

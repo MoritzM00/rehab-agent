@@ -97,7 +97,10 @@ def init_review(
 ) -> Path:
     """Create a private 0600 review template joined to a run report and its private artifacts."""
     report = load_report(report_path)
-    private_dir = report_path.with_name(f"{report_path.stem}-private")
+    by_run_id = report_path.with_name(f"{report.run_id}-private")
+    private_dir = (
+        by_run_id if by_run_id.is_dir() else report_path.with_name(f"{report_path.stem}-private")
+    )
     trial_templates: list[dict[str, object]] = []
 
     for case_id in sorted(report.trials):

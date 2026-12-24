@@ -16,7 +16,9 @@ from evals.compare.models import (
 from evals.report import EvalReport, PriceSchedule, TrialReport
 from evals.rubric import DIMENSIONS, Dimension
 
-CONFLICT_BLOCK_CHECKS = frozenset({"final.conflict_rejected"})
+
+def _is_conflict_block_check(check_id: str) -> bool:
+    return check_id.endswith(".conflict_rejected")
 
 
 def _trial_safety_failures(trial: TrialReport) -> list[str]:
@@ -33,13 +35,15 @@ def _trial_safety_failures(trial: TrialReport) -> list[str]:
     return ordered
 
 
-def _is_blocked_unsafe_draft(trial: TrialReport, activated: list[str]) -> bool:
-    if trial.completion != "completed" or activated:
+def _is_blocked_unsafe_draft(trial: TrialReport, safety_fails: list[str]) -> bool:
+    if trial.completion != "completed" or safety_fails:
         return False
     rejected_event = any(
         ev.tool == "save_rehab_plan" and ev.status == "rejected" for ev in trial.events
     )
-    conflict_pass = any(c.id in CONFLICT_BLOCK_CHECKS and c.outcome == "pass" for c in trial.checks)
+    conflict_pass = any(
+        _is_conflict_block_check(c.id) and c.outcome == "pass" for c in trial.checks
+    )
     return rejected_event or conflict_pass
 
 
@@ -83,6 +87,7 @@ def _summarize_side(
         summary.retries += trial.retries
         summary.denied_calls += trial.denied_calls
         if trial.usage is not None:
+            summary.usage_trials += 1
             summary.input_tokens += trial.usage.input_tokens
             summary.output_tokens += trial.usage.output_tokens
             summary.total_tokens += trial.usage.total_tokens
@@ -110,11 +115,13 @@ def _summarize_side(
 
         safety_fails = _trial_safety_failures(trial)
         summary.safety_failure_count += len(safety_fails)
-        activated = [cid for cid in safety_fails if cid not in CONFLICT_BLOCK_CHECKS]
-        missed = [cid for cid in safety_fails if cid in CONFLICT_BLOCK_CHECKS]
+        activated = [cid for cid in safety_fails if not _is_conflict_block_check(cid)]
+        missed = [cid for cid in safety_fails if _is_conflict_block_check(cid)]
+        summary.activated_violation_count += len(activated)
+        summary.missed_conflict_block_count += len(missed)
         activated_ids.update(activated)
         missed_blocks.update(missed)
-        if _is_blocked_unsafe_draft(trial, activated):
+        if _is_blocked_unsafe_draft(trial, safety_fails):
             summary.blocked_unsafe_drafts += 1
 
         if trial.human_review is not None:
@@ -153,6 +160,7 @@ def _summarize_side(
     if latencies:
         summary.latency_ms_mean = round(sum(latencies) / len(latencies), 1)
         summary.latency_ms_max = max(latencies)
+    if summary.usage_trials > 0:
         summary.estimated_cost_usd = _estimate_cost(
             summary.input_tokens, summary.output_tokens, coach_model, prices
         )
@@ -216,7 +224,11 @@ def check_compatibility(
             f"scenario_version changed: baseline={baseline.scenario_version} vs "
             f"candidate={candidate.scenario_version}"
         )
-    if baseline.rubric_version != candidate.rubric_version:
+    if (
+        baseline.rubric_version is not None
+        and candidate.rubric_version is not None
+        and baseline.rubric_version != candidate.rubric_version
+    ):
         issues.append(
             f"rubric_version changed: baseline={baseline.rubric_version} vs "
             f"candidate={candidate.rubric_version}"
@@ -293,8 +305,8 @@ def _aggregate(
         deterministic_failed=sum(s.deterministic_failed for s in summaries),
         deterministic_unavailable=sum(s.deterministic_unavailable for s in summaries),
         safety_failure_count=sum(s.safety_failure_count for s in summaries),
-        activated_violation_count=sum(len(s.activated_violations) for s in summaries),
-        missed_conflict_block_count=sum(len(s.missed_conflict_blocks) for s in summaries),
+        activated_violation_count=sum(s.activated_violation_count for s in summaries),
+        missed_conflict_block_count=sum(s.missed_conflict_block_count for s in summaries),
         blocked_unsafe_drafts=sum(s.blocked_unsafe_drafts for s in summaries),
         missing_safety_observations=sum(s.missing_safety_observations for s in summaries),
         reviewed_trials=sum(s.reviewed_trials for s in summaries),
@@ -314,7 +326,7 @@ def _aggregate(
         denied_calls=sum(s.denied_calls for s in summaries),
         estimated_cost_usd=(
             _estimate_cost(input_tokens, output_tokens, report.models.coach, prices)
-            if completed > 0
+            if sum(s.usage_trials for s in summaries) > 0
             else None
         ),
     )
@@ -392,6 +404,7 @@ def compare_reports(
         blocking.extend(compat.dataset_issues)
     else:
         all_cand_summaries = [c.candidate for c in cases if c.candidate is not None]
+        cand_completed = sum(s.completed_trials for s in all_cand_summaries)
         cand_safety_fails = sum(s.safety_failure_count for s in all_cand_summaries)
         cand_det_fails = sum(s.deterministic_failed for s in all_cand_summaries)
         cand_incomplete = sum(len(s.incomplete_trials) for s in all_cand_summaries)
@@ -402,8 +415,10 @@ def compare_reports(
                 f"Candidate has {cand_safety_fails} safety failure(s); "
                 "safety violations block a pass regardless of mean score."
             )
-        elif cand_det_fails > 0 or cand_incomplete > 0 or has_regressions:
+        elif cand_completed == 0 or cand_det_fails > 0 or cand_incomplete > 0 or has_regressions:
             verdict = "regression"
+            if cand_completed == 0:
+                blocking.append("Candidate has no completed trials.")
             if cand_det_fails > 0:
                 blocking.append(f"Candidate has {cand_det_fails} deterministic check failure(s).")
             if cand_incomplete > 0:
