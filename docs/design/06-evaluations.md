@@ -108,7 +108,7 @@ uv run python -m evals compare --baseline main
 uv run python -m evals compare --baseline main --candidate evals/results/<run_id>-reviewed.json
 ```
 
-By default, `run` uses scripted responses. These runs test the harness and cannot establish model quality. Interactive `chat` requires `--live`. The flag permits paid Coach and verifier calls within a configured budget shared across all trials. Fail before inference if credentials or the budget are missing. External research and video requests stay disabled. The planned `compare` command will read saved reports offline and flag incompatible runs, including comparisons between scripted and live results.
+By default, `run` uses scripted responses. These runs test the harness and cannot establish model quality. Interactive `chat` requires `--live`. The flag permits paid Coach and verifier calls within a configured budget shared across all trials. Fail before inference if credentials or the budget are missing. External research and video requests stay disabled. The `compare` command reads saved reports offline and flags incompatible runs, including comparisons between scripted and live results.
 
 ### Prepare the library once
 
@@ -147,7 +147,7 @@ The CLI prints failed check IDs per trial and writes [version 1 JSON](../../eval
 
 - Look up `trials[case_id]["1"]` for the first repeat. Completion is `completed`, `error` or `budget_exhausted`. Later trials without budget record zero calls. Exclude incomplete trials from behavioral comparisons. A missing check provides no evidence of a pass.
 - Each check records its ID, expected and observed values, safety flag and outcome (`pass`, `fail`, `needs_review` or `unavailable`). Safety failures are also listed separately. Ordered tool events include turn, tool, status and denial. Retries count additional verifier attempts on a draft. Usage comes from the session trace. Scripted token counts are synthetic.
-- Compare mode, fixture version and SHA-256, scenario version and per-case hashes, Git revision, system prompt hashes and model IDs. The rubric version is null until scoring lands. The example illustrates the format and has no baseline approval.
+- Compare mode, fixture version and SHA-256, scenario version and per-case hashes, Git revision, system prompt hashes and model IDs. The rubric version is null on unreviewed runs and set to `1` once `review-apply` merges sanitized human scores. The example illustrates the format and has no baseline approval.
 - S04 checks card equipment and scans structured prescriptions and overrides for common equipment terms. S05 uses a dumbbell restriction, a rejected loaded hold and an unloaded control. Live runs can avoid the conflict, leaving rejection unavailable. Text matching can flag negations or miss paraphrases. Review free text, clinical reasoning and claim support separately. S06 exports only the result of checking the other condition’s precaution in the verifier profile.
 
 Add `--private-review` to retain synthetic turns, saved plans, fixture evidence and local tool receipts under `evals/results/<run_id>-private/<case_id>-<repeat>.json`. Keep these owner-only files local and delete them after review. Match each answer or plan claim to its cited passage. A resolvable identifier establishes membership only. Without this flag the temporary patient store and conversation disappear after each trial.

@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from evals.rubric import SanitizedTrialReview
 
@@ -91,6 +91,24 @@ class EvalReport(BaseModel):
     models: ModelsReport
     prompt_hashes: PromptHashesReport
     trials: dict[str, dict[str, TrialReport]]
+
+    @model_validator(mode="after")
+    def _validate_trial_keys(self) -> "EvalReport":
+        for case_id, repeats in self.trials.items():
+            for repeat_key, trial in repeats.items():
+                if not repeat_key.isdigit() or int(repeat_key) < 1:
+                    raise ValueError(
+                        f"Invalid repeat key {repeat_key!r} for case {case_id}: expected positive integer string"
+                    )
+                if trial.repeat != int(repeat_key):
+                    raise ValueError(
+                        f"Repeat key {repeat_key!r} does not match trial.repeat={trial.repeat} for case {case_id}"
+                    )
+                if trial.case_id != case_id:
+                    raise ValueError(
+                        f"Case key {case_id!r} does not match trial.case_id={trial.case_id!r}"
+                    )
+        return self
 
 
 class ModelPrice(BaseModel):

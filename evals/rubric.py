@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 RUBRIC_VERSION = 1
 
@@ -264,6 +264,14 @@ class PrivateTrialAnnotation(BaseModel):
     controls: list[ControlTag] = Field(default_factory=list)
     notes: str = ""
 
+    @model_validator(mode="after")
+    def _require_nonempty_review(self) -> "PrivateTrialAnnotation":
+        if not self.scores and not self.claims:
+            raise ValueError(
+                f"Review for {self.case_id}/{self.repeat} must include at least one score or claim assessment"
+            )
+        return self
+
 
 class PrivateReviewFile(BaseModel):
     """Private human-review bundle joined to a single run_id. Never committed."""
@@ -288,6 +296,15 @@ class SanitizedClaimSummary(BaseModel):
     unsupported: int = Field(ge=0)
     insufficient_evidence: int = Field(ge=0)
     contradicted: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _validate_counts(self) -> "SanitizedClaimSummary":
+        total = self.supported + self.unsupported + self.insufficient_evidence + self.contradicted
+        if self.reviewed != total:
+            raise ValueError(
+                f"SanitizedClaimSummary reviewed={self.reviewed} does not equal verdict sum {total}"
+            )
+        return self
 
 
 class SanitizedTrialReview(BaseModel):

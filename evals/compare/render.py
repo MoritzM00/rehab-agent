@@ -78,6 +78,10 @@ def format_comparison(result: ComparisonResult) -> str:
                 lines.append(
                     f"    trial #{pair.repeat} NEW safety failures: {', '.join(pair.new_safety_failures)}"
                 )
+            if pair.resolved_safety_failures:
+                lines.append(
+                    f"    trial #{pair.repeat} resolved safety failures: {', '.join(pair.resolved_safety_failures)}"
+                )
 
     if result.aggregate_baseline and result.aggregate_candidate:
         b = result.aggregate_baseline
@@ -124,7 +128,7 @@ def format_comparison(result: ComparisonResult) -> str:
             )
             lines.append(
                 f"  est_cost  : baseline={b_cost} vs candidate={c_cost} "
-                f"(price_version={result.price_version})"
+                f"(price_version={result.price_version}, coach tokens only)"
             )
     else:
         lines.append("")

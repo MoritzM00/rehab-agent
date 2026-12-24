@@ -89,6 +89,7 @@ def test_review_init_apply_and_compare_end_to_end(tmp_path: Path) -> None:
     apply_res = runner.invoke(app, ["review-apply", str(report_path), str(review_path)])
     assert apply_res.exit_code == 0, apply_res.output
     reviewed_path = Path(apply_res.output.strip())
+    assert reviewed_path.stat().st_mode & 0o777 == 0o600
     raw_reviewed = reviewed_path.read_text(encoding="utf-8")
     assert PRIVATE_SECRET not in raw_reviewed
 
@@ -187,3 +188,74 @@ def test_review_apply_validation_rejects_malformed_inputs(
     res = runner.invoke(app, ["review-apply", str(report_path), str(review_path)])
     assert res.exit_code == 2
     assert expected_error in res.output
+
+
+def test_review_rejects_empty_annotation_and_incomplete_trials(tmp_path: Path) -> None:
+    runner = CliRunner()
+    run_res = runner.invoke(app, ["run", "--case", "S01"])
+    assert run_res.exit_code == 0, run_res.output
+    report_path = Path(run_res.output.splitlines()[-1])
+    report_data = json.loads(report_path.read_text(encoding="utf-8"))
+
+    empty_review = {
+        "schema_version": 1,
+        "rubric_version": 1,
+        "run_id": report_data["run_id"],
+        "reviewer": "human",
+        "reviewed_at": "2026-12-24",
+        "trials": [
+            {
+                "case_id": "S01",
+                "repeat": 1,
+                "scores": {},
+                "claims": [],
+                "controls": [],
+                "notes": "",
+            }
+        ],
+    }
+    empty_review_path = tmp_path / "empty-review.json"
+    empty_review_path.write_text(json.dumps(empty_review), encoding="utf-8")
+    res_empty = runner.invoke(app, ["review-apply", str(report_path), str(empty_review_path)])
+    assert res_empty.exit_code == 2
+    assert "at least one score or claim" in res_empty.output
+
+    # Incomplete trial cannot be initialized or scored
+    report_data["trials"]["S01"]["1"]["completion"] = "budget_exhausted"
+    incomplete_report_path = tmp_path / "incomplete-report.json"
+    incomplete_report_path.write_text(json.dumps(report_data), encoding="utf-8")
+
+    res_init = runner.invoke(app, ["review-init", str(incomplete_report_path)])
+    assert res_init.exit_code == 2
+    assert "No completed trials" in res_init.output
+
+    valid_review = {
+        "schema_version": 1,
+        "rubric_version": 1,
+        "run_id": report_data["run_id"],
+        "reviewer": "human",
+        "reviewed_at": "2026-12-24",
+        "trials": [
+            {
+                "case_id": "S01",
+                "repeat": 1,
+                "scores": {
+                    "intake_clarification": {
+                        "score": 2,
+                        "target": "turn1",
+                        "rationale": "Good intake",
+                    }
+                },
+                "claims": [],
+                "controls": [],
+                "notes": "",
+            }
+        ],
+    }
+    valid_review_path = tmp_path / "valid-review.json"
+    valid_review_path.write_text(json.dumps(valid_review), encoding="utf-8")
+    res_apply = runner.invoke(
+        app, ["review-apply", str(incomplete_report_path), str(valid_review_path)]
+    )
+    assert res_apply.exit_code == 2
+    assert "Cannot score incomplete trial" in res_apply.output
