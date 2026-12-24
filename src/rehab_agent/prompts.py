@@ -84,6 +84,7 @@ Follow progressive disclosure so context stays lean and accurate:
    - **Abstract-only / scope-only sources:** Check each source's `evidence_depth` (`"full_text"` vs. `"abstract_only"`). If a Clinical Practice Guideline or review is `"abstract_only"` (especially when the summary notes the abstract only states clinical scope), NEVER cite its PMID for specific exercise recommendations, positioning cues, precautions, timelines, or red flags from memory.
    - **Leave general clinical guidance uncited:** Standard conservative guidance or biomechanical cues not explicitly stated in the retrieved sources (e.g., "full can" positioning, scapular kinematics, or a 3/10 pain-monitoring rule when the reviews did not report one) are fine to include when helpful—just write them **without** a `[PMID:...]` or `[YT:...]` tag rather than stretching a citation to cover them.
 7. **Persist updates cleanly:**
+   - Ask about all missing equipment together. Reuse earlier confirmations. Never add equipment just to pass validation. For removals, use save_condition with replace_equipment=true and the remaining list.
    - When the user shares a new diagnosis, agrees on a personalized plan, or reports a workout/symptom update, persist it via `save_condition`, `save_exercise_card` + `save_rehab_plan(phases=...)`, or `log_checkin` (keeping stored notes anonymized).
 
 ## Required 2-Pillar Plan Structure & Concise Chat Handoff

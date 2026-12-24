@@ -197,3 +197,40 @@ def test_repair_only_dose_changes_generated_text(db: RehabDatabase) -> None:
     assert attempt(2) == "rejected"
     assert attempt(1) == "saved"
     assert len(calls) == 2
+
+
+def test_equipment_confirmation_across_phases(db: RehabDatabase) -> None:
+    save = next(t for t in create_memory_tools(db) if t.tool_name == "save_condition")
+
+    def update(labels: str, *, replace: bool = False) -> str:
+        result = json.loads(
+            save(
+                condition_id=1,
+                diagnosis="Fixture",
+                body_area="test",
+                equipment=labels,
+                replace_equipment=replace,
+            )
+        )
+        return result["condition"]["equipment"]
+
+    update("resistance bands, gym access")
+    phases = [
+        phase(
+            dict(EXERCISE, equipment=["resistance band", "heavy resistance band", "sturdy anchor"])
+        ),
+        dict(phase(dict(EXERCISE, id="e2", equipment=["wall", "sturdy anchor"])), phase_id="p2"),
+    ]
+    prompts: list[str] = []
+    error = submit(db, phases, prompts)
+    assert str(error["error"]).endswith("heavy resistance band, sturdy anchor, wall.")
+    assert not prompts and not db.list_plans()
+    assert update("heavy resistance band; sturdy anchor, wall, Resistance Band") == (
+        "Band, resistance bands, gym access, heavy resistance band, sturdy anchor, wall"
+    )
+    assert submit(db, phases, prompts)["status"] == "saved"
+    assert update("Band, heavy resistance bands, sturdy anchor, wall", replace=True) == (
+        "Band, heavy resistance bands, sturdy anchor, wall"
+    )
+    assert submit(db, phases, prompts)["status"] == "saved"
+    assert update("", replace=True) == ""

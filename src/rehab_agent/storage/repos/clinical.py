@@ -17,6 +17,7 @@ from rehab_agent.storage.models import (
     PlanVersionSummary,
 )
 from rehab_agent.storage.repos.plan import get_latest_plan_in_conn, require_condition
+from rehab_agent.utils.equipment import merge_equipment
 from rehab_agent.utils.time import utc_now
 
 VALID_CONDITION_SIDES: frozenset[str] = frozenset({"left", "right", "bilateral", "unspecified"})
@@ -45,6 +46,7 @@ def upsert_condition_in_conn(
     equipment: str | None = None,
     status: str | None = None,
     condition_id: int | None = None,
+    append_equipment: bool = False,
 ) -> ConditionRecord:
     """Insert a new condition or update an existing one while preserving omitted fields."""
     clean_diagnosis = diagnosis.strip()
@@ -80,9 +82,13 @@ def upsert_condition_in_conn(
             if doctor_precautions is not None and doctor_precautions.strip()
             else str(existing_row["doctor_precautions"])
         )
-        clean_equipment = (
-            equipment.strip() if equipment is not None else str(existing_row["equipment"])
-        )
+        clean_equipment = str(existing_row["equipment"])
+        if equipment is not None:
+            clean_equipment = (
+                merge_equipment(clean_equipment, equipment)
+                if append_equipment
+                else equipment.strip()
+            )
         conn.execute(
             """
             UPDATE conditions

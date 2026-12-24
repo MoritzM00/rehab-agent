@@ -33,6 +33,7 @@ class ClinicalAccess:
         equipment: str | None = None,
         status: str | None = None,
         condition_id: int | None = None,
+        append_equipment: bool = False,
     ) -> ConditionRecord:
         """Insert a new condition or update an existing one by ID."""
         with self.db._connect(immediate=True) as conn:
@@ -44,6 +45,7 @@ class ClinicalAccess:
                 onset_notes=onset_notes,
                 doctor_precautions=doctor_precautions,
                 equipment=equipment,
+                append_equipment=append_equipment,
                 status=status,
                 condition_id=condition_id,
             )

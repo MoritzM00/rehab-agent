@@ -8,7 +8,7 @@ from itertools import combinations
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.models import PlanExercisePrescription, PlanPhase
 from rehab_agent.storage.repos.prescriptions import validate_dose
-from rehab_agent.utils.equipment import NO_EQUIPMENT_LABELS, equipment_set
+from rehab_agent.utils.equipment import NO_EQUIPMENT_LABELS, equipment_set, missing_equipment
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
@@ -99,7 +99,7 @@ def _review_slots(
         fits = [gear for window, gear in windows if window.contains(session.window)]
         if not fits:
             conflicts.append(f"{session.label} outside available time on {session.window.day}.")
-        elif not any(set(session.equipment) <= gear for gear in fits):
+        elif not any(not missing_equipment(set(session.equipment), gear) for gear in fits):
             conflicts.append(f"{session.label} has unavailable equipment on {session.window.day}.")
     for left, right in combinations(sessions, 2):
         a, b = left.window, right.window
@@ -200,7 +200,9 @@ def preview_week(
         condition = item["condition"]
         demands = sorted(equipment_set(condition["body_area"]))
         for key, exercise in exercises.items():
-            missing = set(exercise.get("equipment", [])) - equipment_set(condition["equipment"])
+            missing = missing_equipment(
+                set(exercise.get("equipment", [])), equipment_set(condition["equipment"])
+            )
             if missing:
                 conflicts.append(
                     f"Confirm current equipment for plan {pid} / {key} ({', '.join(sorted(missing))})."
