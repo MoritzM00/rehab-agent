@@ -376,6 +376,8 @@ export function extractToolOutcomes(toolCalls: readonly ToolCallRecord[]): ToolO
         toolName: base,
       };
     } else if (base === "save_rehab_plan") {
+      // The trace preview can be truncated after the leading receipt status.
+      if (/^\s*\{\s*"status"\s*:\s*"needs_clarification"/.test(tc.result_preview ?? "")) continue;
       const condId = readConditionKey(tc);
       const parsedCondId = condId ? Number(condId) : Number.NaN;
       const validCondId =

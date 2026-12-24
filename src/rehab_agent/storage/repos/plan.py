@@ -24,7 +24,11 @@ from rehab_agent.storage.repos.plan_render import (
     render_action_plan_md,
     resolve_and_normalize_phases_in_conn,
 )
-from rehab_agent.storage.repos.prescriptions import validate_claims, validate_prescriptions
+from rehab_agent.storage.repos.prescriptions import (
+    validate_claims,
+    validate_condition_constraints,
+    validate_prescriptions,
+)
 from rehab_agent.storage.repos.video import hydrate_video_base
 from rehab_agent.utils.identifiers import (
     extract_citations_from_text,
@@ -284,6 +288,8 @@ def prepare_plan_for_save_in_conn(
                 stored_sources.append(yt_cite)
 
     validate_claims(normalized_phases, stored_sources)
+    if normalized_phases and normalized_phases[0].get("schema_version") == 2:
+        validate_condition_constraints(conn, condition_id, normalized_phases)
     return PreparedPlan(
         condition_id=condition_id,
         title=clean_title,

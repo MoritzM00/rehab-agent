@@ -208,6 +208,12 @@ def _build_shoulder_impingement_history() -> Messages:
     exchanges.extend(
         [
             _json_exchange(
+                "tu-ask",
+                "save_rehab_plan",
+                plan_input,
+                {"status": "needs_clarification", "clarification_id": "token", "items": "x" * 600},
+            ),
+            _json_exchange(
                 "tu-plan",
                 "save_rehab_plan",
                 plan_input,
@@ -309,6 +315,7 @@ def test_realistic_shoulder_session_compaction_reduction_pairing_and_stubs() -> 
     assert results_by_id["tu-card-1"] == (
         "[compacted] save_exercise_card: saved slug=shoulder-exercise-1 (rev 1)."
     )
+    assert json.loads(results_by_id["tu-ask"])["clarification_id"] == "token"
     assert results_by_id["tu-plan"] == (
         "[compacted] save_rehab_plan: saved plan v1 for condition 1."
     )

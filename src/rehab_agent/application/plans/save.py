@@ -9,10 +9,17 @@ from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.models import PlanRecord
 from rehab_agent.storage.repos.plan import PlanInputs
+from rehab_agent.storage.repos.prescriptions import MissingEquipment
 from rehab_agent.tools.plan_verifier import PlanVerificationResult, run_plan_verification
 from rehab_agent.tools.plan_verifier.repair import PlanRepairs
 from rehab_agent.tools.research.pipeline.llm import StageLLMCallable
 from rehab_agent.tracing import SimpleTraceHook
+
+
+@dataclass(frozen=True)
+class ResumePlan:
+    condition_id: int
+    clarification_id: str
 
 
 @dataclass(frozen=True)
@@ -30,7 +37,7 @@ class SubmissionNotice:
 
 def submit_plan(
     db: RehabDatabase,
-    inputs: PlanInputs,
+    inputs: PlanInputs | ResumePlan,
     *,
     request: PlanRepairs,
     settings: Settings | None,
@@ -39,11 +46,20 @@ def submit_plan(
     retry_draft_id: int | None = None,
 ) -> SavedPlan | SubmissionNotice:
     """Reuse one repair budget per request. Legacy saves are available only before verification starts."""
-    condition_id = inputs["condition_id"]
+    condition_id = inputs.condition_id if isinstance(inputs, ResumePlan) else inputs["condition_id"]
+    clarification_id: str | None = None
     if not isinstance(condition_id, int) or isinstance(condition_id, bool):
         return _error("Provide an integer condition_id.")
     verification: PlanVerificationResult | None = None
     with request.lock:
+        if isinstance(inputs, ResumePlan):
+            clarification_id = inputs.clarification_id
+            if retry_draft_id is not None or (settings is None and stage_llm is None):
+                return _error("Resume requires verification and cannot retry an audit.")
+            stored = db.plans.clarification(condition_id, clarification_id)
+            if stored is None:
+                return _error("Unknown or expired plan clarification.")
+            inputs = stored
         try:
             if settings is None and stage_llm is None:
                 if retry_draft_id is not None:
@@ -66,6 +82,9 @@ def submit_plan(
                 prepared = db.preview_plan_for_save(**inputs, require_verified_sources=True)
                 if retry_draft_id is None:
                     request.validate_revision(prepared, inputs)
+                if clarification_id is not None:
+                    db.plans.claim_clarification(condition_id, clarification_id)
+                    clarification_id = None
                 verification = run_plan_verification(
                     db=db,
                     prepared=prepared,
@@ -99,6 +118,15 @@ def submit_plan(
         except OperationCancelledError:
             request.cancelled = True
             return _error("Plan verification cancelled by user.")
+        except MissingEquipment as exc:
+            return _notice(
+                "needs_clarification",
+                reason="missing_equipment",
+                next_action="ask_patient",
+                condition_id=condition_id,
+                missing_equipment=exc.items,
+                clarification_id=clarification_id or db.plans.hold_for_equipment(inputs),
+            )
         except ValueError as exc:
             return _error(str(exc))
 

@@ -72,8 +72,8 @@ def submit(
             [phase({**EXERCISE, **patch})]
             for patch in (
                 {"claim_ids": ["PMID:1"]},
+                {"equipment": ["bar"], "claim_ids": ["PMID:1"]},
                 {"constraint_ids": ["precautions:2"]},
-                {"equipment": ["bar"]},
                 {"id": ""},
                 {"exercise_slug": "missing"},
                 {"dose": {}},
@@ -223,7 +223,11 @@ def test_equipment_confirmation_across_phases(db: RehabDatabase) -> None:
     ]
     prompts: list[str] = []
     error = submit(db, phases, prompts)
-    assert str(error["error"]).endswith("heavy resistance band, sturdy anchor, wall.")
+    assert error["status"] == "needs_clarification"
+    assert error["reason"] == "missing_equipment"
+    assert error["next_action"] == "ask_patient"
+    assert error["missing_equipment"] == ["heavy resistance band", "sturdy anchor", "wall"]
+    assert "error" not in error
     assert not prompts and not db.list_plans()
     assert update("heavy resistance band; sturdy anchor, wall, Resistance Band") == (
         "Band, resistance bands, gym access, heavy resistance band, sturdy anchor, wall"
@@ -234,3 +238,48 @@ def test_equipment_confirmation_across_phases(db: RehabDatabase) -> None:
     )
     assert submit(db, phases, prompts)["status"] == "saved"
     assert update("", replace=True) == ""
+
+
+def test_resume_after_restart_rechecks_equipment_and_verifies_once(db: RehabDatabase) -> None:
+    prompts: list[str] = []
+    phases = [phase(dict(EXERCISE, equipment=["wall", "mat"]))]
+    receipt = submit(db, phases, prompts)
+    token = receipt["clarification_id"]
+    assert not db.list_plans() and not prompts
+    with db._connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM plan_drafts").fetchone()[0] == 0
+
+    def verify(**kwargs: object) -> str:
+        prompts.append(str(kwargs["user_prompt"]))
+        return PASS
+
+    tools = {t.tool_name: t for t in create_memory_tools(db, stage_llm=verify)}
+    save = tools["save_rehab_plan"]
+    update = tools["save_condition"]
+    assert json.loads(save(condition_id=2, clarification_id=token))["status"] == "error"
+    assert (
+        json.loads(save(condition_id=1, clarification_id=token, title="Edit"))["status"] == "error"
+    )
+    update(condition_id=1, diagnosis="Fixture", body_area="test", equipment="mat")
+    partial = json.loads(save(condition_id=1, clarification_id=token))
+    assert partial["missing_equipment"] == ["wall"]
+    assert partial["clarification_id"] == token
+    assert not prompts
+    update(condition_id=1, diagnosis="Fixture", body_area="test", equipment="wall")
+    assert json.loads(save(condition_id=1, clarification_id=token))["status"] == "saved"
+    plan = db.plans.get_latest(1)
+    assert plan and plan["understanding_md"] == "Context"
+    assert plan["phases"][0]["exercises"][0]["dose"] == DOSE
+    assert json.loads(save(condition_id=1, clarification_id=token))["status"] == "error"
+    assert len(prompts) == len(db.list_plans()) == 1
+
+
+def test_newer_plan_invalidates_clarification(db: RehabDatabase) -> None:
+    prompts: list[str] = []
+    assert submit(db, [phase(EXERCISE)], prompts)["status"] == "saved"
+    receipt = submit(db, [phase(dict(EXERCISE, equipment=["wall"]))], prompts)
+    assert len(db.list_plans()) == len(prompts) == 1
+    assert submit(db, [phase(EXERCISE)], prompts)["status"] == "saved"
+    with db._connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM plan_clarifications").fetchone()[0] == 0
+    assert receipt["status"] == "needs_clarification"

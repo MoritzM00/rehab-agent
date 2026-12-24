@@ -30,7 +30,7 @@ def create_memory_tools(
     """Build Strands @tool functions bound to the given local RehabDatabase."""
 
     # The tools package re-exports this factory while the workflow imports the verifier.
-    from rehab_agent.application.plans.save import SubmissionNotice, submit_plan
+    from rehab_agent.application.plans.save import ResumePlan, SubmissionNotice, submit_plan
 
     request = repairs or PlanRepairs()
 
@@ -151,12 +151,13 @@ def create_memory_tools(
     @tool
     def save_rehab_plan(
         condition_id: int,
-        title: str,
-        understanding_md: str,
+        title: str | None = None,
+        understanding_md: str | None = None,
         action_plan_md: str = "",
         phases: list[dict[str, object]] | None = None,
         cited_sources: list[str] | None = None,
         retry_draft_id: int | None = None,
+        clarification_id: str | None = None,
     ) -> str:
         """Save a versioned, personalized 2-pillar rehab plan for a stored condition.
 
@@ -195,6 +196,7 @@ def create_memory_tools(
                 for the target condition. Never infer clearance or advance based on a date alone.
                 For revisions, preserve each prescription id. Optionally add rationale and
                 checkin_ids (integer IDs from this condition) to individual prescriptions.
+            clarification_id: After needs_clarification, ask about all missing items and record confirmed equipment via save_condition. Resume with only condition_id and clarification_id. For changes, submit the full revised plan instead.
             retry_draft_id: Use the draft_id from a pending receipt only when retrying unchanged inputs.
             cited_sources: Optional list of verified PMIDs, DOIs, and/or YouTube IDs/URLs already fetched via tools (e.g., ["PMID:32456789", "YT:abc12345678"]). Papers and videos linked on referenced Exercise Cards are merged automatically.
 
@@ -208,14 +210,29 @@ def create_memory_tools(
             An outage returns pending with draft_id. Replaying a completed retry returns
             already_activated with the original plan ID and its current state.
         """
-        inputs: PlanInputs = {
-            "condition_id": condition_id,
-            "title": title,
-            "understanding_md": understanding_md,
-            "action_plan_md": action_plan_md,
-            "phases": phases,
-            "cited_sources": cited_sources,
-        }
+        if clarification_id is not None:
+            if (
+                title is not None
+                or understanding_md is not None
+                or action_plan_md
+                or phases is not None
+                or cited_sources is not None
+                or retry_draft_id is not None
+            ):
+                return tool_error("Resume with only condition_id and clarification_id.")
+            inputs: PlanInputs | ResumePlan = ResumePlan(condition_id, clarification_id)
+        else:
+            if title is None or understanding_md is None:
+                return tool_error("Provide title and understanding_md for a new plan.")
+            proposal: PlanInputs = {
+                "condition_id": condition_id,
+                "title": title,
+                "understanding_md": understanding_md,
+                "action_plan_md": action_plan_md,
+                "phases": phases,
+                "cited_sources": cited_sources,
+            }
+            inputs = proposal
         result = submit_plan(
             db,
             inputs,
