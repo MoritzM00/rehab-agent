@@ -4,6 +4,12 @@
 
 The save tool records each verification attempt and only activates a reviewed draft after a passing audit and a fresh input comparison. Issues #55 and #56 implement the lifecycle, frozen snapshot activation and concurrent replay.
 
+## Equipment clarification before verification
+
+For structured plans with missing equipment, `save_rehab_plan` returns `status=needs_clarification`, `reason=missing_equipment`, `next_action=ask_patient`, the full `missing_equipment` list, `condition_id` and `clarification_id`. No verifier call, audit or plan activation occurs. The previous plan stays current.
+
+Ask about all missing items together and record only confirmed equipment with `save_condition`. Resume with just `condition_id` and `clarification_id`. The tool reloads the original inputs, checks current cards, citations and constraints, and sends the proposal through normal verification. Partial answers return the remaining items. If the patient lacks an item, submit a revised plan instead. See the [retention and replay rules](../decisions/001-plan-lifecycle.md#equipment-confirmation-before-audit).
+
 ## Context and contract
 
 Implemented in get_patient_snapshot and the verifier prompt builder. A deferred read transaction loads the relevant PatientSnapshotItem records before inference. The prompt includes each latest plan ID, version and rendered actions (including legacy text), plus check-in IDs and timestamps. General overview reads remain lean.

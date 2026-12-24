@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from rehab_agent.storage.models import (
     PlanRecord,
 )
 from rehab_agent.storage.repos import plan as plan_repo
-from rehab_agent.storage.repos.plan import PreparedPlan
+from rehab_agent.storage.repos.plan import PlanInputs, PreparedPlan
 from rehab_agent.storage.repos.revisions import PlanComparison, diff_plans
 
 if TYPE_CHECKING:
@@ -20,6 +22,36 @@ if TYPE_CHECKING:
 @dataclass(frozen=True)
 class PlansAccess:
     db: RehabDatabase
+
+    def hold_for_equipment(self, inputs: PlanInputs) -> str:
+        """Keep only the latest unverified proposal for this condition."""
+        token = uuid4().hex
+        with self.db._connect(immediate=True) as conn:
+            conn.execute(
+                """INSERT INTO plan_clarifications (condition_id, token, inputs_json)
+                   VALUES (?, ?, ?) ON CONFLICT(condition_id) DO UPDATE SET
+                   token=excluded.token, inputs_json=excluded.inputs_json""",
+                (inputs["condition_id"], token, json.dumps(inputs)),
+            )
+        return token
+
+    def clarification(self, condition_id: int, token: str) -> PlanInputs | None:
+        with self.db._connect() as conn:
+            row = conn.execute(
+                "SELECT inputs_json FROM plan_clarifications WHERE condition_id=? AND token=?",
+                (condition_id, token),
+            ).fetchone()
+        return json.loads(row["inputs_json"]) if row else None
+
+    def claim_clarification(self, condition_id: int, token: str) -> None:
+        """Allow only one concurrent resume to proceed to verification."""
+        with self.db._connect(immediate=True) as conn:
+            deleted = conn.execute(
+                "DELETE FROM plan_clarifications WHERE condition_id=? AND token=?",
+                (condition_id, token),
+            )
+            if not deleted.rowcount:
+                raise ValueError("Unknown or expired plan clarification.")
 
     def preview(
         self,

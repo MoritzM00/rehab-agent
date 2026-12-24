@@ -244,6 +244,8 @@ def _format_tool_result_stub(
         return f"{COMPACTED_PREFIX}save_exercise_card: saved slug={_clip(slug)} (rev {rev_label})."
 
     if tool_name == "save_rehab_plan":
+        if payload and payload.get("status") == "needs_clarification":
+            return result_text
         plan_obj = _nested_mapping(payload, "plan")
         version = plan_obj.get("version") if plan_obj else None
         version_label = version if _safe_int(version) is not None else "?"

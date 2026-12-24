@@ -21,6 +21,7 @@ from rehab_agent.storage.schema import (
     SCHEMA_V10_STATEMENTS,
     SCHEMA_V11_STATEMENTS,
     SCHEMA_V12_STATEMENTS,
+    SCHEMA_V13_STATEMENTS,
     SCHEMA_VERSION,
     split_sql_statements,
 )
@@ -201,6 +202,11 @@ def migrate_schema(conn: sqlite3.Connection, *, kb_dir: Path | None = None) -> N
         _execute_statements(conn, SCHEMA_V12_STATEMENTS)
         conn.execute("PRAGMA user_version = 12;")
         current_version = 12
+
+    if current_version < 13:
+        _execute_statements(conn, SCHEMA_V13_STATEMENTS)
+        conn.execute("PRAGMA user_version = 13;")
+        current_version = 13
 
     if current_version > SCHEMA_VERSION:
         raise RuntimeError(

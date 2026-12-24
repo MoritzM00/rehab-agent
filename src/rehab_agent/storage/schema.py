@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS conditions (
@@ -347,4 +347,22 @@ SCHEMA_V12_STATEMENTS = (
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_exercise_edges_target ON exercise_edges(target_slug)",
+)
+
+
+SCHEMA_V13_STATEMENTS = (
+    """
+    CREATE TABLE IF NOT EXISTS plan_clarifications (
+        condition_id INTEGER PRIMARY KEY REFERENCES conditions(id) ON DELETE CASCADE,
+        token TEXT NOT NULL UNIQUE,
+        inputs_json TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS clear_plan_clarification
+    AFTER INSERT ON plans
+    BEGIN
+        DELETE FROM plan_clarifications WHERE condition_id = NEW.condition_id;
+    END
+    """,
 )

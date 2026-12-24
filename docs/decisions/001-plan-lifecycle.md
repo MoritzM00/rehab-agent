@@ -21,3 +21,9 @@ Fixed positions identify sections within a repair sequence. This avoids assignin
 ## Submission boundary (#88)
 
 `application.plans.save.submit_plan` owns the request lock, revision checks, verification and activation. Direct callers pass a single `PlanRepairs` instance for the entire request, including retries. The memory tool supplies that state and formats the result as compact JSON. This keeps other interfaces from having to build a Strands tool or parse its receipt to use the same safeguards. Storage continues to enforce freshness inside the activation transaction.
+
+## Equipment confirmation before audit
+
+Keep one unverified proposal per condition in `plan_clarifications`. Conversation compaction can discard large tool inputs, and a pending audit requires identical patient context. Confirming equipment changes that context. Storing the caller's inputs separately lets the Coach resume after a restart without creating an audit or exposing an inactive plan in history.
+
+A fresh clarification replaces the previous one for that condition. A plan insert clears it in the same transaction, and deleting the condition cascades to it. Partial answers retain the token. Once preview and revision checks succeed, a conditional delete claims the token before inference so competing resumes cannot both start verification. After that point, the usual verification lifecycle applies, including the separate pending receipt for an outage. A crash after claiming and before freezing requires a fresh submission.

@@ -122,9 +122,6 @@ def validate_prescriptions(
     phases: list[PlanPhase],
     cards: dict[str, ExerciseCardRecord],
 ) -> None:
-    constraints = precaution_ids(conn, condition_id)
-    row = conn.execute("SELECT equipment FROM conditions WHERE id=?", (condition_id,)).fetchone()
-    available = equipment_set(row["equipment"])
     phase_ids: set[str] = set()
     ids: set[str] = set()
     for phase in phases:
@@ -149,7 +146,23 @@ def validate_prescriptions(
             )
             required -= NO_EQUIPMENT_LABELS
             exercise["equipment"] = sorted(required)
-    validate_constraints(phases, available, constraints)
+
+
+def validate_condition_constraints(
+    conn: sqlite3.Connection, condition_id: int, phases: list[PlanPhase]
+) -> None:
+    row = conn.execute("SELECT equipment FROM conditions WHERE id=?", (condition_id,)).fetchone()
+    validate_constraints(
+        phases, equipment_set(row["equipment"]), precaution_ids(conn, condition_id)
+    )
+
+
+class MissingEquipment(ValueError):
+    def __init__(self, missing: set[str]) -> None:
+        self.items = sorted(missing)
+        super().__init__(
+            f"Ask the patient to confirm available equipment before saving: {', '.join(self.items)}."
+        )
 
 
 def validate_constraints(
@@ -171,8 +184,7 @@ def validate_constraints(
             requirements.update(exercise["equipment"])
     missing = missing_equipment(requirements, available)
     if missing:
-        labels = ", ".join(sorted(missing))
-        raise ValueError(f"Ask the patient to confirm available equipment before saving: {labels}.")
+        raise MissingEquipment(missing)
 
 
 def validate_claims(phases: list[PlanPhase], sources: list[str]) -> None:
