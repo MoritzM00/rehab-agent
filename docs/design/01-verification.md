@@ -8,7 +8,7 @@ The save tool records each verification attempt and only activates a reviewed dr
 
 For structured plans with missing equipment, `save_rehab_plan` returns `status=needs_clarification`, `reason=missing_equipment`, `next_action=ask_patient`, the full `missing_equipment` list, `condition_id` and `clarification_id`. No verifier call, audit or plan activation occurs. The previous plan stays current.
 
-Ask about all missing items together and record only confirmed equipment with `save_condition`. Resume with just `condition_id` and `clarification_id`. The tool reloads the original inputs, checks current cards, citations and constraints, and sends the proposal through normal verification. Partial answers return the remaining items. If the patient lacks an item, submit a revised plan instead. See the [retention and replay rules](../decisions/001-plan-lifecycle.md#equipment-confirmation-before-audit).
+Ask about all missing items together and record only confirmed equipment with `save_condition`. Resume with just `condition_id` and `clarification_id`. The tool reloads the original inputs, checks current cards, citations and constraints, and sends the proposal through normal verification. Partial answers return the remaining items. An audit retry with missing equipment fails as stale and leaves any outstanding clarification intact. If the patient lacks an item, submit a revised plan instead. See the [retention and replay rules](../decisions/001-plan-lifecycle.md#equipment-confirmation-before-audit).
 
 ## Context and contract
 

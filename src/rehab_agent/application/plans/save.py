@@ -8,6 +8,7 @@ from rehab_agent.clients.http import OperationCancelledError, check_cancel_signa
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
 from rehab_agent.storage.models import PlanRecord
+from rehab_agent.storage.repos.audit import STALE_VERIFICATION_INPUTS
 from rehab_agent.storage.repos.plan import PlanInputs
 from rehab_agent.storage.repos.prescriptions import MissingEquipment
 from rehab_agent.tools.plan_verifier import PlanVerificationResult, run_plan_verification
@@ -119,6 +120,8 @@ def submit_plan(
             request.cancelled = True
             return _error("Plan verification cancelled by user.")
         except MissingEquipment as exc:
+            if retry_draft_id is not None:
+                return _error(STALE_VERIFICATION_INPUTS)
             return _notice(
                 "needs_clarification",
                 reason="missing_equipment",

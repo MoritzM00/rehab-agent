@@ -283,3 +283,29 @@ def test_newer_plan_invalidates_clarification(db: RehabDatabase) -> None:
     with db._connect() as conn:
         assert conn.execute("SELECT COUNT(*) FROM plan_clarifications").fetchone()[0] == 0
     assert receipt["status"] == "needs_clarification"
+
+
+def test_stale_audit_retry_preserves_equipment_clarification(db: RehabDatabase) -> None:
+    def unavailable(**kwargs: object) -> str:
+        raise RuntimeError("Service unavailable")
+
+    save = next(
+        t
+        for t in create_memory_tools(db, stage_llm=unavailable)
+        if t.tool_name == "save_rehab_plan"
+    )
+    inputs = dict(
+        condition_id=1, title="Original", understanding_md="Context", phases=[phase(EXERCISE)]
+    )
+    pending = json.loads(save(**inputs))
+    assert pending["status"] == "pending"
+    db.upsert_condition(condition_id=1, diagnosis="Fixture", body_area="test", equipment="mat")
+    prompts: list[str] = []
+    held = submit(db, [phase(dict(EXERCISE, equipment=["wall"]))], prompts)
+    retry = json.loads(save(**inputs, retry_draft_id=pending["draft_id"]))
+    assert retry["status"] == "error"
+    assert "without retry_draft_id" in retry["error"]
+    resumed = json.loads(save(condition_id=1, clarification_id=held["clarification_id"]))
+    assert resumed["missing_equipment"] == ["band", "wall"]
+    assert resumed["clarification_id"] == held["clarification_id"]
+    assert not db.list_plans()
