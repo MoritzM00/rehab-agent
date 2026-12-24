@@ -3,11 +3,21 @@
 import json
 import os
 from pathlib import Path
+from typing import Annotated
 
 import typer
 from strands.models import Model
 
+from evals.compare import (
+    compare_reports,
+    format_comparison,
+    resolve_baseline,
+    resolve_latest_report,
+)
+from evals.report import load_price_schedule, load_report
 from evals.research import run_benchmark
+from evals.review import apply_review, init_review
+from evals.rubric import format_rubric
 from evals.runner import run_cases
 from evals.scenarios import select
 from evals.session import Budget, BudgetExhausted, Session, conversation, live_models
@@ -125,6 +135,96 @@ def run(
         typer.echo(f"Private review directory {path.with_suffix('')}-private")
     typer.echo(path)
     if any(t.completion != "completed" or t.failures for t in trials):
+        raise typer.Exit(1)
+
+
+@app.command()
+def rubric() -> None:
+    """Display the versioned 0/1/2 semantic rubric and claim-grounding verdicts."""
+    typer.echo(format_rubric())
+
+
+@app.command("review-init")
+def review_init_cmd(
+    report: Path,
+    output: Path | None = None,
+    reviewer: str = "human",
+) -> None:
+    """Create a private 0600 human-review template from a run report and private artifacts."""
+    try:
+        dest = init_review(report, output_path=output, reviewer=reviewer)
+    except (FileNotFoundError, ValueError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(dest)
+
+
+@app.command("review-apply")
+def review_apply_cmd(
+    report: Path,
+    review: Path,
+    output: Path | None = None,
+) -> None:
+    """Validate private human scores and export a sanitized report without free-text notes."""
+    try:
+        dest, _ = apply_review(report, review, output_path=output)
+    except (FileNotFoundError, ValueError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(dest)
+
+
+@app.command()
+def compare(
+    baseline: Annotated[
+        str, typer.Option("--baseline", help="Reviewed snapshot name in evals/baselines/.")
+    ],
+    candidate: Annotated[
+        Path | None,
+        typer.Option(
+            "--candidate", help="Explicit candidate report path (defaults to latest local run)."
+        ),
+    ] = None,
+    allow_incompatible: Annotated[
+        bool,
+        typer.Option(
+            "--allow-incompatible",
+            help="Acknowledge fixture/scenario/rubric/coverage changes before aggregating.",
+        ),
+    ] = False,
+    prices: Annotated[
+        Path | None,
+        typer.Option("--prices", help="Optional versioned JSON price schedule for cost estimates."),
+    ] = None,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Emit structured JSON comparison output.")
+    ] = False,
+) -> None:
+    """Compare a local Coach evaluation report against a reviewed baseline completely offline."""
+    try:
+        baseline_path = resolve_baseline(baseline)
+        candidate_path = candidate if candidate is not None else resolve_latest_report()
+        base_report = load_report(baseline_path)
+        cand_report = load_report(candidate_path)
+        price_schedule = load_price_schedule(prices) if prices is not None else None
+    except (FileNotFoundError, ValueError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+
+    result = compare_reports(
+        base_report,
+        cand_report,
+        baseline_path=baseline_path,
+        candidate_path=candidate_path,
+        allow_incompatible=allow_incompatible,
+        prices=price_schedule,
+    )
+    if as_json:
+        typer.echo(json.dumps(result.to_dict(), indent=2))
+    else:
+        typer.echo(format_comparison(result))
+
+    if result.verdict != "pass":
         raise typer.Exit(1)
 
 

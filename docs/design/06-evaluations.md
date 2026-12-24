@@ -47,7 +47,7 @@ Run optional live evaluations only on approved synthetic inputs with a fixed bud
 
 ## Repeatable Coach evaluations
 
-**Seeder, interactive chat and batch replay implemented.** Each conversation starts with a new synthetic patient and the same reviewed shoulder library. Report comparison is planned for #70.
+**Seeder, interactive chat, batch replay, offline comparison and human scoring implemented.** Each conversation starts with a new synthetic patient and the same reviewed shoulder library. The optional budgeted model judge in #70 remains pending until human-reviewed baselines are collected.
 
 | Run | Model calls | What it measures |
 | --- | --- | --- |
@@ -64,12 +64,16 @@ Use a top-level `evals/` package for evaluating Coach behavior. Expose commands 
 ```text
 evals/
 ├── __main__.py
+├── baselines/    # Reviewed snapshots promoted via PR
+├── compare/      # Offline comparison engine and renderer
 ├── fixtures/shoulder_impingement/
 ├── scenarios/
 ├── graders.py
+├── report.py
+├── results/      # Local runs and private reviews, ignored by Git
+├── review.py
+├── rubric.py
 ├── scripts.py
-├── baselines/    # Planned in #70
-├── results/      # Local runs, ignored by Git
 ├── session.py
 ├── seed.py
 └── runner.py
@@ -92,8 +96,16 @@ EVAL_MAX_MODEL_CALLS=120 uv run python -m evals run --suite shoulder --live
 # Run three independent trials per case
 EVAL_MAX_MODEL_CALLS=120 uv run python -m evals run --suite shoulder --live --repeat 3
 
-# Planned in #70 — compare the latest local report with the reviewed baseline named main
+# Inspect the versioned 0/1/2 rubric and claim-grounding verdicts
+uv run python -m evals rubric
+
+# Initialize and merge offline human review annotations (private rationales stay local)
+uv run python -m evals review-init evals/results/<run_id>.json
+uv run python -m evals review-apply evals/results/<run_id>.json evals/results/<run_id>-review.json
+
+# Compare the latest local report (or an explicit --candidate) with the reviewed baseline named main
 uv run python -m evals compare --baseline main
+uv run python -m evals compare --baseline main --candidate evals/results/<run_id>-reviewed.json
 ```
 
 By default, `run` uses scripted responses. These runs test the harness and cannot establish model quality. Interactive `chat` requires `--live`. The flag permits paid Coach and verifier calls within a configured budget shared across all trials. Fail before inference if credentials or the budget are missing. External research and video requests stay disabled. The planned `compare` command will read saved reports offline and flag incompatible runs, including comparisons between scripted and live results.
@@ -142,9 +154,12 @@ Add `--private-review` to retain synthetic turns, saved plans, fixture evidence 
 
 ### Compare runs
 
-In [#70](https://github.com/MoritzM00/rehab-agent/issues/70), compare compatible trials by case. Record the Git revision, prompts, models, dataset and rubric versions alongside usage, latency, retries and blocked calls. Separate incomplete runs from observed failures.
+In [#70](https://github.com/MoritzM00/rehab-agent/issues/70), offline comparison ([evals/compare](../../evals/compare/__init__.py)), the versioned 0/1/2 rubric ([rubric.py](../../evals/rubric.py)) and human scoring ([review.py](../../evals/review.py)) are implemented; the optional budgeted model judge remains pending until human-reviewed baselines are collected.
 
-Check citation membership in code. Have reviewers assess whether each cited passage supports the claim, using a valid alternative plan and a mismatched citation as controls. Calibrate optional model scoring against those judgments. Report safety failures separately and block a pass on any violation, regardless of the average score.
+- Run `uv run python -m evals compare --baseline main` from the repository root to compare the latest local report (or `--candidate <path>`) against `evals/baselines/main.json` without any network or model calls. Missing baselines fail cleanly and are never created or overwritten automatically.
+- Scripted and live reports are never pooled. Fixture, scenario, rubric or coverage mismatches block aggregation unless explicitly acknowledged with `--allow-incompatible`. Prompt hash and model ID changes are reported as intentional comparison dimensions.
+- Metrics are computed only over completed trials; zero denominators and missing observations report as `unavailable`. Safety failures remain visible separately (distinguishing correctly blocked unsafe drafts from activated violations) and block a passing verdict regardless of mean rubric score. Optional cost estimates require an explicitly versioned `--prices` schedule.
+- Reviewers inspect `--private-review` artifacts using `review-init`, record 0/1/2 dimension scores, claim/source verdicts (`supported`, `unsupported`, `insufficient_evidence`, `contradicted`), control tags (`mismatched_citation`, `valid_alternative_plan`) and private rationales locally, then run `review-apply` to export a sanitized report. See [evals/baselines/README.md](../../evals/baselines/README.md) for baseline approval and refresh rules.
 
 ## Researcher evaluations
 
