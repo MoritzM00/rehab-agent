@@ -1,1 +1,1 @@
-"""Offline Coach evaluation helpers."""
+"""Local Coach, Researcher and knowledge evaluations."""

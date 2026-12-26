@@ -6,21 +6,23 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from pydantic import ValidationError
 from strands.models import Model
 
-from evals.compare import (
+from evals.coach.compare import (
     compare_reports,
     format_comparison,
     resolve_baseline,
     resolve_latest_report,
 )
-from evals.report import load_price_schedule, load_report
-from evals.research import run_benchmark
-from evals.review import apply_review, init_review
-from evals.rubric import format_rubric
-from evals.runner import run_cases
-from evals.scenarios import select
-from evals.session import Budget, BudgetExhausted, Session, conversation, live_models
+from evals.coach.report import load_price_schedule, load_report
+from evals.coach.review import apply_review, init_review
+from evals.coach.rubric import format_rubric
+from evals.coach.scenarios import select
+from evals.coach.session import Budget, BudgetExhausted, Session, conversation, live_models
+from evals.coach.task import run_cases
+from evals.knowledge.claims import Article, grade_claims
+from evals.researcher import run_benchmark
 from rehab_agent.config import Settings, load_settings
 
 app = typer.Typer()
@@ -28,7 +30,7 @@ app = typer.Typer()
 
 @app.callback()
 def main() -> None:
-    """Evaluate the Coach with synthetic patients."""
+    """Evaluate Coach behavior, research and knowledge attribution."""
 
 
 def show_plans(session: Session) -> None:
@@ -80,13 +82,34 @@ def chat(fixture: str = "shoulder_impingement", live: bool = False) -> None:
 
 
 @app.command()
+def knowledge(
+    article: Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)],
+) -> None:
+    """Screen a synthetic article JSON locally. No retrieval or inference."""
+    try:
+        checks = grade_claims(Article.model_validate_json(article.read_bytes()))
+    except ValidationError as exc:
+        raise typer.BadParameter("Invalid article. See evals/README.md.") from exc
+    typer.echo(
+        json.dumps(
+            dict(
+                flagged=sum(c.flagged for c in checks),
+                attributed=len(checks),
+                claim_checks=[c.export() for c in checks],
+            ),
+            indent=2,
+        )
+    )
+
+
+@app.command()
 def research(
     cases: Path | None = None,
-    cutoff: int = 5,
+    cutoff: Annotated[int, typer.Option(min=1)] = 5,
     output: Path | None = None,
 ) -> None:
     """Run the offline scripted Researcher discovery and attribution benchmark."""
-    from evals.research.runner import load_dataset
+    from evals.researcher.runner import load_dataset
 
     dataset = load_dataset(cases) if cases is not None else load_dataset()
     report = run_benchmark(dataset, cutoff_k=cutoff)
