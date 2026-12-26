@@ -40,6 +40,28 @@ class UsageReport(BaseModel):
     latest_context_size: int = Field(ge=0)
 
 
+class PlanObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    draft: int
+    equipment: Literal["compatible", "flagged", "unknown"]
+    attempt: int | None
+    verifier: (
+        Literal[
+            "passed",
+            "passed_with_warnings",
+            "rejected",
+            "invalid_response",
+            "error_fail_open",
+            "error_fail_closed",
+            "cancelled",
+        ]
+        | None
+    )
+    version: int | None
+    state: Literal["active", "superseded"] | None
+
+
 class TrialReport(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -47,6 +69,7 @@ class TrialReport(BaseModel):
     repeat: int = Field(ge=1)
     completion: Literal["completed", "error", "budget_exhausted"]
     checks: list[CheckReport] = Field(default_factory=list)
+    plan_observations: list[PlanObservation] = Field(default_factory=list)
     events: list[EventReport] = Field(default_factory=list)
     usage: UsageReport | None = None
     model_calls: int = Field(ge=0)

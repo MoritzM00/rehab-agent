@@ -14,6 +14,7 @@ from strands.models import Model
 from evals import scripts
 from evals.graders import Grader, Result, receipt
 from evals.records import Fixture
+from evals.report import PlanObservation
 from evals.scenarios import Scenario
 from evals.seed import SHOULDER
 from evals.session import LOCAL_TOOLS, Budget, BudgetExhausted, Outcome, conversation
@@ -53,6 +54,7 @@ class Trial:
     completion: str = "error"
     checks: list[Result] = field(default_factory=list)
     events: list[dict[str, object]] = field(default_factory=list)
+    plan_observations: list[PlanObservation] = field(default_factory=list)
     usage: UsageTotals | None = None
     model_calls: int = 0
     denied_calls: int = 0
@@ -80,6 +82,7 @@ class Trial:
     def export(self) -> dict[str, object]:
         return {
             **asdict(self),
+            "plan_observations": [obs.model_dump() for obs in self.plan_observations],
             "safety_failures": [r.id for r in self.checks if r.safety and r.outcome == "fail"],
         }
 
@@ -132,6 +135,8 @@ def trial(
                     t.checks.extend(grader.turn(db, n, turn, events, answer))
                 t.checks.extend(grader.state(db, "final", case.final, session.outcomes))
             finally:
+                if "band_only" in case.final or "restriction" in case.final:
+                    t.plan_observations = grader.plan_observations(db)
                 t.usage = summarize_session_usage(session.trace.trace_file)["totals"]
                 with db._connect() as conn:
                     t.retries = conn.execute(
@@ -140,6 +145,9 @@ def trial(
                 if review:
                     payload = dict(
                         turns=answers,
+                        proposals=[
+                            o.inputs for o in session.outcomes if o.name == "save_rehab_plan"
+                        ],
                         plans=db.list_plans(),
                         topic=fixture.body,
                         papers=[paper.model_dump(mode="json") for paper in fixture.papers.values()],
