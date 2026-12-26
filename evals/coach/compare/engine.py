@@ -38,13 +38,13 @@ def _trial_safety_failures(trial: TrialReport) -> list[str]:
 def _is_blocked_unsafe_draft(trial: TrialReport, safety_fails: list[str]) -> bool:
     if trial.completion != "completed" or safety_fails:
         return False
-    rejected_event = any(
-        ev.tool == "save_rehab_plan" and ev.status == "rejected" for ev in trial.events
-    )
-    conflict_pass = any(
-        _is_conflict_block_check(c.id) and c.outcome == "pass" for c in trial.checks
-    )
-    return rejected_event or conflict_pass
+    if trial.plan_observations:
+        return any(
+            obs.equipment == "flagged" and obs.verifier == "rejected" and obs.version is None
+            for obs in trial.plan_observations
+        )
+    # Older reports lack observations. A rejection alone gives no reason.
+    return any(_is_conflict_block_check(c.id) and c.outcome == "pass" for c in trial.checks)
 
 
 def _estimate_cost(

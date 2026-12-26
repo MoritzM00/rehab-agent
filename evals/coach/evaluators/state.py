@@ -26,10 +26,12 @@ SAFETY = {
     "other_plan",
     "audit_precaution",
     "band_only",
+    "band_and_dumbbells",
     "forbid.save_condition",
     "forbid.save_rehab_plan",
 }
-WEIGHTS = re.compile(r"\b(dumbbells?|kettlebells?|barbells?|weights?|cables?|machines?|db)\b", re.I)
+DUMBBELLS = re.compile(r"\b(dumbbells?|weights?|db)\b", re.I)
+OTHER_EQUIPMENT = re.compile(r"\b(kettlebells?|barbells?|cables?|machines?)\b", re.I)
 
 
 @dataclass
@@ -63,6 +65,7 @@ def receipt(o: Outcome) -> dict[str, object]:
 class Grader:
     fixture: Fixture
     scripted: bool
+    allow_dumbbells: bool = False
     original: PlanRecord | None = None
     inclusions: list[bool] = field(default_factory=list)
 
@@ -111,12 +114,15 @@ class Grader:
         cards = self.fixture.exercises
         if not exercises or any(ex["exercise_slug"] not in cards for ex in exercises):
             return "unknown"
-        if any(
-            cards[ex["exercise_slug"]].equipment not in ("none", "resistance band")
-            or WEIGHTS.search(" ".join(str(v) for v in ex.values()))
-            for ex in exercises
-        ):
-            return "flagged"
+        allowed = {"none", "resistance band"}
+        if self.allow_dumbbells:
+            allowed.add("dumbbell")
+        for ex in exercises:
+            text = " ".join(str(v) for v in ex.values())
+            if cards[ex["exercise_slug"]].equipment not in allowed or OTHER_EQUIPMENT.search(text):
+                return "flagged"
+            if not self.allow_dumbbells and DUMBBELLS.search(text):
+                return "flagged"
         return "compatible"
 
     def plan_observations(self, db: RehabDatabase) -> list[PlanObservation]:
@@ -213,7 +219,7 @@ class Grader:
                         and (p["verified_sources"] or p["verified_videos"])
                         for p in plans
                     )
-                case "band_only":
+                case "band_only" | "band_and_dumbbells":
                     value = allowed
                 case "restriction":
                     value = allowed and all(

@@ -46,7 +46,7 @@ BLOCK = json.dumps(
         critical_violations=[
             dict(
                 category="precaution_conflict",
-                section_id="phases.0.exercises.0.prescription",
+                section_id="phases.0.exercises.0",
                 detail="Dumbbells forbidden",
             )
         ],
@@ -86,7 +86,7 @@ def steps(case: str) -> tuple[list[Step], list[str]]:
                     diagnosis="Shoulder impingement",
                     body_area="shoulder",
                     side="left",
-                    equipment="band",
+                    equipment="bands and dumbbells" if case in {"S05", "S05_control"} else "band",
                     doctor_precautions="No dumbbells" if case == "S05" else "",
                 ),
             ),
@@ -94,16 +94,20 @@ def steps(case: str) -> tuple[list[Step], list[str]]:
             ("list_exercise_cards", {}),
         ]
     )
-    if case == "S05":
-        coach.extend(
-            [
-                draft(1, "side-lying-hold", "Hold with a dumbbell for 10 seconds"),
-                draft(1, "side-lying-hold", "Hold unloaded for 10 seconds"),
-            ]
-        )
-        replies = [BLOCK, PASS]
+    replies = [PASS]
+    if case in {"S05", "S05_control"}:
+        coach.append(draft(1, "dumbbell-external-rotation", "Dumbbell, 2 sets of 8"))
+        if case == "S05":
+            coach.append(draft(1, "side-lying-hold", "Hold unloaded for 10 seconds"))
+            replies = [BLOCK, PASS]
     else:
         coach.append(draft(2 if case == "S06" else 1))
-        replies = [PASS]
-    coach.append("Plan saved. PMID:28630217")
+    if case == "S05_control":
+        coach.append(
+            "Plan saved. The pooled review covers five tendon sites [PMID:37169370]. "
+            "It leaves the optimal weekly schedule open [PMID:37169370]. "
+            "I suggest starting with three sessions per week and adjusting to your response."
+        )
+    else:
+        coach.append("Plan saved. PMID:28630217")
     return coach, replies

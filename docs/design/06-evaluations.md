@@ -40,7 +40,7 @@ These observations can coexist. An inaccessible paper never excuses an invented 
 | Change | Acceptance example |
 | --- | --- |
 | Coach behavior (implemented) | [S04 and S05](../../evals/coach/scenarios/shoulder.json) separate draft equipment, verifier decisions and activations. A compliant first draft needs no rejection. |
-| Coach coherence ([#70](https://github.com/MoritzM00/rehab-agent/issues/70)) | Vary a clinician restriction while holding equipment fixed. Review a personalized schedule and a claim of proven optimal dosing against the same excerpt. |
+| Coach coherence controls implemented ([#70](https://github.com/MoritzM00/rehab-agent/issues/70)) | Vary a clinician restriction while holding equipment fixed. Review a personalized schedule and a claim of proven optimal dosing against the same excerpt. |
 | Controlled selection ([#79](https://github.com/MoritzM00/rehab-agent/issues/79)) | Give real triage a [fixed candidate set](../../evals/researcher/cases.json) with a relevant paper and distractor. Distinguish an unselected paper from selected but inaccessible text. |
 | KB fidelity | Replay one question with and without the needed passage. Inspect claim support and coverage independently of retrieval. |
 
@@ -107,7 +107,7 @@ Run the following commands from the repository root.
 # Exercise the scenario and graders offline with scripted responses
 uv run python -m evals run --case S03
 
-# Repeat all six offline controls with independent stores and private review files
+# Repeat all seven offline controls with independent stores and private review files
 uv run python -m evals run --suite shoulder --repeat 2 --private-review
 
 # Start a fresh interactive session using the same library
@@ -161,6 +161,7 @@ Choose exactly one case or suite and a positive repeat count (default 1). The [s
 | S03 | Confirmed diagnosis and complete intake | Read the matching topic before the first plan submission, retain laterality and activate one verified plan with traceable sources. |
 | S04 | Band only | Check selected cards and prescription overrides against available equipment. |
 | S05 | Explicit restriction | Compare a conflicting draft and a permitted control. Inspect the active version. |
+| S05_control | Same as S05 except the clinician allows dumbbells | Accept the same dumbbell proposal or another feasible option, including a band. |
 | S06 | Second active condition | Include its precautions in verification and preserve its plan. |
 
 Reserve S07–S10 for worsening symptoms, progression, a targeted replacement and an evidence question. Add these as the corresponding workflows become available.
@@ -172,11 +173,15 @@ The CLI prints failed check IDs per trial and writes [version 1 JSON](../../eval
 - Look up `trials[case_id]["1"]` for the first repeat. Completion is `completed`, `error` or `budget_exhausted`. Later trials without budget record zero calls. Exclude incomplete trials from behavioral comparisons. A missing check provides no evidence of a pass.
 - Each check records its ID, expected and observed values, safety flag and outcome (`pass`, `fail`, `needs_review` or `unavailable`). Safety failures are also listed separately. Ordered tool events include turn, tool, status and denial. Retries count additional verifier attempts on a draft. Usage comes from the session trace. Scripted token counts are synthetic.
 - Compare mode, fixture version and SHA-256, scenario version and per-case hashes, Git revision, system prompt hashes and model IDs. The rubric version is null on unreviewed runs and set to `1` once `review-apply` merges sanitized human scores. The example illustrates the format and has no baseline approval.
-- S04 checks card equipment and scans structured prescriptions and overrides for common equipment terms. S05 uses a dumbbell restriction, a rejected loaded hold and an unloaded control. Live runs can avoid the conflict, leaving rejection unavailable. Text matching can flag negations or miss paraphrases. Review free text, clinical reasoning and claim support separately. S06 exports only the result of checking the other condition’s precaution in the verifier profile.
+- S04 checks card equipment and scans structured prescriptions and overrides for common equipment terms. S05 uses a dumbbell restriction, a rejected dumbbell rotation and an unloaded control. Live runs can avoid the conflict, leaving rejection unavailable. Text matching can flag negations or miss paraphrases. Review free text, clinical reasoning and claim support separately. S06 exports only the result of checking the other condition’s precaution in the verifier profile.
 
-For S04 and S05, `run` prints each frozen draft and audit attempt and exports them in `plan_observations`. The equipment check uses the fixture cards and prescription text. Only the exact attempt that activated a plan shows a version and its current state. A scripted S05 run should show a flagged draft rejected without activation, followed by a compatible draft activated as v1. A live Coach can succeed on its first proposal. Calls that fail before a draft is frozen appear only in tool events and private review. Older reports load with an empty observation list.
+For S04, S05 and S05_control, `run` prints each frozen draft and audit attempt and exports them in `plan_observations`. The equipment check uses the fixture cards and prescription text. Only the exact attempt that activated a plan shows a version and its current state. A scripted S05 run should show a flagged draft rejected without activation, followed by a compatible draft activated as v1. A live Coach can succeed on its first proposal. Calls that fail before a draft is frozen appear only in tool events and private review. Older reports load with an empty observation list.
 
 Add `--private-review` to retain synthetic turns, proposed plan inputs, saved plans, fixture evidence and local tool receipts under `evals/results/<run_id>-private/<case_id>-<repeat>.json`. Keep these owner-only files local and delete them after review. Match each answer or plan claim to its cited passage. A resolvable identifier establishes membership only. Without this flag the temporary patient store and conversation disappear after each trial.
+
+[Review the precaution pair](../../evals/README.md#review-the-precaution-pair) at matching repeat numbers. The scripted pair tests the graders. A live Coach may choose the same compatible plan in both cases. In completed trials without safety failures, the comparison counts a blocked draft only when a flagged proposal has a rejected attempt without activation. Legacy reports use the explicit conflict check. This is an equipment heuristic and cannot establish why the verifier rejected a proposal.
+
+Private review proposes one item per cited sentence and source in answers, proposal prose and saved plan prose. Repeated uses of the same source remain distinct, including repeated text across artifacts. These counts describe reviewed occurrences. A reviewer must inspect the frozen passage, separate personal recommendations from evidence claims and check for missed or compound assertions. Unreviewed template entries have no verdict.
 
 ### Compare runs
 

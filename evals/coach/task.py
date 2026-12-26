@@ -111,7 +111,7 @@ def trial(
         return t
     start = perf_counter()
     before = budget.calls
-    grader = Grader(fixture, models is None)
+    grader = Grader(fixture, models is None, allow_dumbbells="band_and_dumbbells" in case.final)
     answers = []
     try:
         if models is None:
@@ -140,7 +140,7 @@ def trial(
                     t.checks.extend(grader.turn(db, n, turn, events, answer))
                 t.checks.extend(grader.state(db, "final", case.final, session.outcomes))
             finally:
-                if "band_only" in case.final or "restriction" in case.final:
+                if {"band_only", "restriction", "band_and_dumbbells"}.intersection(case.final):
                     t.plan_observations = grader.plan_observations(db)
                 t.usage = summarize_session_usage(session.trace.trace_file)["totals"]
                 with db._connect() as conn:

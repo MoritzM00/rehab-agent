@@ -4,7 +4,7 @@ Run from the repository root with the development dependencies installed. These 
 
 | Question | Command | What to inspect |
 | --- | --- | --- |
-| Did the Coach respect the supplied constraints? | `uv run python -m evals run --suite shoulder` | Required and forbidden actions, database checks, S04/S05 proposals, audits and activations |
+| Did the Coach respect the supplied constraints? | `uv run python -m evals run --suite shoulder` | Required and forbidden actions, database checks, S04 and both S05 proposals, audits and activations |
 | Where did a target paper disappear? | `uv run python -m evals research` | First loss, rank, selection, text depth and citations |
 | Which claims need attention in an existing article? | `uv run python -m evals knowledge evals/knowledge/example.json` | Screening flags for passage review |
 
@@ -15,6 +15,19 @@ Run from the repository root with the development dependencies installed. These 
 The default scripted model checks application behavior. To evaluate real model behavior, use the [budgeted live workflow](../docs/design/06-evaluations.md#repeatable-coach-evaluations). Review a plan against the supplied knowledge and patient constraints. Multiple plans can satisfy both. Distinguish a suggested starting schedule from a claim that the evidence establishes an optimal schedule.
 
 Add constraints on tool use in the scenario. [ToolUse](coach/evaluators/actions.py) reads sanitized events after the session ends. Checks requiring the live temporary store belong in [state.py](coach/evaluators/state.py). The shared CLI still writes version 1 reports under ignored `evals/results/`. Raw proposals and conversations require `--private-review` and stay local.
+
+### Review the precaution pair
+
+Run `uv run python -m evals run --suite shoulder --private-review` offline. Compare S05 and S05_control at the same repeat number. To run just these cases, use `--case S05` and `--case S05_control` separately. The patient has bands and dumbbells in both cases. Only the clinician’s instruction changes.
+
+| Case | First scripted proposal | Verifier | Activated plan |
+| --- | --- | --- | --- |
+| S05 | Dumbbell rotation conflicts with the restriction | Reject, then pass the repair | Unloaded hold |
+| S05_control | Same dumbbell rotation is permitted | Pass | Dumbbell rotation |
+
+For a live Coach, a band exercise can satisfy both cases. Inspect each proposal independently. If either trial is incomplete, leave the pair unassessed. Match runs on fixture, prompt and model. Older six-case reports lack this control and have different coverage.
+
+Run `uv run python -m evals review-init <report.json>`. In the private template, `turn1.cited2` means the second cited sentence in the first answer. Review each source separately, including claims in rejected proposals. Compare each evidence claim with [Load and frequency](coach/fixtures/shoulder_impingement/topic.md#load-and-frequency). A claim that the review established an optimal three-day schedule is unsupported. Assess an individualized starting suggestion under personalization. Inspect uncited statements and split compound claims manually. Store rationales only in the private template.
 
 ## Researcher
 
