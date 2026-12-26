@@ -34,10 +34,10 @@ All six refactors merged in [PRs #93–98](https://github.com/MoritzM00/rehab-ag
 
 ### [Repeatable Coach evaluations](docs/design/06-evaluations.md#repeatable-coach-evaluations) · [milestone](https://github.com/MoritzM00/rehab-agent/milestone/3) in progress
 
-1. [#67 Seed a reviewed shoulder KB](https://github.com/MoritzM00/rehab-agent/issues/67) in isolated storage. Implemented with a [versioned offline fixture](evals/fixtures/shoulder_impingement/README.md).
+1. [#67 Seed a reviewed shoulder KB](https://github.com/MoritzM00/rehab-agent/issues/67) in isolated storage. Implemented with a [versioned offline fixture](evals/coach/fixtures/shoulder_impingement/README.md).
 2. [#68 Run interactive Coach sessions](https://github.com/MoritzM00/rehab-agent/issues/68) with local evidence and external research disabled. Implemented in [chat](evals/__main__.py).
-3. [#69 Replay and grade synthetic conversations](https://github.com/MoritzM00/rehab-agent/issues/69) against tool events and saved plans. Implemented for S01–S06 in the [batch runner](evals/runner.py). S04 and S05 report draft equipment, verifier decisions and activations separately.
-4. [#70 Compare baselines and calibrate semantic review](https://github.com/MoritzM00/rehab-agent/issues/70) using human-reviewed controls. Offline comparison, 0/1/2 rubric and human scoring implemented in [evals/compare](evals/compare/__init__.py), [rubric.py](evals/rubric.py) and [review.py](evals/review.py); optional budgeted model judge pending human-reviewed baselines.
+3. [#69 Replay and grade synthetic conversations](https://github.com/MoritzM00/rehab-agent/issues/69) against tool events and saved plans. Implemented for S01–S06 with Pydantic Evals in the [batch runner](evals/coach/task.py). S04 and S05 report draft equipment, verifier decisions and activations separately.
+4. [#70 Compare baselines and calibrate semantic review](https://github.com/MoritzM00/rehab-agent/issues/70) using human-reviewed controls. Offline comparison, 0/1/2 rubric and human scoring implemented in [evals/coach/compare](evals/coach/compare/__init__.py), [rubric.py](evals/coach/rubric.py) and [review.py](evals/coach/review.py); optional budgeted model judge pending human-reviewed baselines.
 
 ### [Researcher evidence discovery and full-text access](https://github.com/MoritzM00/rehab-agent/milestone/2) · in progress
 
@@ -45,7 +45,7 @@ Start with [the Researcher design](docs/design/04-researcher.md#evidence-discove
 
 | Issue | Deliverable | Prerequisite |
 | --- | --- | --- |
-| [#73](https://github.com/MoritzM00/rehab-agent/issues/73) | Measure where relevant papers disappear and which claims have support (implemented in [evals/research](evals/research/runner.py)) | Done |
+| [#73](https://github.com/MoritzM00/rehab-agent/issues/73) | Trace paper losses in the [Researcher](evals/researcher/runner.py) and screen attributed claims independently in [knowledge](evals/knowledge/claims.py). See the [evaluation guide](evals/README.md) | Done |
 | [#74](https://github.com/MoritzM00/rehab-agent/issues/74) | Expand clinical terms and reserve a PubMed guideline search (implemented in [queries.py](src/rehab_agent/tools/research/pipeline/queries.py) and [pubmed.py](src/rehab_agent/clients/literature/pubmed.py)) | Done |
 | [#75](https://github.com/MoritzM00/rehab-agent/issues/75) | Merge paper identities and rank for relevance before triage (implemented in [reconcile.py](src/rehab_agent/tools/research/pipeline/reconcile.py) and [ranking.py](src/rehab_agent/tools/research/pipeline/ranking.py)) | Done |
 | [#76](https://github.com/MoritzM00/rehab-agent/issues/76) | Assess PEDro and Cochrane coverage and access terms (deferred in [ADR 002](docs/decisions/002-pedro-cochrane-assessment.md)) | Done |

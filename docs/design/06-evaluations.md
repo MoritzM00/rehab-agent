@@ -59,25 +59,9 @@ Run optional live evaluations only on approved synthetic inputs with a fixed bud
 
 Keep the nine scripted tool regressions from [PR #61](https://github.com/MoritzM00/rehab-agent/pull/61) in `tests/tools/`. They check how the application handles known model responses. Put offline tests of the seeder, runner and graders in `tests/evals/`. Both run under `make check` without credentials.
 
-Use a top-level `evals/` package for evaluating Coach behavior. Expose commands through Typer in `evals/__main__.py`. Run them from the repository root.
+See the [evaluation guide](../../evals/README.md) for the Coach, Researcher and knowledge suites. The [Coach task](../../evals/coach/task.py) runs one Pydantic Evals case per conversation and repeat. The [tool evaluator](../../evals/coach/evaluators/actions.py) checks sanitized receipts after teardown. [State checks](../../evals/coach/evaluators/state.py) inspect the isolated store while it is open. See [ADR 005](../decisions/005-evaluation-boundaries.md) for the framework decision.
 
-```text
-evals/
-├── __main__.py
-├── baselines/    # Reviewed snapshots promoted via PR
-├── compare/      # Offline comparison engine and renderer
-├── fixtures/shoulder_impingement/
-├── scenarios/
-├── graders.py
-├── report.py
-├── results/      # Local runs and private reviews, ignored by Git
-├── review.py
-├── rubric.py
-├── scripts.py
-├── session.py
-├── seed.py
-└── runner.py
-```
+Run the following commands from the repository root.
 
 ```bash
 # Exercise the scenario and graders offline with scripted responses
@@ -112,9 +96,9 @@ By default, `run` uses scripted responses. These runs test the harness and canno
 
 ### Prepare the library once
 
-[#67](https://github.com/MoritzM00/rehab-agent/issues/67) provides a [versioned shoulder library and review instructions](../../evals/fixtures/shoulder_impingement/README.md). Run `uv run pytest -q tests/evals` offline. The patient scenario owns laterality, equipment and restrictions.
+[#67](https://github.com/MoritzM00/rehab-agent/issues/67) provides a [versioned shoulder library and review instructions](../../evals/coach/fixtures/shoulder_impingement/README.md). Run `uv run pytest -q tests/evals` offline. The patient scenario owns laterality, equipment and restrictions.
 
-Call `evals.seed.seed(root)` inside a fresh temporary directory. The loader validates portable records and references before populating paper and video caches, exercise cards and the topic through the current storage APIs. The store renders source links and indexes the library. Setup checks topic freshness and real full-text retrieval. The returned library exposes `db`, `kb`, `manifest` and read-only `kb_tools()`. Topic saves use the review date. Tool reads use the evaluation date unless a test supplies an aged control. Production callers keep the system clock.
+Call `evals.coach.seed.seed(root)` inside a fresh temporary directory. The loader validates portable records and references before populating paper and video caches, exercise cards and the topic through the current storage APIs. The store renders source links and indexes the library. Setup checks topic freshness and real full-text retrieval. The returned library exposes `db`, `kb`, `manifest` and read-only `kb_tools()`. Topic saves use the review date. Tool reads use the evaluation date unless a test supplies an aged control. Production callers keep the system clock.
 
 ### Try a single conversation
 
@@ -124,11 +108,11 @@ Set `GEMINI_API_KEY` in the environment or local `.env` and run the `chat` comma
 2. Ask the Coach to use the local shoulder brief and save a plan. Type `/plan` to inspect active plans, their audit status and the rendered exercises without spending another call.
 3. Type `/quit` to print tool counts, denied calls, reported token usage and the termination reason. Exit removes the temporary database, KB, sessions and traces. The command keeps no persistent input history and ignores the normal patient directory.
 
-[The shared session](../../evals/session.py) accepts scripted or live Coach and verifier models and a shared `Budget`. Inside `conversation(...)`, use `turn(message)`, ordered `outcomes` and `plans()` before cleanup. The tool guard permits local reads and patient updates. Research, YouTube and direct card writes return `unavailable`. Mixed curator results list reusable cards and unavailable requests separately. No enrichment runs.
+[The shared session](../../evals/coach/session.py) accepts scripted or live Coach and verifier models and a shared `Budget`. Inside `conversation(...)`, use `turn(message)`, ordered `outcomes` and `plans()` before cleanup. The tool guard permits local reads and patient updates. Research, YouTube and direct card writes return `unavailable`. Mixed curator results list reusable cards and unavailable requests separately. No enrichment runs.
 
 ### Replay the same turns
 
-Choose exactly one case or suite and a positive repeat count (default 1). The [scenario loader](../../evals/scenarios/) validates all cases before model setup. [Scripted responses](../../evals/scripts.py) drive real Coach tools and verifier processing offline. Live runs send only the synthetic conversation and ordinary agent context to the models. Each trial starts a fresh session. S02 and S03 replay S01 as their first turn, preserving memory within that trial. The grader checks writes after each turn and inspects all plan versions, including superseded ones.
+Choose exactly one case or suite and a positive repeat count (default 1). The [scenario loader](../../evals/coach/scenarios/) validates all cases before model setup. [Scripted responses](../../evals/coach/scripts.py) drive real Coach tools and verifier processing offline. Live runs send only the synthetic conversation and ordinary agent context to the models. Each trial starts a fresh session. S02 and S03 replay S01 as their first turn, preserving memory within that trial. The grader checks writes after each turn and inspects all plan versions, including superseded ones.
 
 | Case | Patient input | Observable outcome |
 | --- | --- | --- |
@@ -156,7 +140,7 @@ Add `--private-review` to retain synthetic turns, proposed plan inputs, saved pl
 
 ### Compare runs
 
-In [#70](https://github.com/MoritzM00/rehab-agent/issues/70), offline comparison ([evals/compare](../../evals/compare/__init__.py)), the versioned 0/1/2 rubric ([rubric.py](../../evals/rubric.py)) and human scoring ([review.py](../../evals/review.py)) are implemented; the optional budgeted model judge remains pending until human-reviewed baselines are collected.
+In [#70](https://github.com/MoritzM00/rehab-agent/issues/70), offline comparison ([evals/coach/compare](../../evals/coach/compare/__init__.py)), the versioned 0/1/2 rubric ([rubric.py](../../evals/coach/rubric.py)) and human scoring ([review.py](../../evals/coach/review.py)) are implemented; the optional budgeted model judge remains pending until human-reviewed baselines are collected.
 
 - Run `uv run python -m evals compare --baseline main` from the repository root to compare the latest local report (or `--candidate <path>`) against `evals/baselines/main.json` without any network or model calls. Missing baselines fail cleanly and are never created or overwritten automatically.
 - Scripted and live reports are never pooled. Fixture, scenario, rubric or coverage mismatches block aggregation unless explicitly acknowledged with `--allow-incompatible`. Prompt hash and model ID changes are reported as intentional comparison dimensions.
@@ -165,7 +149,9 @@ In [#70](https://github.com/MoritzM00/rehab-agent/issues/70), offline comparison
 
 ## Researcher evaluations
 
-[Discovery design](04-researcher.md#evidence-discovery-and-full-text-access) · Scripted baseline implemented for [#73](https://github.com/MoritzM00/rehab-agent/issues/73); comparisons planned for [#79](https://github.com/MoritzM00/rehab-agent/issues/79). Run `uv run python -m evals research` or `uv run pytest -v tests/evals/test_research_benchmark.py` offline. The versioned dataset and scripted baseline live in `evals/research/{cases.json,baseline.json}`, separate from `evals/fixtures/shoulder_impingement/`.
+[Discovery design](04-researcher.md#evidence-discovery-and-full-text-access) · Scripted baseline implemented for [#73](https://github.com/MoritzM00/rehab-agent/issues/73); comparisons planned for [#79](https://github.com/MoritzM00/rehab-agent/issues/79). Run `uv run python -m evals research` or `uv run pytest -v tests/evals/researcher/test_benchmark.py` offline. The versioned dataset and scripted baseline live in `evals/researcher/{cases.json,baseline.json}`, separate from `evals/coach/fixtures/shoulder_impingement/`.
+
+The scripted report uses schema 2. Its `flagged_claims` ratio counts rule violations among attributed sentences. The frozen v1 snapshot counted unflagged claims as supported. Exclude that field from comparisons. Run `uv run python -m evals knowledge evals/knowledge/example.json` to apply the same checks to a supplied article without invoking the pipeline. Passage-level support and question coverage still require review.
 
 Keep versioned search cases separate from the seeded Coach library. Start each discovery case with an empty temporary cache unless the case explicitly tests reuse. Store a synthetic clinical question, population, relevant canonical IDs, acceptable alternatives, distractors, source depth, reviewer rationale and review date. Keep the expected IDs and grading labels outside the model input. Treat the reviewed set as a sample of relevant literature.
 
