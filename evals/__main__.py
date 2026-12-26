@@ -105,7 +105,7 @@ def knowledge(
 @app.command()
 def research(
     cases: Path | None = None,
-    cutoff: int = 5,
+    cutoff: Annotated[int, typer.Option(min=1)] = 5,
     output: Path | None = None,
 ) -> None:
     """Run the offline scripted Researcher discovery and attribution benchmark."""

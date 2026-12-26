@@ -142,6 +142,8 @@ def evaluate_case(
     existing_slug: str | None = None,
 ) -> CaseReport:
     """Run one Researcher evaluation case offline with temp SQLite and mocked HTTP."""
+    if cutoff_k < 1:
+        raise ValueError("cutoff_k must be positive")
     scripted = scripted_override or case.scripted
     papers = list(mock_papers_override) if mock_papers_override is not None else case.mock_papers
     articles = {p.pmid: _make_pubmed_article_xml(p) for p in papers}
@@ -227,7 +229,7 @@ def evaluate_case(
         )
     )
     claim_checks = grade_claims(article)
-    target_traces = trace_targets(case, diagnostics, claim_checks, cutoff_k=cutoff_k)
+    target_traces = trace_targets(case, diagnostics, cutoff_k=cutoff_k)
 
     top_k = set(diagnostics.merged_papers[:cutoff_k])
     relevant_set = set(case.relevant_ids)
@@ -235,8 +237,10 @@ def evaluate_case(
     recall_num = sum(1 for target in case.relevant_ids if target in top_k)
     sel_num = sum(1 for cit in diagnostics.shortlisted_papers if cit in acceptable_set)
     flagged_num = sum(1 for c in claim_checks if c.flagged)
-    contradictions = sum(1 for c in claim_checks if c.verdict == "contradicted")
-    unsupported_precision = sum(1 for c in claim_checks if c.verdict == "unsupported_precision")
+    contradiction_phrase_flags = sum(
+        1 for c in claim_checks if "contradiction_phrase_detected" in c.flags
+    )
+    precision_flags = sum(1 for c in claim_checks if "precision_requires_review" in c.flags)
 
     returned_ids = sorted(
         {hit.citation for hit in diagnostics.raw_hits if hit.provider != "local_cache"}
@@ -258,11 +262,11 @@ def evaluate_case(
         synthesis_status=diagnostics.synthesis_status,
         target_traces=target_traces,
         claim_checks=claim_checks,
-        recall_at_5=RatioMetric(recall_num, len(case.relevant_ids)),
+        recall_at_k=RatioMetric(recall_num, len(case.relevant_ids)),
         relevant_selections=RatioMetric(sel_num, len(diagnostics.shortlisted_papers)),
         flagged_claims=RatioMetric(flagged_num, len(claim_checks)),
-        contradictions=contradictions,
-        unsupported_precision=unsupported_precision,
+        contradiction_phrase_flags=contradiction_phrase_flags,
+        precision_flags=precision_flags,
         http_calls=http_calls,
         llm_calls=diagnostics.llm_calls,
         latency_ms=elapsed_ms,

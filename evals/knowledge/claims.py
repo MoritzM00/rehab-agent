@@ -8,7 +8,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from rehab_agent.utils.identifiers import extract_citations_from_text
 
-ClaimVerdict = Literal["unreviewed", "unsupported", "unsupported_precision", "contradicted"]
+ClaimFlag = Literal[
+    "source_outside_reviewed_set",
+    "contradiction_phrase_detected",
+    "precision_requires_review",
+    "depth_requirement_unmet",
+]
 
 
 class ClaimRule(BaseModel):
@@ -37,19 +42,19 @@ class Article(BaseModel):
 
 @dataclass(frozen=True)
 class ClaimCheckResult:
-    """Grading outcome for one attributed claim extracted from synthesis text."""
+    """Screening signals for an attributed sentence. Only passage review can judge support."""
 
     text: str
     cited_ids: list[str]
-    verdict: ClaimVerdict
-    reason: str
+    flags: list[ClaimFlag]
+    verdict: Literal["unreviewed"] = "unreviewed"
 
     @property
     def flagged(self) -> bool:
-        return self.verdict != "unreviewed"
+        return bool(self.flags)
 
     def export(self) -> dict[str, object]:
-        return dict(cited_ids=self.cited_ids, verdict=self.verdict, reason=self.reason)
+        return dict(cited_ids=self.cited_ids, verdict=self.verdict, flags=self.flags)
 
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
@@ -92,78 +97,32 @@ def grade_claims(article: Article) -> list[ClaimCheckResult]:
         lower_text = text.lower()
         cited_set = set(cited_ids)
 
+        flags: list[ClaimFlag] = []
         if not cited_set.issubset(allowed_relevant):
-            results.append(
-                ClaimCheckResult(
-                    text=text,
-                    cited_ids=cited_ids,
-                    verdict="unsupported",
-                    reason="unrelated_or_unreviewed_source",
-                )
+            flags.append("source_outside_reviewed_set")
+
+        # Source overlap suggests a review task. It cannot identify the claim
+        # being made or distinguish endorsement from a negated quotation.
+        rules = [rule for rule in article.rules if cited_set.intersection(rule.supporting_ids)]
+        if any(
+            phrase.lower() in lower_text for rule in rules for phrase in rule.contradiction_phrases
+        ):
+            flags.append("contradiction_phrase_detected")
+
+        if _PRECISE_DOSE_RE.search(text) and any(
+            extracted_depth.get(cid) != "full_text" for cid in cited_set & scope_only_ids
+        ):
+            flags.append("precision_requires_review")
+
+        if any(
+            rule.required_depth == "full_text"
+            and not any(
+                extracted_depth.get(cid) == "full_text"
+                for cid in cited_set.intersection(rule.supporting_ids)
             )
-            continue
+            for rule in rules
+        ):
+            flags.append("depth_requirement_unmet")
 
-        contradicted = False
-        for rule in article.rules:
-            if not (cited_set & set(rule.supporting_ids)):
-                continue
-            if any(phrase.lower() in lower_text for phrase in rule.contradiction_phrases):
-                results.append(
-                    ClaimCheckResult(
-                        text=text,
-                        cited_ids=cited_ids,
-                        verdict="contradicted",
-                        reason="contradicts_reviewed_evidence",
-                    )
-                )
-                contradicted = True
-                break
-        if contradicted:
-            continue
-
-        if _PRECISE_DOSE_RE.search(text):
-            scope_only_cited = [
-                cid
-                for cid in cited_ids
-                if cid in scope_only_ids
-                and extracted_depth.get(cid, "abstract_only") != "full_text"
-            ]
-            if scope_only_cited:
-                results.append(
-                    ClaimCheckResult(
-                        text=text,
-                        cited_ids=cited_ids,
-                        verdict="unsupported_precision",
-                        reason="precise_dose_from_scope_only_abstract",
-                    )
-                )
-                continue
-
-        depth_failed = False
-        for rule in article.rules:
-            if rule.required_depth != "full_text":
-                continue
-            overlap = cited_set & set(rule.supporting_ids)
-            if overlap and not any(extracted_depth.get(cid) == "full_text" for cid in overlap):
-                results.append(
-                    ClaimCheckResult(
-                        text=text,
-                        cited_ids=cited_ids,
-                        verdict="unsupported",
-                        reason="insufficient_extraction_depth",
-                    )
-                )
-                depth_failed = True
-                break
-        if depth_failed:
-            continue
-
-        results.append(
-            ClaimCheckResult(
-                text=text,
-                cited_ids=cited_ids,
-                verdict="unreviewed",
-                reason="requires_passage_review",
-            )
-        )
+        results.append(ClaimCheckResult(text=text, cited_ids=cited_ids, flags=flags))
     return results

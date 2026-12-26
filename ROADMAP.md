@@ -12,7 +12,7 @@ The next Researcher tasks are [Europe PMC access](https://github.com/MoritzM00/r
 | [Planning](https://github.com/MoritzM00/rehab-agent/milestone/5) | [Structured plans and revisions](docs/design/03-plan-building.md) | [Issues #99–105](docs/design/03-plan-building.md#delivery-issues) implemented, including reviewed weekly schedule previews and [resumable equipment clarification](docs/design/01-verification.md#equipment-clarification-before-verification) across all phases |
 | [Evidence](https://github.com/MoritzM00/rehab-agent/milestone/2) | [Research and claim attribution](docs/design/04-researcher.md) | Baseline, query expansion and ranking complete. Provider trials are next |
 | [Follow-up](https://github.com/MoritzM00/rehab-agent/milestone/6) | [Workout tracking and adaptive follow-up](docs/design/05-adaptive-rehab.md) | Ready for [session logging](https://github.com/MoritzM00/rehab-agent/issues/106) against stable prescription IDs. Adjustments need verified snapshots and confirmation |
-| All workstreams | [Offline evaluations and release checks](docs/design/06-evaluations.md) | Scripted audit and refresh cases implemented. Extend coverage in each feature PR |
+| All workstreams | [Offline evaluations and release checks](docs/design/06-evaluations.md) | [Separate suites](docs/design/06-evaluations.md#implementation-order) for Coach behavior, Researcher retrieval and KB screening. Controlled Researcher trials and passage review remain open |
 
 ### [Maintainable application boundaries](https://github.com/MoritzM00/rehab-agent/milestone/4) · completed
 

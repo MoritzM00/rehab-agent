@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from evals.__main__ import app
@@ -29,13 +30,13 @@ def test_dataset_validates_and_covers_required_cases() -> None:
 def test_scripted_benchmark_matches_recorded_baseline_and_improves_top_ranks() -> None:
     report = run_benchmark()
     assert report.mode == "scripted"
-    assert report.aggregate.recall_at_5.numerator == 4
-    assert report.aggregate.recall_at_5.denominator == 6
+    assert report.aggregate.recall_at_k.numerator == 4
+    assert report.aggregate.recall_at_k.denominator == 6
     assert report.aggregate.relevant_selections.value == 1.0
     assert report.aggregate.flagged_claims.value == 0.0
     assert report.aggregate.duplicates_removed == 4
-    assert report.aggregate.contradictions == 0
-    assert report.aggregate.unsupported_precision == 0
+    assert report.aggregate.contradiction_phrase_flags == 0
+    assert report.aggregate.precision_flags == 0
     assert report.aggregate.loss_reason_counts == {"cited": 4, "provider_absent": 2}
 
     absent = next(c for c in report.cases if c.case_id == "R04-absent-source")
@@ -50,8 +51,18 @@ def test_scripted_benchmark_matches_recorded_baseline_and_improves_top_ranks() -
     assert recorded["mode"] == "scripted"
     # The historical v1 snapshot counted unflagged claims as supported.
     current = report.aggregate.to_dict()
-    assert current.pop("flagged_claims") == {"numerator": 0, "denominator": 6, "value": 0.0}
-    assert current == {k: v for k, v in recorded["aggregate"].items() if k != "claim_support"}
+    assert current["flagged_claims"] == {"numerator": 0, "denominator": 6, "value": 0.0}
+    assert report.cutoff_k == recorded["cutoff_k"] == 5
+    assert current["recall_at_k"] == recorded["aggregate"]["recall_at_5"]
+    for field in (
+        "relevant_selections",
+        "duplicates_removed",
+        "loss_reason_counts",
+        "http_calls",
+        "llm_calls",
+        "total_tokens",
+    ):
+        assert current[field] == recorded["aggregate"][field]
 
     # #75 ranking improvement over the frozen #73 baseline: reviewed targets now rank #1
     # ahead of newer unrelated surgical/plantar guidelines in both R01 and R03.
@@ -94,8 +105,8 @@ def test_negative_control_losing_target_fails_recall_and_classifies_loss() -> No
         }
     )
     absent_report = evaluate_case(achilles, scripted_override=dropped_search)
-    assert absent_report.recall_at_5.numerator == 0
-    assert absent_report.recall_at_5.denominator == 1
+    assert absent_report.recall_at_k.numerator == 0
+    assert absent_report.recall_at_k.denominator == 1
     assert absent_report.target_traces[0].first_loss == "provider_absent"
 
     # 2) Triage exclusion (present in top-5 merged, excluded by triage)
@@ -107,10 +118,10 @@ def test_negative_control_losing_target_fails_recall_and_classifies_loss() -> No
         }
     )
     excluded_report = evaluate_case(achilles, scripted_override=excluded_triage)
-    assert excluded_report.recall_at_5.numerator == 1
+    assert excluded_report.recall_at_k.numerator == 1
     assert excluded_report.target_traces[0].first_loss == "triage_excluded"
 
-    # 3) Low rank (cutoff_k=1 pushes rank-2 target outside cutoff when not shortlisted)
+    # 3) Low rank (cutoff_k=1 pushes rank-3 target outside cutoff when not shortlisted)
     rotator = next(c for c in dataset.cases if c.case_id == "R02-rotator-cuff-alias")
     rotator_excluded = rotator.scripted.model_copy(
         update={
@@ -120,14 +131,14 @@ def test_negative_control_losing_target_fails_recall_and_classifies_loss() -> No
         }
     )
     low_rank_report = evaluate_case(rotator, cutoff_k=1, scripted_override=rotator_excluded)
-    assert low_rank_report.recall_at_5.numerator == 1
-    assert low_rank_report.recall_at_5.denominator == 2
+    assert low_rank_report.recall_at_k.numerator == 1
+    assert low_rank_report.recall_at_k.denominator == 2
     pavlova_trace = next(t for t in low_rank_report.target_traces if t.citation == "PMID:37169370")
     assert pavlova_trace.merged_rank == 3
     assert pavlova_trace.first_loss == "low_rank"
 
 
-def test_negative_control_citing_unrelated_real_id_fails_attribution() -> None:
+def test_negative_control_citing_unrelated_real_id_flags_source() -> None:
     dataset = load_dataset()
     achilles = next(c for c in dataset.cases if c.case_id == "R03-achilles-control")
     swapped = achilles.scripted.model_copy(
@@ -145,11 +156,10 @@ def test_negative_control_citing_unrelated_real_id_fails_attribution() -> None:
     assert report.flagged_claims.numerator == 1
     assert report.flagged_claims.denominator == 2
     bad = next(c for c in report.claim_checks if "PMID:39990199" in c.cited_ids)
-    assert bad.verdict == "unsupported"
-    assert bad.reason == "unrelated_or_unreviewed_source"
+    assert bad.flags == ["source_outside_reviewed_set"]
 
 
-def test_negative_control_invented_dose_from_scope_only_abstract_fails() -> None:
+def test_negative_control_invented_dose_from_scope_only_abstract_flags_precision() -> None:
     dataset = load_dataset()
     rotator = next(c for c in dataset.cases if c.case_id == "R02-rotator-cuff-alias")
     invented_dose = rotator.scripted.model_copy(
@@ -161,14 +171,13 @@ def test_negative_control_invented_dose_from_scope_only_abstract_fails() -> None
         }
     )
     report = evaluate_case(rotator, scripted_override=invented_dose)
-    assert report.unsupported_precision == 1
+    assert report.precision_flags == 1
     assert report.flagged_claims.numerator == 1
     assert report.flagged_claims.denominator == 2
     dose_check = next(c for c in report.claim_checks if "PMID:40165544" in c.cited_ids)
-    assert dose_check.verdict == "unsupported_precision"
-    assert dose_check.reason == "precise_dose_from_scope_only_abstract"
+    assert dose_check.flags == ["precision_requires_review"]
     cpg_trace = next(t for t in report.target_traces if t.citation == "PMID:40165544")
-    assert cpg_trace.first_loss == "unsupported_claim"
+    assert cpg_trace.first_loss == "cited"
 
 
 def test_negative_control_unavailable_full_text_and_contradiction() -> None:
@@ -185,8 +194,7 @@ def test_negative_control_unavailable_full_text_and_contradiction() -> None:
     assert pavlova_trace.extracted_depth == "abstract_only"
     assert pavlova_trace.first_loss == "text_unavailable"
     pavlova_claim = next(c for c in no_ft_report.claim_checks if "PMID:37169370" in c.cited_ids)
-    assert pavlova_claim.verdict == "unsupported"
-    assert pavlova_claim.reason == "insufficient_extraction_depth"
+    assert pavlova_claim.flags == ["depth_requirement_unmet"]
 
     # Contradictory over-generalization
     contradictory = rotator.scripted.model_copy(
@@ -198,18 +206,41 @@ def test_negative_control_unavailable_full_text_and_contradiction() -> None:
         }
     )
     contra_report = evaluate_case(rotator, scripted_override=contradictory)
-    assert contra_report.contradictions == 1
+    assert contra_report.contradiction_phrase_flags == 1
     assert contra_report.flagged_claims.numerator == 1
     assert contra_report.flagged_claims.denominator == 2
 
 
+def test_multiple_flags_on_one_sentence_leave_both_target_traces_intact() -> None:
+    rotator = next(c for c in load_dataset().cases if c.case_id == "R02-rotator-cuff-alias")
+    script = rotator.scripted.model_copy(
+        update={
+            "synthesis_body_md": "A universal shoulder schedule is 3 sets [PMID:40165544] [PMID:37169370]."
+        }
+    )
+    report = evaluate_case(rotator, scripted_override=script)
+    assert report.contradiction_phrase_flags == report.precision_flags == 1
+    assert report.flagged_claims.numerator == report.flagged_claims.denominator == 1
+    assert [trace.first_loss for trace in report.target_traces] == ["cited", "cited"]
+
+
 def test_evals_cli_research_command(tmp_path: Path) -> None:
     out_file = tmp_path / "baseline.json"
-    result = CliRunner().invoke(app, ["research", "--output", str(out_file)])
+    result = CliRunner().invoke(app, ["research", "--cutoff", "1", "--output", str(out_file)])
     assert result.exit_code == 0, result.output
     parsed = json.loads(out_file.read_text(encoding="utf-8"))
     assert parsed["mode"] == "scripted"
-    assert parsed["aggregate"]["recall_at_5"] == {"numerator": 4, "denominator": 6, "value": 0.6667}
+    assert parsed["cutoff_k"] == 1
+    assert parsed["aggregate"]["recall_at_k"] == {"numerator": 3, "denominator": 6, "value": 0.5}
+    assert "recall_at_5" not in parsed["aggregate"]
+    assert parsed["cases"][0]["recall_at_k"]["numerator"] == 1
+
+
+@pytest.mark.parametrize("cutoff", [0, -1])
+def test_invalid_cutoff_rejected(cutoff: int) -> None:
+    with pytest.raises(ValueError, match="cutoff_k"):
+        run_benchmark(cutoff_k=cutoff)
+    assert CliRunner().invoke(app, ["research", "--cutoff", str(cutoff)]).exit_code == 2
 
 
 def test_expanded_guideline_search_improves_shoulder_recall_without_regressions() -> None:
@@ -247,10 +278,10 @@ def test_expanded_guideline_search_improves_shoulder_recall_without_regressions(
     assert "40165544" not in r01_expanded.guideline_query
     assert "40165544" not in r01_expanded.question_query
     r01_report = evaluate_case(r01, scripted_override=r01_expanded)
-    assert r01_report.recall_at_5.numerator == 2 and r01_report.recall_at_5.denominator == 2
+    assert r01_report.recall_at_k.numerator == 2 and r01_report.recall_at_k.denominator == 2
     assert (
-        r01_report.recall_at_5.numerator
-        > base_by_id["R01-shoulder-impingement"].recall_at_5.numerator
+        r01_report.recall_at_k.numerator
+        > base_by_id["R01-shoulder-impingement"].recall_at_k.numerator
     )
     assert "PMID:39990001" in r01_report.returned_ids
     assert "PMID:39990001" not in r01_report.shortlisted_ids
@@ -276,7 +307,7 @@ def test_expanded_guideline_search_improves_shoulder_recall_without_regressions(
         }
     )
     r03_report = evaluate_case(r03, scripted_override=r03_expanded)
-    assert r03_report.recall_at_5 == base_by_id["R03-achilles-control"].recall_at_5
+    assert r03_report.recall_at_k == base_by_id["R03-achilles-control"].recall_at_k
     assert r03_report.http_calls == base_by_id["R03-achilles-control"].http_calls
     assert "PMID:39990199" not in r03_report.shortlisted_ids
 

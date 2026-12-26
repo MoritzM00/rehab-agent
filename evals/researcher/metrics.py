@@ -7,7 +7,6 @@ from collections.abc import Sequence
 from evals.researcher.models import (
     AggregateMetrics,
     CaseReport,
-    ClaimCheckResult,
     LossReason,
     RatioMetric,
     ResearchCase,
@@ -28,7 +27,6 @@ def _depth_value(raw: str | None) -> SourceDepth:
 def trace_targets(
     case: ResearchCase,
     diagnostics: PipelineDiagnostics,
-    claim_checks: Sequence[ClaimCheckResult],
     *,
     cutoff_k: int = 5,
 ) -> list[TargetTrace]:
@@ -47,8 +45,6 @@ def trace_targets(
         extracted_depth = _depth_value(diagnostics.extracted_papers.get(target))
         cited = target in cited_set
 
-        target_claims = [c for c in claim_checks if target in c.cited_ids]
-        has_bad_claim = any(c.flagged for c in target_claims)
         needs_full_text = target in ft_requested_set or case.source_depth.get(target) == "full_text"
 
         first_loss: LossReason
@@ -62,8 +58,6 @@ def trace_targets(
             first_loss = "text_unavailable"
         elif not cited:
             first_loss = "synthesis_omitted"
-        elif has_bad_claim:
-            first_loss = "unsupported_claim"
         else:
             first_loss = "cited"
 
@@ -83,8 +77,8 @@ def trace_targets(
 
 def aggregate_reports(cases: Sequence[CaseReport]) -> AggregateMetrics:
     """Aggregate case-level metrics with explicit denominators and loss counts."""
-    recall_num = sum(c.recall_at_5.numerator for c in cases)
-    recall_den = sum(c.recall_at_5.denominator for c in cases)
+    recall_num = sum(c.recall_at_k.numerator for c in cases)
+    recall_den = sum(c.recall_at_k.denominator for c in cases)
     sel_num = sum(c.relevant_selections.numerator for c in cases)
     sel_den = sum(c.relevant_selections.denominator for c in cases)
     claim_num = sum(c.flagged_claims.numerator for c in cases)
@@ -96,12 +90,12 @@ def aggregate_reports(cases: Sequence[CaseReport]) -> AggregateMetrics:
             loss_counts[trace.first_loss] = loss_counts.get(trace.first_loss, 0) + 1
 
     return AggregateMetrics(
-        recall_at_5=RatioMetric(recall_num, recall_den),
+        recall_at_k=RatioMetric(recall_num, recall_den),
         relevant_selections=RatioMetric(sel_num, sel_den),
         flagged_claims=RatioMetric(claim_num, claim_den),
         duplicates_removed=sum(c.duplicates_removed for c in cases),
-        contradictions=sum(c.contradictions for c in cases),
-        unsupported_precision=sum(c.unsupported_precision for c in cases),
+        contradiction_phrase_flags=sum(c.contradiction_phrase_flags for c in cases),
+        precision_flags=sum(c.precision_flags for c in cases),
         http_calls=sum(c.http_calls for c in cases),
         llm_calls=sum(c.llm_calls for c in cases),
         total_tokens=sum(c.total_tokens for c in cases),
