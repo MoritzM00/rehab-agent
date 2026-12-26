@@ -32,6 +32,7 @@ packages = ["src/rehab_agent"]
 [dependency-groups]
 dev = [
     "pre-commit>=4.0.0",
+    "pydantic-evals>=2.84.0",
     "pytest>=8.3.0",
     "ruff>=0.11.0",
     "ty>=1.0.0",

@@ -1,0 +1,6 @@
+{
+  "body_md": "The guideline describes rehabilitation [PMID:40165544]. The guideline specifies 3 sets [PMID:40165544].",
+  "allowed_ids": ["PMID:40165544"],
+  "scope_only_ids": ["PMID:40165544"],
+  "extracted_depth": {"PMID:40165544": "abstract_only"}
+}

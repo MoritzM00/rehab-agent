@@ -26,7 +26,7 @@ First-party terms checked on `2026-12-21` without scraping, account creation, pa
 
 ## Coverage Comparison Against `#73` Benchmark Cases
 
-Comparison against the four reviewed synthetic cases in [cases.json](../../evals/research/cases.json) (`R01`–`R04`), evaluated conceptually and against PubMed/MEDLINE indexing without scraping either site:
+Comparison against the four reviewed synthetic cases in [cases.json](../../evals/researcher/cases.json) (`R01`–`R04`), evaluated conceptually and against PubMed/MEDLINE indexing without scraping either site:
 
 | Case | PubMed baseline targets | PEDro coverage & delta | Cochrane Library coverage & delta | Effect on evidence selection |
 | --- | --- | --- | --- | --- |
@@ -38,7 +38,7 @@ Comparison against the four reviewed synthetic cases in [cases.json](../../evals
 ### Reproducible Comparison Protocol
 
 To reproduce this assessment without violating provider terms:
-1. Inspect the benchmark questions and canonical IDs in [evals/research/cases.json](../../evals/research/cases.json).
+1. Inspect the benchmark questions and canonical IDs in [evals/researcher/cases.json](../../evals/researcher/cases.json).
 2. Query PubMed (or Europe PMC) for `"Cochrane Database Syst Rev"[Journal]` paired with each case's clinical terms to verify CDSR overlap directly through permitted APIs.
 3. Review PEDro's [Fair Use](https://pedro.org.au/english/about/fair-use/) page and Cochrane Library's [Terms](https://www.cochranelibrary.com/about/terms) / [Permissions](https://www.cochranelibrary.com/about/permissions) pages before considering any automated client.
 4. Where a user manually discovers a relevant paper on PEDro or Cochrane CENTRAL that is missing from automated PubMed results, pass its PMID or DOI directly to `rehab-agent` so it resolves through the existing verified PubMed/Crossref path.
