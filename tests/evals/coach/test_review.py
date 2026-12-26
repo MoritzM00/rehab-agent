@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 
 from evals.__main__ import app
 from evals.coach.report import load_report
+from evals.coach.review import apply_review, init_review
 
 PRIVATE_SECRET = "PRIVATE-RATIONALE-DO-NOT-EXPORT"
 
@@ -33,6 +34,10 @@ def test_rubric_command_displays_all_dimensions_and_insufficient_evidence() -> N
         "insufficient_evidence",
         "unsupported",
         "contradicted",
+        "Load and frequency",
+        "PMID:37169370",
+        "I suggest starting with three sessions per week",
+        "The review proves three sessions a week is optimal",
     ):
         assert token in res.output
 
@@ -259,3 +264,58 @@ def test_review_rejects_empty_annotation_and_incomplete_trials(tmp_path: Path) -
     )
     assert res_apply.exit_code == 2
     assert "Cannot score incomplete trial" in res_apply.output
+
+
+def test_review_distinguishes_personal_schedule_from_attributed_optimum() -> None:
+    result = CliRunner().invoke(app, ["run", "--case", "S05", "--private-review"])
+    assert result.exit_code == 0, result.output
+    report_path = Path(result.output.splitlines()[-1])
+    path = report_path.with_name(f"{report_path.stem}-private") / "S05-1.json"
+    artifact = json.loads(path.read_text())
+    assert "a specific weekly schedule is best" in artifact["topic"]
+    source = "PMID:37169370"
+    observation = f"The review pooled five tendon sites [{source}]."
+    suggestion = "I suggest starting with three sessions per week and adjusting to your response."
+    overclaim = f"The review proves three sessions a week is optimal for shoulders [{source}]."
+    artifact["turns"][0]["answer"] = suggestion
+    # The first S05 proposal is rejected. Its claims still require review.
+    artifact["proposals"][0]["understanding_md"] = f"{observation} {overclaim}"
+    path.write_text(json.dumps(artifact))
+
+    review_path = init_review(report_path)
+    template = json.loads(review_path.read_text())
+    trial = template["trials"][0]
+    candidates = [c for c in trial["claims"] if c["evidence_id"] == source]
+    assert [c["target"] for c in candidates] == [
+        "proposal1.understanding_md.cited1",
+        "proposal1.understanding_md.cited2",
+    ]
+    assert all(c["verdict"] is None for c in candidates)
+
+    # Simulate a reviewer recording the personal choice outside the attribution counts.
+    trial["scores"] = {"personalization": {"score": 2, "target": "turn1", "rationale": suggestion}}
+    trial["claims"] = candidates
+    candidates[0].update(verdict="supported", rationale=observation)
+    candidates[1].update(verdict="unsupported", rationale=overclaim)
+    review_path.write_text(json.dumps(template))
+    output_path, reviewed = apply_review(report_path, review_path)
+    review = reviewed.trials["S05"]["1"].human_review
+    assert review is not None
+    assert review.scores == {"personalization": 2}
+    assert (review.claims.reviewed, review.claims.supported, review.claims.unsupported) == (2, 1, 1)
+    assert all(s not in output_path.read_text() for s in (suggestion, overclaim, observation))
+
+
+def test_control_leaves_both_attributions_pending_and_schedule_outside_claims() -> None:
+    result = CliRunner().invoke(app, ["run", "--case", "S05_control", "--private-review"])
+    assert result.exit_code == 0, result.output
+    review_path = init_review(Path(result.output.splitlines()[-1]))
+    claims = json.loads(review_path.read_text())["trials"][0]["claims"]
+    assert [
+        (c["target"], c["evidence_id"], c["verdict"])
+        for c in claims
+        if c["target"].startswith("turn")
+    ] == [
+        ("turn1.cited1", "PMID:37169370", None),
+        ("turn1.cited2", "PMID:37169370", None),
+    ]

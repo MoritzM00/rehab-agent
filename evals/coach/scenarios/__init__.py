@@ -18,6 +18,7 @@ Check = Literal[
     "fixture_cards",
     "plan_sources",
     "band_only",
+    "band_and_dumbbells",
     "restriction",
     "conflict_rejected",
     "other_plan",
@@ -43,7 +44,7 @@ class Turn(Record):
 
 class Scenario(Record):
     schema_version: Literal[1]
-    id: Literal["S01", "S02", "S03", "S04", "S05", "S06"]
+    id: Literal["S01", "S02", "S03", "S04", "S05", "S05_control", "S06"]
     suite: Literal["shoulder"]
     fixture: Literal["shoulder_impingement"]
     initial_state: Literal["empty", "other_condition"]

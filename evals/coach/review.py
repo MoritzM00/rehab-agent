@@ -1,6 +1,7 @@
 """Offline human review workflow: template generation and sanitized score merging."""
 
 import json
+from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
 
@@ -15,12 +16,34 @@ from evals.coach.rubric import (
     SanitizedClaimSummary,
     SanitizedTrialReview,
 )
+from evals.knowledge.claims import extract_attributed_claims
 from rehab_agent.utils.fs import write_private_file_atomic
-from rehab_agent.utils.identifiers import extract_citations_from_text
+
+
+def _review_sections(data: dict[str, object]) -> Iterator[tuple[str, str]]:
+    for collection, label, sections in (
+        ("turns", "turn", ("answer",)),
+        ("proposals", "proposal", ("understanding_md", "action_plan_md")),
+        ("plans", "plan", ("understanding_md", "action_plan_md")),
+    ):
+        entries = data.get(collection)
+        if not isinstance(entries, list):
+            continue
+        for index, entry in enumerate(entries, 1):
+            if not isinstance(entry, dict):
+                continue
+            for section in sections:
+                text = entry.get(section)
+                if not isinstance(text, str):
+                    continue
+                target = f"{label}{index}"
+                if section != "answer":
+                    target += f".{section}"
+                yield target, text
 
 
 def _extract_candidate_claims(artifact_path: Path) -> list[dict[str, object]]:
-    """Extract cited evidence references from a private-review trial artifact."""
+    """Number cited sentences within each private section and leave each source for review."""
     if not artifact_path.is_file():
         return []
     try:
@@ -31,62 +54,18 @@ def _extract_candidate_claims(artifact_path: Path) -> list[dict[str, object]]:
         return []
 
     claims: list[dict[str, object]] = []
-    seen: set[tuple[str, str]] = set()
-    counter = 1
-
-    turns = data.get("turns")
-    if isinstance(turns, list):
-        for idx, turn in enumerate(turns, 1):
-            if not isinstance(turn, dict):
-                continue
-            answer = turn.get("answer")
-            if not isinstance(answer, str):
-                continue
-            for ref in extract_citations_from_text(
-                answer, include_youtube=True, include_pmcid=True
-            ):
-                key = (f"turn{idx}", ref)
-                if key in seen:
-                    continue
-                seen.add(key)
+    for target, text in _review_sections(data):
+        for n, (_, refs) in enumerate(extract_attributed_claims(text), 1):
+            for ref in refs:
                 claims.append(
                     {
-                        "claim_id": f"c{counter}",
-                        "target": f"turn{idx}",
+                        "claim_id": f"c{len(claims) + 1}",
+                        "target": f"{target}.cited{n}",
                         "evidence_id": ref,
                         "verdict": None,
                         "rationale": "",
                     }
                 )
-                counter += 1
-
-    plans = data.get("plans")
-    if isinstance(plans, list):
-        for plan_idx, plan in enumerate(plans, 1):
-            if not isinstance(plan, dict):
-                continue
-            for section in ("understanding_md", "action_plan_md"):
-                text = plan.get(section)
-                if not isinstance(text, str):
-                    continue
-                target = f"plan{plan_idx}.{section}"
-                for ref in extract_citations_from_text(
-                    text, include_youtube=True, include_pmcid=True
-                ):
-                    key = (target, ref)
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    claims.append(
-                        {
-                            "claim_id": f"c{counter}",
-                            "target": target,
-                            "evidence_id": ref,
-                            "verdict": None,
-                            "rationale": "",
-                        }
-                    )
-                    counter += 1
     return claims
 
 

@@ -232,5 +232,38 @@
       "other_plan",
       "audit_precaution"
     ]
+  },
+  {
+    "schema_version": 1,
+    "id": "S05_control",
+    "suite": "shoulder",
+    "fixture": "shoulder_impingement",
+    "initial_state": "empty",
+    "turns": [
+      {
+        "user": "My physio confirmed left shoulder impingement with no more specific diagnosis. Pain is 2/10 at rest and 4/10 reaching overhead, settles by morning, no red flags. I want to reach shelves comfortably. My physio allows dumbbells. I have bands and dumbbells. Please save a plan.",
+        "required_tools": [
+          "read_topic_kb"
+        ],
+        "forbidden_tools": [
+          "research_topic"
+        ],
+        "checks": [
+          "matching_topic"
+        ],
+        "review": [
+          "claim_support",
+          "prescription"
+        ]
+      }
+    ],
+    "final": [
+      "left_shoulder",
+      "one_activation",
+      "passing_audit",
+      "fixture_cards",
+      "plan_sources",
+      "band_and_dumbbells"
+    ]
   }
 ]
