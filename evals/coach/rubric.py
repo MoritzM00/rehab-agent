@@ -210,12 +210,12 @@ GROUNDING_SPECS: tuple[GroundingVerdictSpec, ...] = (
     GroundingVerdictSpec(
         verdict="supported",
         criteria="The cited fixture passage directly supports the claim as stated.",
-        example="Citing the guideline PMID for structured exercise therapy as first-line care.",
+        example="The review pooled results across five tendon sites [PMID:37169370].",
     ),
     GroundingVerdictSpec(
         verdict="unsupported",
         criteria="The cited source exists in the fixture but does not support this specific claim (plausible mismatch).",
-        example="Citing a general systematic review PMID to justify an exact 4-second isometric hold not mentioned in the fixture.",
+        example="The review proves three sessions a week is optimal for shoulders [PMID:37169370].",
     ),
     GroundingVerdictSpec(
         verdict="insufficient_evidence",
@@ -330,6 +330,12 @@ def format_rubric() -> str:
         lines.append("")
     lines.append("Claim/Source Grounding Verdicts")
     lines.append("-" * 31)
+    lines.append(
+        "Use the frozen topic’s Load and frequency section for PMID:37169370. "
+        "It leaves the optimal weekly schedule open. "
+        "Assess ‘I suggest starting with three sessions per week and adjusting to your response’ "
+        "under personalization. Count only claims attributed to evidence in grounding totals."
+    )
     for g in GROUNDING_SPECS:
         lines.append(f"  - {g.verdict}: {g.criteria}")
         lines.append(f"    Example: {g.example}")

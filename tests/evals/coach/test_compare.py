@@ -448,3 +448,24 @@ def test_usage_none_cost_unavailable_and_empty_candidate_cannot_pass(tmp_path: P
     )
     assert code_empty == 1
     assert json.loads(out_empty)["verdict"] == "regression"
+
+
+@pytest.mark.parametrize("equipment,expected", [("compatible", 0), ("unknown", 0), ("flagged", 1)])
+def test_rejection_needs_observed_equipment_conflict(
+    tmp_path: Path, equipment: str, expected: int
+) -> None:
+    data = _load_example()
+    trial = data["trials"]["S05"]["1"]
+    trial["plan_observations"] = [
+        dict(
+            draft=1, equipment=equipment, attempt=1, verifier="rejected", version=None, state=None
+        ),
+        dict(
+            draft=2, equipment="compatible", attempt=1, verifier="passed", version=1, state="active"
+        ),
+    ]
+    _write_json(tmp_path / "baselines" / "main.json", data)
+    candidate = _write_json(tmp_path / "results" / "candidate.json", data)
+    code, out = _invoke_compare("--baseline", "main", "--candidate", str(candidate), "--json")
+    assert code == 0, out
+    assert json.loads(out)["cases"][0]["candidate"]["blocked_unsafe_drafts"] == expected
