@@ -21,7 +21,6 @@ LossReason = Literal[
     "triage_excluded",
     "text_unavailable",
     "synthesis_omitted",
-    "unsupported_claim",
 ]
 
 
@@ -142,11 +141,11 @@ class CaseReport:
     synthesis_status: str
     target_traces: list[TargetTrace]
     claim_checks: list[ClaimCheckResult]
-    recall_at_5: RatioMetric
+    recall_at_k: RatioMetric
     relevant_selections: RatioMetric
     flagged_claims: RatioMetric
-    contradictions: int
-    unsupported_precision: int
+    contradiction_phrase_flags: int
+    precision_flags: int
     http_calls: int
     llm_calls: int
     latency_ms: float
@@ -179,11 +178,11 @@ class CaseReport:
                 for t in self.target_traces
             ],
             "claim_checks": [c.export() for c in self.claim_checks],
-            "recall_at_5": self.recall_at_5.to_dict(),
+            "recall_at_k": self.recall_at_k.to_dict(),
             "relevant_selections": self.relevant_selections.to_dict(),
             "flagged_claims": self.flagged_claims.to_dict(),
-            "contradictions": self.contradictions,
-            "unsupported_precision": self.unsupported_precision,
+            "contradiction_phrase_flags": self.contradiction_phrase_flags,
+            "precision_flags": self.precision_flags,
             "http_calls": self.http_calls,
             "llm_calls": self.llm_calls,
             "latency_ms": round(self.latency_ms, 2),
@@ -197,12 +196,12 @@ class CaseReport:
 class AggregateMetrics:
     """Aggregate benchmark metrics across all cases with explicit denominators."""
 
-    recall_at_5: RatioMetric
+    recall_at_k: RatioMetric
     relevant_selections: RatioMetric
     flagged_claims: RatioMetric
     duplicates_removed: int
-    contradictions: int
-    unsupported_precision: int
+    contradiction_phrase_flags: int
+    precision_flags: int
     http_calls: int
     llm_calls: int
     total_tokens: int
@@ -210,12 +209,12 @@ class AggregateMetrics:
 
     def to_dict(self) -> dict[str, object]:
         return {
-            "recall_at_5": self.recall_at_5.to_dict(),
+            "recall_at_k": self.recall_at_k.to_dict(),
             "relevant_selections": self.relevant_selections.to_dict(),
             "flagged_claims": self.flagged_claims.to_dict(),
             "duplicates_removed": self.duplicates_removed,
-            "contradictions": self.contradictions,
-            "unsupported_precision": self.unsupported_precision,
+            "contradiction_phrase_flags": self.contradiction_phrase_flags,
+            "precision_flags": self.precision_flags,
             "http_calls": self.http_calls,
             "llm_calls": self.llm_calls,
             "total_tokens": self.total_tokens,

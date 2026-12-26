@@ -1,8 +1,48 @@
-# Offline evaluations and release checks
+# Evaluation strategy and release checks
 
-[Backend roadmap](../../ROADMAP.md#backend-implementation-plan) · Proposed design
+[Backend roadmap](../../ROADMAP.md#backend-implementation-plan) · [Evaluation guide](../../evals/README.md)
 
-Start with deterministic tests for the first milestone. Extend the same cases across planning, research and adaptation. A scripted model tests the application’s response to a known output. Assess model quality separately with reviewed examples.
+## What should each evaluation tell us?
+
+We want to change the Coach prompt, the literature providers and the synthesis process independently and tell which change helped. Start each evaluation at a boundary where we can hold the input fixed. Keep three separate results.
+
+| Subject | Hold fixed | Observe | Decision this supports |
+| --- | --- | --- | --- |
+| Coach | Synthetic conversation, patient state, reviewed KB and exercise cards | Actions, proposed plan, explanation and saved state | Did the Coach use the available knowledge and respect the patient's constraints? |
+| Researcher | Research questions and a set of candidate papers with known access limits | Selection, text obtained, information extracted and the first point each target disappeared | Did the Researcher recover the evidence it could reach? |
+| Generated KB | Research questions and the exact passages supplied to synthesis | Article claims, citations, omissions and explicitly stated gaps | Did synthesis preserve what the evidence says and answer the questions it could? |
+
+The Coach benchmark accepts multiple plans. Review decisions against the supplied knowledge, including its limitations. Assess the clinical quality of the underlying evidence separately. A new Researcher run must never silently replace the [frozen Coach library](../../evals/coach/fixtures/shoulder_impingement/README.md).
+
+### Worked example — where did the claim come from?
+
+The [shoulder fixture](../../evals/coach/fixtures/shoulder_impingement/topic.md) describes pooled evidence across tendon sites. It leaves the optimal weekly schedule open. Suppose the saved plan says “the research proves three sessions per week is best.”
+
+| Observation | Interpretation |
+| --- | --- |
+| The KB preserves the uncertainty, but the Coach claims an optimum | Coach attribution failure. A proposed starting schedule clearly described as a personal choice could pass. |
+| The KB itself claims an optimum absent from the supplied passages | Synthesis failure. Record whether the Coach represented that KB faithfully. The patient-facing assertion still needs correction. |
+| The relevant passage was accessible but dropped before synthesis | Researcher failure. Trace whether selection or extraction lost it. |
+| Only a scope abstract was accessible and the article identifies the gap | Record limited access and an unanswered question. Credit the article for acknowledging uncertainty. |
+
+These observations can coexist. An inaccessible paper never excuses an invented claim. For KB coverage, count answered questions both among those answerable from the supplied passages and among all questions asked. For example, answering both available questions out of five gives 2/2 and 2/5. Review the answerability labels independently of the generated article.
+
+### How to run the comparisons
+
+- **Scripted controls in CI** exercise tool enforcement, isolation, persistence and the evaluators themselves. The current [Researcher runner](../../evals/researcher/runner.py) scripts query planning, triage and synthesis and passes through source text. Its `flagged_claims` counts attributed sentences that trigger screening rules. Semantic support remains unknown until someone checks the passage.
+- **Controlled model trials** (available for Coach, planned for Researcher and synthesis) vary one component at a time. Run the Coach against the frozen library with research disabled. For Researcher selection, inject candidates before triage. For synthesis, inject passages after extraction. Keep expected IDs, answerability labels and review notes out of prompts. Save observations so reviewers can reassess them without another model call.
+- **Live provider trials** (planned) compare discovery and access under equal budgets. Track which additional usable passages a provider supplied. Keep these results separate from controlled trials. Use a small end-to-end run later to check handoffs.
+
+## Implementation order
+
+[ADR 005](../decisions/005-evaluation-boundaries.md) records why the Coach uses Pydantic Evals for serial trials and tool checks. Keep review artifacts private and require human calibration before adding model judges.
+
+| Change | Acceptance example |
+| --- | --- |
+| Coach behavior (implemented) | [S04 and S05](../../evals/coach/scenarios/shoulder.json) separate draft equipment, verifier decisions and activations. A compliant first draft needs no rejection. |
+| Coach coherence ([#70](https://github.com/MoritzM00/rehab-agent/issues/70)) | Vary a clinician restriction while holding equipment fixed. Review a personalized schedule and a claim of proven optimal dosing against the same excerpt. |
+| Controlled selection ([#79](https://github.com/MoritzM00/rehab-agent/issues/79)) | Give real triage a [fixed candidate set](../../evals/researcher/cases.json) with a relevant paper and distractor. Distinguish an unselected paper from selected but inaccessible text. |
+| KB fidelity | Replay one question with and without the needed passage. Inspect claim support and coverage independently of retrieval. |
 
 ## Running the initial matrix
 
@@ -151,7 +191,7 @@ In [#70](https://github.com/MoritzM00/rehab-agent/issues/70), offline comparison
 
 [Discovery design](04-researcher.md#evidence-discovery-and-full-text-access) · Scripted baseline implemented for [#73](https://github.com/MoritzM00/rehab-agent/issues/73); comparisons planned for [#79](https://github.com/MoritzM00/rehab-agent/issues/79). Run `uv run python -m evals research` or `uv run pytest -v tests/evals/researcher/test_benchmark.py` offline. The versioned dataset and scripted baseline live in `evals/researcher/{cases.json,baseline.json}`, separate from `evals/coach/fixtures/shoulder_impingement/`.
 
-The scripted report uses schema 2. Its `flagged_claims` ratio counts rule violations among attributed sentences. The frozen v1 snapshot counted unflagged claims as supported. Exclude that field from comparisons. Run `uv run python -m evals knowledge evals/knowledge/example.json` to apply the same checks to a supplied article without invoking the pipeline. Passage-level support and question coverage still require review.
+The scripted report uses schema 2. Its `flagged_claims` ratio counts attributed sentences with at least one screening flag. Flags never change a target’s first loss. Compare `recall_at_k` at the same positive `cutoff_k` (default 5). The frozen v1 snapshot counted unflagged claims as supported. Exclude that field from comparisons. Run `uv run python -m evals knowledge evals/knowledge/example.json` to apply the same checks to a supplied article without invoking the pipeline. Passage-level support and question coverage still require review.
 
 Keep versioned search cases separate from the seeded Coach library. Start each discovery case with an empty temporary cache unless the case explicitly tests reuse. Store a synthetic clinical question, population, relevant canonical IDs, acceptable alternatives, distractors, source depth, reviewer rationale and review date. Keep the expected IDs and grading labels outside the model input. Treat the reviewed set as a sample of relevant literature.
 
@@ -168,7 +208,7 @@ Keep versioned search cases separate from the seeded Coach library. Start each d
 1. Capture the existing pipeline before changing queries. In CI, use synthetic responses, scripted stages, temporary SQLite and mocked HTTP. Deliberately drop a target, swap a citation and invent a precise dose to verify the graders. These checks measure pipeline behavior on supplied inputs.
 2. Record each canonical ID at retrieval, merge, ranked shortlist, extraction and citation. Retain the query role, provider, rank, decision reason and access depth. Report the first loss per target. A retrieved paper may be correctly excluded from synthesis.
 3. Compare the baseline against expanded PubMed, then add ranking, discovery providers and text access one at a time. Hold cases, model, unrelated prompts, cutoff and total budgets fixed. Record revisions, settings, retries, requests, elapsed time, token use and stops. Only run live trials on approved synthetic inputs with explicit budgets. Keep those results separate from scripted checks.
-4. For each case report reviewed targets in the first five unique ranked papers divided by all reviewed targets, relevant selections divided by selections reviewed, duplicate records removed and additional supported passages by provider. Report supported claims divided by attributed claims reviewed, with contradictions and unsupported precision listed separately. Show counts and unavailable denominators. Report incomplete trials separately.
+4. For each case report reviewed targets in the first k unique ranked papers divided by all reviewed targets, relevant selections divided by selections reviewed, duplicate records removed and additional supported passages by provider. Report supported claims divided by attributed claims reviewed, with contradictions and unsupported precision listed separately. Show counts and unavailable denominators. Report incomplete trials separately.
 5. Review the exact retrieved passage for each sampled claim, including population, intervention, outcome and follow-up. Distinguish video cues from research evidence. Publish only sanitized case IDs, source IDs, reason codes and aggregate measures. Keep raw articles, transcripts, credentials and patient text out of fixtures and reports.
 
 Require passing deterministic controls and no new unsupported attributed claims in the reviewed comparison before promotion. Report remaining errors and costs even when retrieval improves. Record a keep, revise or defer decision per provider. Set quantitative improvement targets after reviewing the baseline.
