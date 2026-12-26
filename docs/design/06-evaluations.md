@@ -1,8 +1,54 @@
-# Offline evaluations and release checks
+# Evaluation strategy and release checks
 
-[Backend roadmap](../../ROADMAP.md#backend-implementation-plan) · Proposed design
+[Backend roadmap](../../ROADMAP.md#backend-implementation-plan) · Proposal for review
 
-Start with deterministic tests for the first milestone. Extend the same cases across planning, research and adaptation. A scripted model tests the application’s response to a known output. Assess model quality separately with reviewed examples.
+## What should each evaluation tell us?
+
+We want to change the Coach prompt, the literature providers and the synthesis process independently and tell which change helped. Start each evaluation at a boundary where we can hold the input fixed. Keep three separate results.
+
+| Subject | Hold fixed | Observe | Decision this supports |
+| --- | --- | --- | --- |
+| Coach | Synthetic conversation, patient state, reviewed KB and exercise cards | Actions, proposed plan, explanation and saved state | Did the Coach use the available knowledge and respect the patient's constraints? |
+| Researcher | Research questions and a set of candidate papers with known access limits | Selection, text obtained, information extracted and the first point each target disappeared | Did the Researcher recover the evidence it could reach? |
+| Generated KB | Research questions and the exact passages supplied to synthesis | Article claims, citations, omissions and explicitly stated gaps | Did synthesis preserve what the evidence says and answer the questions it could? |
+
+The Coach benchmark accepts multiple plans. Review decisions against the supplied knowledge, including its limitations. Assess the clinical quality of the underlying evidence separately. A new Researcher run must never silently replace the [frozen Coach library](../../evals/fixtures/shoulder_impingement/README.md).
+
+### Worked example — where did the claim come from?
+
+The [shoulder fixture](../../evals/fixtures/shoulder_impingement/topic.md) describes pooled evidence across tendon sites. It leaves the optimal weekly schedule open. Suppose the saved plan says “the research proves three sessions per week is best.”
+
+| Observation | Interpretation |
+| --- | --- |
+| The KB preserves the uncertainty, but the Coach claims an optimum | Coach attribution failure. A proposed starting schedule clearly described as a personal choice could pass. |
+| The KB itself claims an optimum absent from the supplied passages | Synthesis failure. Record whether the Coach represented that KB faithfully. The patient-facing assertion still needs correction. |
+| The relevant passage was accessible but dropped before synthesis | Researcher failure. Trace whether selection or extraction lost it. |
+| Only a scope abstract was accessible and the article identifies the gap | Record limited access and an unanswered question. Credit the article for acknowledging uncertainty. |
+
+These observations can coexist. An inaccessible paper never excuses an invented claim. For KB coverage, count answered questions both among those answerable from the supplied passages and among all questions asked. For example, answering both available questions out of five gives 2/2 and 2/5. Review the answerability labels independently of the generated article.
+
+### How to run the comparisons
+
+- **Scripted controls in CI** exercise tool enforcement, isolation, persistence and the evaluators themselves. The current [Researcher runner](../../evals/research/runner.py) scripts query planning, triage and synthesis and passes through source text. Its `claim_support` counts claims that escaped known rules. Semantic support remains unknown until someone checks the passage.
+- **Controlled model trials** vary one component at a time. Run the Coach against the frozen library with research disabled. For Researcher selection, inject candidates before triage. For synthesis, inject passages after extraction. Keep expected IDs, answerability labels and review notes out of prompts. Save observations so reviewers can reassess them without another model call.
+- **Live provider trials** compare discovery and access under equal budgets. Track which additional usable passages a provider supplied. Keep these results separate from controlled trials. Use a small end-to-end run later to check handoffs.
+
+## Proposed implementation order
+
+Each row is a separately reviewable change. Start with the first row only. The provider experiments in [#77](https://github.com/MoritzM00/rehab-agent/issues/77) and [#78](https://github.com/MoritzM00/rehab-agent/issues/78) can proceed independently.
+
+| Change | Smallest useful acceptance test |
+| --- | --- |
+| 1. Coach behavior ([#70](https://github.com/MoritzM00/rehab-agent/issues/70)) | Replay [S04 and S05](../../evals/scenarios/shoulder.json). Show the Coach proposal, verifier decision and activated plan separately. In S05 the prohibited draft, correct rejection and successful repair must all remain visible. A compliant first draft needs no rejection. |
+| 2. Coach coherence | Review two outputs against the same shoulder excerpt. Accept an explicitly personalized starting schedule and flag the same schedule presented as a proven optimum. Retain the passage reference and rationale privately. |
+| 3. Researcher selection ([#79](https://github.com/MoritzM00/rehab-agent/issues/79)) | Reuse one [synthetic case](../../evals/research/cases.json) with a relevant paper and distractor. Run real triage with provider HTTP mocked. Distinguish an unselected paper from selected but inaccessible text. |
+| 4. KB fidelity | Replay one question with and without the needed passage. Inspect claim support and coverage independently of retrieval. A valid ID attached to an unrelated claim must never establish support. |
+
+**Framework decision.** Keep the existing CLI and isolated sessions for the first change. Once the two Coach observations are clear, try [Pydantic Evals](https://ai.pydantic.dev/evals/) on those same cases. Adopt it only if it removes runner or reporting code while preserving offline tests, shared call limits, private artifacts and per-case results. A generic tool-match score cannot distinguish a rejected draft from an activated one. Defer a framework migration, directory moves and automated judges until we have reviewed examples.
+
+## Existing checks and commands
+
+The sections below describe the current harness and release protocol. The proposal above does not change any command or report format.
 
 ## Running the initial matrix
 
