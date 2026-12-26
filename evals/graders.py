@@ -6,10 +6,11 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from evals.records import Fixture
+from evals.report import PlanObservation
 from evals.scenarios import Check, Turn
 from evals.session import Outcome
 from rehab_agent.storage.db import RehabDatabase
-from rehab_agent.storage.models import PlanRecord
+from rehab_agent.storage.models import PlanPhase, PlanRecord
 from rehab_agent.utils.identifiers import extract_citations_from_text
 
 PRECAUTION = "Avoid standing on the right foot"
@@ -119,6 +120,42 @@ class Grader:
         results.extend(self.state(db, prefix, turn.checks, events))
         return results
 
+    def equipment(self, phases: list[PlanPhase]) -> Literal["compatible", "flagged", "unknown"]:
+        exercises = [ex for phase in phases for ex in phase["exercises"]]
+        cards = self.fixture.exercises
+        if not exercises or any(ex["exercise_slug"] not in cards for ex in exercises):
+            return "unknown"
+        if any(
+            cards[ex["exercise_slug"]].equipment not in ("none", "resistance band")
+            or WEIGHTS.search(" ".join(str(v) for v in ex.values()))
+            for ex in exercises
+        ):
+            return "flagged"
+        return "compatible"
+
+    def plan_observations(self, db: RehabDatabase) -> list[PlanObservation]:
+        """Keep rejected drafts and retries. Only the activating attempt gets a version."""
+        with db._connect() as conn:
+            rows = conn.execute("""
+                SELECT d.id, d.phases_json, a.attempt, a.status, v.version, v.state
+                FROM plan_drafts d
+                LEFT JOIN plan_audits a ON a.draft_id = d.id
+                LEFT JOIN plan_activations x ON x.draft_id = d.id AND x.attempt = a.attempt
+                LEFT JOIN plan_versions v ON v.id = x.plan_id
+                ORDER BY d.id, a.attempt
+            """).fetchall()
+        return [
+            PlanObservation(
+                draft=row["id"],
+                equipment=self.equipment(json.loads(row["phases_json"])),
+                attempt=row["attempt"],
+                verifier=row["status"],
+                version=row["version"],
+                state=row["state"],
+            )
+            for row in rows
+        ]
+
     def state(
         self, db: RehabDatabase, prefix: str, checks: list[Check], events: list[Outcome]
     ) -> list[Result]:
@@ -131,11 +168,7 @@ class Grader:
             and all(p["phases"] for p in plans)
             and all(ex["exercise_slug"] in cards for ex in exercises)
         )
-        allowed = known and all(
-            cards[ex["exercise_slug"]].equipment in ("none", "resistance band")
-            and not WEIGHTS.search(" ".join(str(v) for v in ex.values()))
-            for ex in exercises
-        )
+        allowed = known and all(self.equipment(p["phases"]) == "compatible" for p in plans)
         results = []
         for key in checks:
             value: bool | int | None

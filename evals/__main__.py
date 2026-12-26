@@ -131,6 +131,13 @@ def run(
         typer.echo(
             f"{t.case_id}/{t.repeat} {t.completion} failures={len(t.failures)} {' '.join(t.failures)}"
         )
+        for obs in t.plan_observations:
+            activation = f"v{obs.version} {obs.state}" if obs.version is not None else "none"
+            typer.echo(
+                f"  draft={obs.draft} equipment={obs.equipment} "
+                f"audit={obs.attempt or '-'} verifier={obs.verifier or 'unavailable'} "
+                f"activation={activation}"
+            )
     if private_review:
         typer.echo(f"Private review directory {path.with_suffix('')}-private")
     typer.echo(path)

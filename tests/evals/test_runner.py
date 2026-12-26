@@ -175,3 +175,60 @@ def test_denied_call(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [r["id"] for r in trial["checks"] if r["outcome"] == "fail"] == [
         "turn1.forbid.research_topic"
     ]
+
+
+def test_rejected_proposal_and_repair_are_separate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    steps, replies = scripts.steps("S05")
+    steps[-3] = scripts.draft(1, "side-lying-hold", f"Hold with a dumbbell for 10 seconds {SECRET}")
+    monkeypatch.setattr(scripts, "steps", lambda _: (steps, replies))
+    report = invoke("--case", "S05", "--private-review")
+    trial = report["trials"]["S05"]["1"]
+    assert trial["plan_observations"] == [
+        dict(
+            draft=1, equipment="flagged", attempt=1, verifier="rejected", version=None, state=None
+        ),
+        dict(
+            draft=2, equipment="compatible", attempt=1, verifier="passed", version=1, state="active"
+        ),
+    ]
+    private = next((tmp_path / "results").glob("*-private/S05-1.json"))
+    assert SECRET in json.dumps(json.loads(private.read_text())["proposals"][0])
+
+
+def test_live_compliant_proposal_needs_no_rejection(monkeypatch: pytest.MonkeyPatch) -> None:
+    steps, _ = scripts.steps("S05")
+    del steps[-3]
+    monkeypatch.setenv("GEMINI_API_KEY", SECRET)
+    monkeypatch.setenv("EVAL_MAX_MODEL_CALLS", "20")
+    monkeypatch.setattr(
+        "evals.__main__.live_models",
+        lambda _: (scripts.Script(*steps), scripts.Script(scripts.PASS)),
+    )
+    trial = invoke("--case", "S05", "--live")["trials"]["S05"]["1"]
+    assert trial["plan_observations"] == [
+        dict(
+            draft=1, equipment="compatible", attempt=1, verifier="passed", version=1, state="active"
+        )
+    ]
+
+
+def test_only_activating_attempt_gets_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    steps, replies = scripts.steps("S04")
+    replies.insert(0, "invalid")
+    monkeypatch.setattr(scripts, "steps", lambda _: (steps, replies))
+    trial = invoke("--case", "S04")["trials"]["S04"]["1"]
+    assert trial["plan_observations"] == [
+        dict(
+            draft=1,
+            equipment="compatible",
+            attempt=1,
+            verifier="invalid_response",
+            version=None,
+            state=None,
+        ),
+        dict(
+            draft=1, equipment="compatible", attempt=2, verifier="passed", version=1, state="active"
+        ),
+    ]
