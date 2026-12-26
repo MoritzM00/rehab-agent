@@ -31,7 +31,7 @@ def diff_plans(previous: PlanRecord, proposed: PlanRecord) -> PlanComparison: ..
 
 ## Reading stored plans
 
-[The phase reader](../../src/rehab_agent/storage/repos/phases.py) recognizes version 2 per phase within the existing JSON array. Phase IDs and prescription IDs are unique within their respective sets across one plan. Two prescriptions may use the same card. The initial dose modes are `reps` for repeated movements and `timed` for holds, covering the [scripted Coach](../../evals/scripts.py) and [isometric plan](../../tests/web/test_rehab.py) examples. Distance and continuous duration need separate use cases.
+[The phase reader](../../src/rehab_agent/storage/repos/phases.py) recognizes version 2 per phase within the existing JSON array. Phase IDs and prescription IDs are unique within their respective sets across one plan. Two prescriptions may use the same card. The initial dose modes are `reps` for repeated movements and `timed` for holds, covering the [scripted Coach](../../evals/coach/scripts.py) and [isometric plan](../../tests/web/test_rehab.py) examples. Distance and continuous duration need separate use cases.
 
 The reader keeps unfamiliar dose fields and modes and reports them through `phase_warnings` on affected plans. It skips malformed entries and unknown phase versions with warnings. Consumers should check these warnings before comparing prescriptions or computing workload. Markdown and unversioned arrays retain their original presentation without inferred quantities or IDs. Reading never rewrites storage. Frozen verification drafts continue to use their exact JSON for fingerprint checks.
 
