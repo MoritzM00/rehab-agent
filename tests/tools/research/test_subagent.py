@@ -51,9 +51,9 @@ def test_settings_model_defaults_and_env_overrides(
     monkeypatch.setenv("REHAB_DATA_DIR", str(tmp_path / "data"))
 
     default_settings = load_settings(env_path=tmp_path / "missing.env")
-    assert default_settings.gemini_model_id == "gemini-4-hydrogen"
-    assert default_settings.research_model_id == "gemini-3.8-flash"
-    assert default_settings.extractor_model_id == "gemini-3.8-flash"
+    assert default_settings.gemini_model_id == "gemini-4-helium"
+    assert default_settings.research_model_id == "gemini-4-helium"
+    assert default_settings.extractor_model_id == "gemini-4-helium"
     assert default_settings.gemini_model_id == DEFAULT_GEMINI_MODEL_ID
     assert default_settings.research_model_id == DEFAULT_GEMINI_RESEARCH_MODEL_ID
 
