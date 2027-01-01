@@ -11,8 +11,12 @@ from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 
 import httpx
 
-from rehab_agent.clients.http import OperationCancelledError, check_cancel_signal
-from rehab_agent.clients.literature import LiteratureClient
+from rehab_agent.clients.http import (
+    BudgetExhaustedError,
+    OperationCancelledError,
+    check_cancel_signal,
+)
+from rehab_agent.clients.literature import LiteratureClient, OpenAlexClient
 from rehab_agent.clients.youtube import YouTubeClient
 from rehab_agent.storage.models import PaperRecord
 from rehab_agent.tools.extractor import MAX_EXTRACT_PAPER_CHARS
@@ -20,10 +24,12 @@ from rehab_agent.tools.research.pipeline.models import (
     CandidateVideo,
     PipelineDiagnostics,
     PlannedPubMedQuery,
+    ProviderDiagnostic,
     SearchStageResult,
     coerce_candidate_video,
     format_task_error,
 )
+from rehab_agent.tools.research.pipeline.openalex_gap import run_openalex_gap_discovery
 from rehab_agent.tools.research.pipeline.queries import (
     MAX_PUBMED_QUERIES,
     deduplicate_planned_queries,
@@ -51,6 +57,7 @@ def run_candidate_search(
     secrets: Sequence[str | None] = (),
     diagnostics: PipelineDiagnostics | None = None,
     planned_pubmed_queries: Sequence[PlannedPubMedQuery] | None = None,
+    openalex_client: OpenAlexClient | None = None,
 ) -> SearchStageResult:
     """Stage 2: Concurrently search PubMed, trusted YouTube channels, and verify user refs."""
     check_cancel_signal(cancel_signal, "Research cancelled by user.")
@@ -177,6 +184,7 @@ def run_candidate_search(
                     pending.cancel()
                 raise
             except (
+                BudgetExhaustedError,
                 httpx.HTTPError,
                 ValueError,
                 json.JSONDecodeError,
@@ -270,6 +278,32 @@ def run_candidate_search(
                     query_role="local_cache",
                 )
 
+    initial_papers, _ = reconcile_paper_candidates(
+        raw_paper_observations,
+        topic=topic,
+        clinical_questions=clinical_questions,
+        supplied_condition=supplied_condition,
+        related_terms=related_terms,
+        diagnostics=None,
+    )
+
+    provider_diagnostics: list[ProviderDiagnostic] = []
+    openalex_obs, openalex_diag, openalex_warnings = run_openalex_gap_discovery(
+        openalex_client=openalex_client,
+        lit_client=lit_client,
+        pubmed_candidates=initial_papers,
+        planned_queries=active_pubmed_queries,
+        topic=topic,
+        supplied_condition=supplied_condition,
+        related_terms=related_terms,
+        cancel_signal=cancel_signal,
+        secrets=secrets,
+    )
+    provider_diagnostics.append(openalex_diag)
+    warnings.extend(openalex_warnings)
+    if openalex_obs:
+        raw_paper_observations.extend(openalex_obs)
+
     ranked_papers, reconcile_warnings = reconcile_paper_candidates(
         raw_paper_observations,
         topic=topic,
@@ -278,6 +312,8 @@ def run_candidate_search(
         related_terms=related_terms,
         diagnostics=diagnostics,
     )
+    if diagnostics is not None:
+        diagnostics.provider_diagnostics.extend(provider_diagnostics)
     warnings.extend(reconcile_warnings)
     warnings = sorted(dict.fromkeys(warnings))
     user_paper_citations = [c.citation for c in ranked_papers if c.is_user_ref]
@@ -301,4 +337,5 @@ def run_candidate_search(
         auto_verified_citations=auto_verified,
         warnings=warnings,
         youtube_skipped=youtube_skipped,
+        provider_diagnostics=provider_diagnostics,
     )

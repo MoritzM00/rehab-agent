@@ -238,6 +238,8 @@ def rank_paper_candidates(
         key=lambda c: (
             -c.relevance_tier,
             -c.evidence_rank,
+            int(c.is_preprint),
+            int(c.missing_pub_type),
             -c.relevance_score,
             -c.year_int,
             -c.passage_score,

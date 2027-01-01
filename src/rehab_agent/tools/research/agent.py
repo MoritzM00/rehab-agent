@@ -14,7 +14,7 @@ from strands.models.gemini import GeminiModel
 from strands.tools.decorator import DecoratedFunctionTool
 
 from rehab_agent.clients.http import OperationCancelledError
-from rehab_agent.clients.literature import LiteratureClient
+from rehab_agent.clients.literature import LiteratureClient, OpenAlexClient
 from rehab_agent.clients.youtube import YouTubeClient
 from rehab_agent.config import Settings
 from rehab_agent.prompts import RESEARCHER_SYSTEM_PROMPT
@@ -172,6 +172,7 @@ def create_research_tool(
     db: RehabDatabase,
     kb: TopicKnowledgeBase,
     literature_client: LiteratureClient | None = None,
+    openalex_client: OpenAlexClient | None = None,
     youtube_client: YouTubeClient | None = None,
     parent_trace_hook: SimpleTraceHook | None = None,
     max_tool_calls: int = MAX_RESEARCH_TOOL_CALLS,
@@ -184,6 +185,8 @@ def create_research_tool(
         settings.gemini_api_key,
         settings.youtube_api_key,
         settings.ncbi_email,
+        settings.openalex_api_key,
+        settings.openalex_mailto,
     )
 
     def _build_subagent_tools(
@@ -272,6 +275,7 @@ def create_research_tool(
                 db=db,
                 kb=kb,
                 literature_client=literature_client,
+                openalex_client=openalex_client,
                 youtube_client=youtube_client,
                 source_extractor=source_extractor,
                 stage_llm=stage_llm,

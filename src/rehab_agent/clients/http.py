@@ -24,8 +24,89 @@ class OperationCancelledError(RuntimeError):
     """Raised when an active user cancel signal aborts an in-flight client operation."""
 
 
+class BudgetExhaustedError(RuntimeError):
+    """Raised when a shared provider request or time budget is exhausted."""
+
+
 class ResponseTooLargeError(ValueError):
     """Raised when an external HTTP response exceeds the configured byte-size limit."""
+
+
+class RequestBudget:
+    """Thread-safe shared request count and wall-clock time limit across literature providers."""
+
+    def __init__(
+        self,
+        *,
+        max_requests: int = 20,
+        max_seconds: float | None = 30.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if max_requests < 1:
+            raise ValueError("max_requests must be >= 1")
+        if max_seconds is not None and max_seconds <= 0:
+            raise ValueError("max_seconds must be positive when provided")
+        self.max_requests = int(max_requests)
+        self.max_seconds = float(max_seconds) if max_seconds is not None else None
+        self._clock = clock
+        self._started_at = clock()
+        self._lock = threading.Lock()
+        self._requests_used = 0
+        self._retries_used = 0
+        self._exhausted_reason: str | None = None
+
+    @property
+    def requests_used(self) -> int:
+        with self._lock:
+            return self._requests_used
+
+    @property
+    def retries_used(self) -> int:
+        with self._lock:
+            return self._retries_used
+
+    @property
+    def exhausted_reason(self) -> str | None:
+        with self._lock:
+            return self._exhausted_reason
+
+    def elapsed_seconds(self) -> float:
+        return max(0.0, self._clock() - self._started_at)
+
+    def remaining_requests(self) -> int:
+        with self._lock:
+            return max(0, self.max_requests - self._requests_used)
+
+    def remaining_seconds(self) -> float | None:
+        if self.max_seconds is None:
+            return None
+        return max(0.0, self.max_seconds - self.elapsed_seconds())
+
+    def check_time(self, *, label: str = "Literature request") -> None:
+        """Raise BudgetExhaustedError if the shared time limit has elapsed."""
+        if self.max_seconds is not None and self.elapsed_seconds() >= self.max_seconds:
+            with self._lock:
+                self._exhausted_reason = "time_limit"
+            raise BudgetExhaustedError(
+                f"{label} stopped: shared time budget ({self.max_seconds:.1f}s) exhausted."
+            )
+
+    def consume(self, *, is_retry: bool = False, label: str = "Literature request") -> None:
+        """Consume one request slot (including retries) or raise BudgetExhaustedError."""
+        with self._lock:
+            if self.max_seconds is not None and self.elapsed_seconds() >= self.max_seconds:
+                self._exhausted_reason = "time_limit"
+                raise BudgetExhaustedError(
+                    f"{label} stopped: shared time budget ({self.max_seconds:.1f}s) exhausted."
+                )
+            if self._requests_used >= self.max_requests:
+                self._exhausted_reason = "request_limit"
+                raise BudgetExhaustedError(
+                    f"{label} stopped: shared request budget ({self.max_requests}) exhausted."
+                )
+            self._requests_used += 1
+            if is_retry:
+                self._retries_used += 1
 
 
 def resolve_cancel_signal(cancel_signal: CancelSignal | None) -> threading.Event | None:

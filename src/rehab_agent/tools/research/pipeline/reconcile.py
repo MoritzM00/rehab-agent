@@ -33,6 +33,9 @@ class RawPaperObservation:
     query_role: str = ""
     is_user_ref: bool = False
     preloaded_full_text: str | None = None
+    is_preprint: bool = False
+    missing_pub_type: bool = False
+    access_hints: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -67,6 +70,8 @@ class _PaperGroup:
     providers: set[str] = field(default_factory=set)
     query_roles: set[str] = field(default_factory=set)
     identifier_conflicts: set[str] = field(default_factory=set)
+    is_preprint: bool = False
+    access_hints: set[str] = field(default_factory=set)
     observations: list[RawPaperObservation] = field(default_factory=list)
 
 
@@ -254,6 +259,10 @@ def _new_group(
         providers={obs.provider} if obs.provider else set(),
         query_roles={obs.query_role} if obs.query_role else set(),
         identifier_conflicts={conflict} if conflict else set(),
+        is_preprint=obs.is_preprint
+        or "preprint" in str(norm_paper.get("pub_types") or "").lower()
+        or "posted-content" in str(norm_paper.get("pub_types") or "").lower(),
+        access_hints=set(obs.access_hints),
         observations=[obs],
     )
 
@@ -286,6 +295,14 @@ def _merge_group_into(primary: _PaperGroup, other: _PaperGroup) -> None:
     primary.providers |= other.providers
     primary.query_roles |= other.query_roles
     primary.identifier_conflicts |= other.identifier_conflicts
+    merged_pub_types = str(primary.paper.get("pub_types") or "").lower()
+    has_peer_reviewed_type = bool(merged_pub_types) and not (
+        "preprint" in merged_pub_types or "posted-content" in merged_pub_types
+    )
+    primary.is_preprint = (
+        False if has_peer_reviewed_type else (primary.is_preprint or other.is_preprint)
+    )
+    primary.access_hints |= other.access_hints
     primary.observations.extend(other.observations)
 
 
@@ -436,6 +453,9 @@ def reconcile_paper_candidates(
             providers=sorted(group.providers),
             alias_citations=_build_alias_citations(group, ambiguous_ids=ambiguous_ids),
             identifier_conflicts=sorted(group.identifier_conflicts),
+            is_preprint=group.is_preprint,
+            missing_pub_type=not bool(str(group.paper.get("pub_types") or "").strip()),
+            access_hints=sorted(group.access_hints),
         )
         for group in groups
     ]

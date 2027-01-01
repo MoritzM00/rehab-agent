@@ -12,6 +12,7 @@ from rehab_agent.clients.http import (
     MAX_PMC_XML_BYTES,
     CancelSignal,
     NcbiThrottle,
+    RequestBudget,
     check_cancel_signal,
     http_get_bounded,
 )
@@ -42,9 +43,11 @@ class NcbiTransport:
         retry_backoff_seconds: float | None = None,
         sleep_fn: Callable[[float], None] = time.sleep,
         cancel_signal: CancelSignal | None = None,
+        budget: RequestBudget | None = None,
     ) -> None:
         self.ncbi_email = ncbi_email
         self._http_client = http_client
+        self._budget = budget
         self._min_request_interval = (
             max(0.0, float(min_request_interval))
             if min_request_interval is not None
@@ -81,6 +84,8 @@ class NcbiTransport:
         last_resp: httpx.Response | None = None
         for attempt in range(self._max_retries + 1):
             check_cancel_signal(self._cancel_signal, "PubMed request cancelled.")
+            if self._budget is not None:
+                self._budget.consume(is_retry=attempt > 0, label=label)
             self._throttle.wait_for_slot()
             try:
                 resp = http_get_bounded(

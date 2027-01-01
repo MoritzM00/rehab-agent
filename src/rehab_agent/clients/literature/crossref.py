@@ -9,6 +9,7 @@ import httpx
 from rehab_agent.clients.http import (
     MAX_JSON_RESPONSE_BYTES,
     CancelSignal,
+    RequestBudget,
     check_cancel_signal,
     check_response_size,
 )
@@ -19,9 +20,15 @@ CROSSREF_WORKS_URL = "https://api.crossref.org/works/"
 
 
 def fetch_work(
-    client: httpx.Client, doi: str, cancel_signal: CancelSignal | None
+    client: httpx.Client,
+    doi: str,
+    cancel_signal: CancelSignal | None,
+    *,
+    budget: RequestBudget | None = None,
 ) -> PaperRecord | None:
     check_cancel_signal(cancel_signal, "Crossref request cancelled.")
+    if budget is not None:
+        budget.consume(is_retry=False, label="Crossref request")
     encoded_doi = quote(doi, safe="")
     cr_resp = client.get(f"{CROSSREF_WORKS_URL}{encoded_doi}")
     if cr_resp.status_code == 404:

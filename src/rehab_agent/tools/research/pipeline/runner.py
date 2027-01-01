@@ -8,8 +8,8 @@ from collections.abc import Sequence
 
 import httpx
 
-from rehab_agent.clients.http import OperationCancelledError, check_cancel_signal
-from rehab_agent.clients.literature import LiteratureClient
+from rehab_agent.clients.http import OperationCancelledError, RequestBudget, check_cancel_signal
+from rehab_agent.clients.literature import LiteratureClient, OpenAlexClient
 from rehab_agent.clients.youtube import YouTubeClient
 from rehab_agent.config import Settings
 from rehab_agent.storage.db import RehabDatabase
@@ -49,6 +49,8 @@ def run_research_pipeline(
     db: RehabDatabase,
     kb: TopicKnowledgeBase,
     literature_client: LiteratureClient | None = None,
+    openalex_client: OpenAlexClient | None = None,
+    request_budget: RequestBudget | None = None,
     youtube_client: YouTubeClient | None = None,
     source_extractor: SourceExtractor | None = None,
     stage_llm: StageLLMCallable | None = None,
@@ -69,7 +71,13 @@ def run_research_pipeline(
     if effective_cancel is not None and effective_cancel.is_set():
         return tool_error("Research cancelled by user.")
 
-    configured_secrets = (settings.gemini_api_key, settings.youtube_api_key, settings.ncbi_email)
+    configured_secrets = (
+        settings.gemini_api_key,
+        settings.youtube_api_key,
+        settings.ncbi_email,
+        settings.openalex_api_key,
+        settings.openalex_mailto,
+    )
     clean_questions = clinical_questions.strip()
     default_focus = f"{clean_topic} — {clean_questions}" if clean_questions else clean_topic
 
@@ -93,10 +101,19 @@ def run_research_pipeline(
         user_paper_refs, user_video_refs = split_user_references(user_references)
         trusted_channels = [ch["name"] for ch in db.list_trusted_channels()]
 
+        active_budget = request_budget or RequestBudget()
         active_lit_client = literature_client or LiteratureClient(
             db,
             ncbi_email=settings.ncbi_email,
             cancel_signal=effective_cancel,
+            budget=active_budget,
+        )
+        active_openalex_client = openalex_client or OpenAlexClient(
+            enabled=settings.openalex_enabled,
+            api_key=settings.openalex_api_key,
+            mailto=settings.openalex_mailto,
+            cancel_signal=effective_cancel,
+            budget=active_budget,
         )
         active_yt_client = youtube_client or YouTubeClient(
             db,
@@ -151,12 +168,26 @@ def run_research_pipeline(
                 secrets=configured_secrets,
                 diagnostics=diagnostics,
                 planned_pubmed_queries=plan.planned_pubmed_queries,
+                openalex_client=active_openalex_client,
+            )
+            openalex_preview = next(
+                (
+                    {
+                        "status": d.status,
+                        "requests": d.requests,
+                        "verified_added": d.verified_added,
+                    }
+                    for d in search_res.provider_diagnostics
+                    if d.provider == "openalex"
+                ),
+                None,
             )
             st.result_preview = json.dumps(
                 {
                     "candidate_papers": len(search_res.papers),
                     "candidate_videos": len(search_res.videos),
                     "youtube_skipped": search_res.youtube_skipped,
+                    "openalex": openalex_preview,
                 }
             )
 
