@@ -10,8 +10,8 @@ from dotenv import load_dotenv
 
 from rehab_agent.utils.fs import ensure_private_dir
 
-DEFAULT_GEMINI_MODEL_ID = "gemini-4-hydrogen"
-DEFAULT_GEMINI_RESEARCH_MODEL_ID = "gemini-3.8-flash"
+DEFAULT_GEMINI_MODEL_ID = "gemini-4-helium"
+DEFAULT_GEMINI_RESEARCH_MODEL_ID = "gemini-4-helium"
 
 
 @dataclass(frozen=True)
