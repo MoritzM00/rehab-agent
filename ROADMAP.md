@@ -4,13 +4,13 @@ This document tracks the evolution of **`rehab-agent`**—both as a practical pe
 
 ## Backend implementation plan
 
-The next Researcher tasks are [Europe PMC access](https://github.com/MoritzM00/rehab-agent/issues/77) and the [OpenAlex pilot](https://github.com/MoritzM00/rehab-agent/issues/78). Both can proceed independently alongside [Coach report comparison](https://github.com/MoritzM00/rehab-agent/issues/70).
+The [four-topic Researcher pilot](docs/design/researcher-pilot.md) compares local Codex web search against the existing pipeline for [#126](https://github.com/MoritzM00/rehab-agent/issues/126). Review claim support and operating cost before choosing a backend or resuming [Europe PMC access](https://github.com/MoritzM00/rehab-agent/issues/77) and the [OpenAlex pilot](https://github.com/MoritzM00/rehab-agent/issues/78).
 
 | Workstream | Design | Delivery status |
 | --- | --- | --- |
 | [Reliability](https://github.com/MoritzM00/rehab-agent/milestone/1) | [Verification and reliable plan saves](docs/design/01-verification.md) and [Exercise card reuse and evidence](docs/design/02-exercise-curator.md) | Initial reliability issues #52–58 completed |
 | [Planning](https://github.com/MoritzM00/rehab-agent/milestone/5) | [Structured plans and revisions](docs/design/03-plan-building.md) | [Issues #99–105](docs/design/03-plan-building.md#delivery-issues) implemented, including reviewed weekly schedule previews and [resumable equipment clarification](docs/design/01-verification.md#equipment-clarification-before-verification) across all phases |
-| [Evidence](https://github.com/MoritzM00/rehab-agent/milestone/2) | [Research and claim attribution](docs/design/04-researcher.md) | Baseline, query expansion and ranking complete. Provider trials are next |
+| [Evidence](https://github.com/MoritzM00/rehab-agent/milestone/2) | [Research and claim attribution](docs/design/04-researcher.md) | Baseline, query expansion and ranking complete. Opt-in live comparison available |
 | [Follow-up](https://github.com/MoritzM00/rehab-agent/milestone/6) | [Workout tracking and adaptive follow-up](docs/design/05-adaptive-rehab.md) | Ready for [session logging](https://github.com/MoritzM00/rehab-agent/issues/106) against stable prescription IDs. Adjustments need verified snapshots and confirmation |
 | All workstreams | [Offline evaluations and release checks](docs/design/06-evaluations.md) | [Separate suites](docs/design/06-evaluations.md#implementation-order) for Coach behavior, Researcher retrieval and KB screening. Controlled Researcher trials and passage review remain open |
 

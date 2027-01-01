@@ -4,6 +4,10 @@
 
 The staged pipeline in tools/research/pipeline/runner.py plans queries, searches, triages, extracts and synthesizes. A verified identifier establishes retrieval. The plan verifier currently sees a 500-character abstract excerpt or 250-character video description, which can omit the passage needed to support a claim. [PR #51](https://github.com/MoritzM00/rehab-agent/pull/51) removes automatic citation substitution.
 
+## Local Codex evaluation (#126)
+
+The [pilot](researcher-pilot.md) compares two complete workflows. The [live evaluation commands](../../evals/README.md#live-researcher-trials) send the same synthetic questions to an isolated Codex CLI session and the current Researcher with its own disposable store. Production routing, the offline default and the frozen Coach fixtures remain unchanged. A generated citation still requires identity and passage checks before use in a plan.
+
 ## Evidence discovery and full-text access
 
 [Milestone and issues](https://github.com/MoritzM00/rehab-agent/milestone/2) · In progress (#73 baseline, #74 query expansion/guideline search, and #75 identity reconciliation/ranking implemented). See the [Researcher evaluation protocol](06-evaluations.md#researcher-evaluations).

@@ -23,6 +23,8 @@ from evals.coach.session import Budget, BudgetExhausted, Session, conversation, 
 from evals.coach.task import run_cases
 from evals.knowledge.claims import Article, grade_claims
 from evals.researcher import run_benchmark
+from evals.researcher.live.cli import codex, gemini
+from evals.researcher.live.compare import compare as compare_trials
 from rehab_agent.config import Settings, load_settings
 
 app = typer.Typer()
@@ -102,13 +104,23 @@ def knowledge(
     )
 
 
-@app.command()
+research_app = typer.Typer(invoke_without_command=True)
+app.add_typer(research_app, name="research")
+research_app.command()(codex)
+research_app.command()(gemini)
+research_app.command("compare")(compare_trials)
+
+
+@research_app.callback()
 def research(
+    ctx: typer.Context,
     cases: Path | None = None,
     cutoff: Annotated[int, typer.Option(min=1)] = 5,
     output: Path | None = None,
 ) -> None:
     """Run the offline scripted Researcher discovery and attribution benchmark."""
+    if ctx.invoked_subcommand:
+        return
     from evals.researcher.runner import load_dataset
 
     dataset = load_dataset(cases) if cases is not None else load_dataset()

@@ -40,3 +40,21 @@ Report schema 2 replaces `claim_support` with `flagged_claims` (flagged attribut
 Supply a synthetic JSON file like [example.json](knowledge/example.json). Set `body_md` to the article, `allowed_ids` to the reviewed sources and `extracted_depth` to the material available per ID. Label scope-only abstracts with `scope_only_ids`. Optional [rules](knowledge/claims.py) describe depth requirements and known contradictions.
 
 The example flags an exact dose based on a scope-only abstract. Both sentences remain `unreviewed`. A phrase can occur in a negation, and a depth rule for one claim can also match another sentence citing the same source. Treat these signals as prompts for review. The command prints IDs and reason codes and omits the article text. It screens only sentences with recognized inline citations. Check support against the passage and review omissions separately. A zero flag count cannot establish either support or completeness.
+
+## Live Researcher trials
+
+The bare `research` command still runs the offline benchmark. To compare one synthetic case with live providers, run each command explicitly from the repository root.
+
+```sh
+uv run python -m evals research codex --topic "Shoulder impingement" --live
+uv run python -m evals research gemini --topic "Shoulder impingement" --live --max-calls 6
+```
+
+Other accepted topics are `Achilles tendinopathy`, `Patellar tendinopathy` and `Peroneal tendinopathy`. Each provider receives the same [clinical questions](researcher/live/trial.py). Codex gets additional Markdown and web search instructions. Gemini retains the existing staged prompts and retrieval limits.
+
+- Codex requires a local ChatGPT login and consumes plan usage. Tested with CLI 0.180.0. Use `--model` to change the requested model or `--timeout` to change the 600-second limit. The CLI runs in a fresh temporary directory with read-only sandboxing, live web search and user configuration disabled. The runner omits API keys from the child environment. Missing authentication, timeout or unconfirmed search exits nonzero without switching providers.
+- Gemini uses the configured models and API credentials. It can incur charges. The per-topic limit counts stage and extraction agent invocations together. SDK retries, token costs and external searches are separate. A temporary database and KB keep the user's data out of the trial.
+- Each invocation creates a private directory under ignored `evals/results/research/` or the specified `--output` parent. Inspect `trial.json` for status, timing and provider-specific usage, and `report.md` for the answer. Codex saves its prompt. Gemini saves redacted pipeline diagnostics. Treat missing usage, charges and plan credits as unknown. Do not equate token counts across providers.
+- Compare complete reports separately from partial runs. Spot-check claims against cited passages, especially exact dosing and precautions. The [four-topic pilot](../docs/design/researcher-pilot.md) illustrates this review. Keep raw reports local.
+
+Use `uv run python -m evals research compare <codex-directory> <researcher-directory>` to display timing and usage offline. This checks matching topics and questions. Assess the actual citations and exercise instructions separately.
