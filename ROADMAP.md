@@ -4,7 +4,7 @@ This document tracks the evolution of **`rehab-agent`**—both as a practical pe
 
 ## Backend implementation plan
 
-The next Researcher tasks are [Europe PMC access](https://github.com/MoritzM00/rehab-agent/issues/77) and the [OpenAlex pilot](https://github.com/MoritzM00/rehab-agent/issues/78). Both can proceed independently alongside [Coach report comparison](https://github.com/MoritzM00/rehab-agent/issues/70).
+The next Researcher task is [Europe PMC access](https://github.com/MoritzM00/rehab-agent/issues/77), alongside [Coach report comparison](https://github.com/MoritzM00/rehab-agent/issues/70). The opt-in [OpenAlex pilot](https://github.com/MoritzM00/rehab-agent/issues/78) is implemented (disabled by default) and awaits comparative evaluation in [#79](https://github.com/MoritzM00/rehab-agent/issues/79).
 
 | Workstream | Design | Delivery status |
 | --- | --- | --- |
@@ -50,7 +50,7 @@ Start with [the Researcher design](docs/design/04-researcher.md#evidence-discove
 | [#75](https://github.com/MoritzM00/rehab-agent/issues/75) | Merge paper identities and rank for relevance before triage (implemented in [reconcile.py](src/rehab_agent/tools/research/pipeline/reconcile.py) and [ranking.py](src/rehab_agent/tools/research/pipeline/ranking.py)) | Done |
 | [#76](https://github.com/MoritzM00/rehab-agent/issues/76) | Assess PEDro and Cochrane coverage and access terms (deferred in [ADR 002](docs/decisions/002-pedro-cochrane-assessment.md)) | Done |
 | [#77](https://github.com/MoritzM00/rehab-agent/issues/77) | Retrieve eligible Europe PMC text and assess Unpaywall overlap | Ready (#75 complete) |
-| [#78](https://github.com/MoritzM00/rehab-agent/issues/78) | Pilot OpenAlex when PubMed leaves a gap | Ready (#74 and #75 complete) |
+| [#78](https://github.com/MoritzM00/rehab-agent/issues/78) | Pilot OpenAlex when PubMed leaves a gap (implemented opt-in in [openalex.py](src/rehab_agent/clients/literature/openalex.py) and [openalex_gap.py](src/rehab_agent/tools/research/pipeline/openalex_gap.py); keep/drop decision deferred to #79) | Done |
 | [#79](https://github.com/MoritzM00/rehab-agent/issues/79) | Compare runs, audit attribution and decide which changes to adopt | Results or documented deferrals from #73–78 |
 
 ---

@@ -25,6 +25,9 @@ class Settings:
     gemini_extractor_model_id: str | None = None
     ncbi_email: str | None = None
     youtube_api_key: str | None = field(default=None, repr=False)
+    openalex_enabled: bool = False
+    openalex_api_key: str | None = field(default=None, repr=False)
+    openalex_mailto: str | None = field(default=None, repr=False)
 
     @property
     def research_model_id(self) -> str:
@@ -81,6 +84,14 @@ def load_settings(env_path: Path | None = None) -> Settings:
     raw_data_dir = os.getenv("REHAB_DATA_DIR", "./data").strip() or "./data"
     ncbi_email = os.getenv("NCBI_EMAIL", "").strip() or None
     youtube_api_key = os.getenv("YOUTUBE_API_KEY", "").strip() or None
+    openalex_enabled = os.getenv("OPENALEX_ENABLED", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    openalex_api_key = os.getenv("OPENALEX_API_KEY", "").strip() or None
+    openalex_mailto = os.getenv("OPENALEX_MAILTO", "").strip() or None
 
     return Settings(
         gemini_api_key=api_key,
@@ -90,4 +101,7 @@ def load_settings(env_path: Path | None = None) -> Settings:
         gemini_extractor_model_id=extractor_model_id,
         ncbi_email=ncbi_email,
         youtube_api_key=youtube_api_key,
+        openalex_enabled=openalex_enabled,
+        openalex_api_key=openalex_api_key,
+        openalex_mailto=openalex_mailto,
     )

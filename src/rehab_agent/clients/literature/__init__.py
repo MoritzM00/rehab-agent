@@ -12,6 +12,16 @@ from rehab_agent.clients.literature.ncbi import (
     PUBMED_ESEARCH_URL,
     RETRYABLE_NCBI_STATUS_CODES,
 )
+from rehab_agent.clients.literature.openalex import (
+    DEFAULT_OPENALEX_BACKOFF_SECONDS,
+    DEFAULT_OPENALEX_MAX_RETRIES,
+    OPENALEX_WORKS_URL,
+    RETRYABLE_OPENALEX_STATUS_CODES,
+    OpenAlexCandidate,
+    OpenAlexClient,
+    OpenAlexSearchResult,
+    sanitize_openalex_query,
+)
 from rehab_agent.clients.literature.parsers import (
     GUIDELINE_FILTER,
     HIGH_EVIDENCE_FILTER,
@@ -40,6 +50,8 @@ __all__ = [
     "DEFAULT_NCBI_BACKOFF_SECONDS",
     "DEFAULT_NCBI_MAX_RETRIES",
     "DEFAULT_NCBI_MIN_INTERVAL_SECONDS",
+    "DEFAULT_OPENALEX_BACKOFF_SECONDS",
+    "DEFAULT_OPENALEX_MAX_RETRIES",
     "EvidenceFilterMode",
     "GUIDELINE_FILTER",
     "HIGH_EVIDENCE_FILTER",
@@ -48,10 +60,15 @@ __all__ = [
     "MAX_PMC_RECURSION_DEPTH",
     "MAX_RETRY_AFTER_SECONDS",
     "MIN_FULL_TEXT_CHARS",
+    "OPENALEX_WORKS_URL",
+    "OpenAlexCandidate",
+    "OpenAlexClient",
+    "OpenAlexSearchResult",
     "PMCID_REFRESH_COOLDOWN_SECONDS",
     "PUBMED_EFETCH_URL",
     "PUBMED_ESEARCH_URL",
     "RETRYABLE_NCBI_STATUS_CODES",
+    "RETRYABLE_OPENALEX_STATUS_CODES",
     "build_full_text_ok_payload",
     "canonical_pmc_url",
     "format_full_text",
@@ -59,5 +76,6 @@ __all__ = [
     "parse_pmc_full_text_xml",
     "parse_pmc_metadata_fallback_root",
     "parse_pubmed_xml",
+    "sanitize_openalex_query",
     "should_refresh_missing_pmcid",
 ]

@@ -139,6 +139,12 @@ def _format_triage_paper(cand: CandidatePaper) -> dict[str, object]:
         entry["query_roles"] = list(cand.query_roles)
     if cand.identifier_conflicts:
         entry["identifier_conflicts"] = list(cand.identifier_conflicts)
+    if cand.is_preprint:
+        entry["is_preprint"] = True
+    if cand.missing_pub_type:
+        entry["pub_type_unverified"] = True
+    if cand.access_hints:
+        entry["access_hints"] = list(cand.access_hints)
     if cand.is_user_ref:
         entry["user_provided"] = True
     return entry

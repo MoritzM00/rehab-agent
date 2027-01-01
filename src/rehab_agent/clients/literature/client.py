@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 import httpx
 
-from rehab_agent.clients.http import CancelSignal
+from rehab_agent.clients.http import CancelSignal, RequestBudget
 from rehab_agent.clients.literature.crossref import fetch_work
 from rehab_agent.clients.literature.full_text import fetch_article, hydrate_direct_pmcid_paper
 from rehab_agent.clients.literature.ncbi import DEFAULT_NCBI_MAX_RETRIES, NcbiTransport
@@ -56,9 +56,11 @@ class LiteratureClient:
         retry_backoff_seconds: float | None = None,
         sleep_fn: Callable[[float], None] = time.sleep,
         cancel_signal: CancelSignal | None = None,
+        budget: RequestBudget | None = None,
     ) -> None:
         self.db = db
         self._cancel_signal = cancel_signal
+        self._budget = budget
         self._transport = NcbiTransport(
             ncbi_email=ncbi_email,
             http_client=http_client,
@@ -67,6 +69,7 @@ class LiteratureClient:
             retry_backoff_seconds=retry_backoff_seconds,
             sleep_fn=sleep_fn,
             cancel_signal=cancel_signal,
+            budget=budget,
         )
         self._pubmed = PubMed(db, self._transport)
 
@@ -140,7 +143,7 @@ class LiteratureClient:
                 if papers:
                     return "pubmed", _strip_full_text(papers[0])
 
-            paper = fetch_work(client, clean_id, self._cancel_signal)
+            paper = fetch_work(client, clean_id, self._cancel_signal, budget=self._budget)
             if paper is None:
                 return None
             self.db.cache_paper(paper)
